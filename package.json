@@ -9,7 +9,9 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "seed:import": "node scripts/import-seed.mjs"
+    "seed:import": "node scripts/import-seed.mjs",
+    "check": "npm run typecheck && npm run lint && npm test && npx knip && npm run build",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "next": "^16.5.2",
@@ -17,11 +19,13 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.5.2",
+    "knip": "^6.56.2",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   },
