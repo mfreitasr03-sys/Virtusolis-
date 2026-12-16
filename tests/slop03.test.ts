@@ -6,6 +6,7 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { useLocalState } from "../src/components/localStore";
+import { useFeaturedRfqOpen } from "../src/components/useFeaturedRfqOpen";
 import {
   FEATURED_RFQ,
   featuredRfqSuggestion,
@@ -192,5 +193,16 @@ describe("SLOP-03.3/5 importador: normalização e integridade sem totais fixos"
     const result = runImporter(sensitive);
     expect(result.status).not.toBe(0);
     expect(`${result.stdout}\n${result.stderr}`).not.toContain(fakeEmail);
+  });
+});
+
+describe("SLOP-03 correção PR #3: estado da RFQ seguro para hidratação", () => {
+  it("snapshot de servidor é fixo e não depende do relógio do render", () => {
+    function Probe() {
+      return createElement("span", null, useFeaturedRfqOpen() ? "aberta" : "encerrada");
+    }
+    // renderToString usa getServerSnapshot: mesmo resultado em qualquer data,
+    // então o HTML estático nunca diverge do primeiro render do cliente.
+    expect(renderToString(createElement(Probe))).toContain("aberta");
   });
 });

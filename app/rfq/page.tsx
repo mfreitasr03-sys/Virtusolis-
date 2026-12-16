@@ -1,7 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { FEATURED_RFQ, isFeaturedRfqOpen } from "../../src/domain/featuredRfq";
+import { FEATURED_RFQ } from "../../src/domain/featuredRfq";
+import { useFeaturedRfqOpen } from "../../src/components/useFeaturedRfqOpen";
 import { classifyRfqText, evaluateRfqExclusivity, modalityForAccount } from "../../src/domain/rules";
 import { shareToWorkspace, useAccountNameField, useLocalState } from "../../src/components/localStore";
 import { createSubmitGuard } from "../../src/components/submitGuard";
@@ -29,7 +30,7 @@ export default function RfqPage() {
   const [notice, setNotice] = useState("");
 
 
-  const featuredOpen = isFeaturedRfqOpen(new Date());
+  const featuredOpen = useFeaturedRfqOpen();
   const products = classifyRfqText(`${title} ${text}`);
   const modality = accountName ? modalityForAccount(accountName) : null;
 
