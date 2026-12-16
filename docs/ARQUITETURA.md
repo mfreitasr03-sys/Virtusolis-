@@ -183,8 +183,9 @@ Bravante Offshore, 1 contato).
 
 1. **Dashboard** → KPIs reais, RFQ real 7004707427, contas A, atalhos.
 2. **BD Radar** → busca/filtro → detalhe da conta → oferta, modalidade,
-   margem, portal e contatos. Atalho Radar → Workspace é **planejado**,
-   não existe hoje.
+   margem, portal e contatos. Atalho Radar → Workspace **existe hoje**:
+   card da conta em `#bd-operadoras` sem contatos e sem estratégia de
+   margem.
 3. **RFQ Intelligence** → humano cola a RFQ → estrutura + classificação
    assistiva por portfólio → análise com checklist e próximas ações.
    Atalhos RFQ → Pipeline (conta e título pré-preenchidos, exclusiva
@@ -328,6 +329,5 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   Workspace. Pipeline nasce vazio, sem valor de exemplo tratado como real.
 - **Planejado, não existe**: IA embarcada e `LlmProvider`, `Clock`,
   `AuditLog`/log de auditoria, casos de uso em `src/modules`, playbooks
-  versionados, atalho Radar → Workspace,
-  banco/autenticação, Caçador de portal, envio real,
+  versionados, banco/autenticação, Caçador de portal, envio real,
   abordagem de pessoas, deploy e cobrança.
