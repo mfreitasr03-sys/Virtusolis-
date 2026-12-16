@@ -23,7 +23,7 @@ const KNOWLEDGE: { keywords: string[]; product: Product; answer: string; crossSe
     crossSell: "Frictape se o ativo tiver helideck; Wolf Safety nas áreas classificadas do projeto.",
   },
   {
-    keywords: ["queda de objetos", "queda de objeto", "dropsafe", "trabalho em altura", "dropped objects", "dropped object"],
+    keywords: ["queda", "dropsafe", "trabalho em altura", "dropped objects", "dropped object"],
     product: "Dropsafe",
     answer:
       "Dropsafe trata de prevenção de queda de objetos em trabalho em altura offshore. Abre conta onde há operação/manutenção em altura estruturada; nos demais casos entra como cross-sell de segurança.",
@@ -39,8 +39,12 @@ const KNOWLEDGE: { keywords: string[]; product: Product; answer: string; crossSe
 ];
 
 function keywordPattern(keyword: string): RegExp {
-  const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`\\b${escaped}(?:e?s)?\\b`);
+  // Plural aceito em cada palavra da expressão, não só na última
+  // ("trabalhos em altura", "áreas classificadas", "redes antiderrapantes").
+  const words = keyword
+    .split(" ")
+    .map((word) => `${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:e?s)?`);
+  return new RegExp(`\\b${words.join("\\s+")}\\b`);
 }
 
 /**

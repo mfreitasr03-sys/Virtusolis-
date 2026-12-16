@@ -73,7 +73,7 @@ describe("useLocalState grava antes de confirmar", () => {
   }
 
   it("gravação que falha retorna false e não dispara evento", () => {
-    const setter = captureSetter("slop03-falha");
+    const setter = captureSetter("gravacao-falha");
     const fake = withWindow({
       getItem: () => null,
       setItem: () => { throw new Error("quota"); },
@@ -87,7 +87,7 @@ describe("useLocalState grava antes de confirmar", () => {
   });
 
   it("gravação que funciona retorna true, grava e dispara evento", () => {
-    const setter = captureSetter("slop03-ok");
+    const setter = captureSetter("gravacao-ok");
     const stored = new Map<string, string>();
     const fake = withWindow({
       getItem: () => null,
@@ -95,8 +95,8 @@ describe("useLocalState grava antes de confirmar", () => {
     });
     try {
       expect(setter(["x"])).toBe(true);
-      expect(stored.get("virtusolis:slop03-ok")).toBe('["x"]');
-      expect(fake.events).toEqual(["virtusolis:slop03-ok"]);
+      expect(stored.get("virtusolis:gravacao-ok")).toBe('["x"]');
+      expect(fake.events).toEqual(["virtusolis:gravacao-ok"]);
     } finally {
       fake.restore();
     }

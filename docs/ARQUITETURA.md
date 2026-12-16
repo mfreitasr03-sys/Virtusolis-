@@ -251,8 +251,9 @@ parar no gate.
 
 ## 11. Testes e qualidade
 
-- **Domínio primeiro**: testes das regras duras (totais da seed, prioridades,
-  portais 43/27, compradores diretos, abertura por produto, exclusiva
+- **Domínio primeiro**: testes das regras duras (invariantes da seed —
+  somas e vínculos, sem totais fixos —, prioridades, portais,
+  compradores diretos, abertura por produto, exclusiva
   Frictape fora da caça, forecast ponderado, modalidade/fallback,
   sanitização da seed).
 - **Verificação completa por etapa**: `npm test`, `npm run typecheck`,
@@ -291,8 +292,8 @@ parar no gate.
 - Repositório de destino criado por Marlon em 2026-12-16:
   **`mfreitasr03-sys/Virtusolis-`** (nome com hífen no final), branch `main`.
 - **Decisão de Marlon: o repositório fica PÚBLICO**, sem problema para ele.
-- Consequência obrigatória: **código** pode ir ao repositório público em
-  etapa futura expressamente autorizada, mas **dados reais de contatos
+- Consequência obrigatória: o **código** já está no repositório público
+  (Etapa 1 e saneamentos, por branch e PR), mas **dados reais de contatos
   nomeados (seed de prospectos) nunca entram no repositório**. A seed real
   fica só local/ambiente privado; no repo entra apenas seed
   sintética/anonimizada (`src/data/seed.example.json`), e o `.gitignore`

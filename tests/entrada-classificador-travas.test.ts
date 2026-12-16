@@ -151,7 +151,7 @@ describe("getter de window.localStorage lançando não quebra leitura/gravação
 });
 
 // A falha de gravação sem atualizar cache/evento é testada pelo
-// comportamento de useLocalState em tests/slop03.test.ts.
+// comportamento de useLocalState em tests/limpeza-rfq-destaque-importador.test.ts.
 
 describe("Frictape com outros fora de conta single-source salva tudo", () => {
   it("conta comum (Petrobras): todos os produtos, sem aviso", () => {

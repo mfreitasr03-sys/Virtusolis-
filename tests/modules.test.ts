@@ -63,6 +63,20 @@ describe("guia rápido do portfólio: palavra inteira e múltiplos produtos", ()
     expect(answerKnowledge("altura").map((a) => a.product)).not.toContain("Dropsafe");
     expect(answerKnowledge("um objeto qualquer").map((a) => a.product)).toEqual([null]);
   });
+  it.each([
+    "Como evitar queda de ferramentas?",
+    "prevenção de quedas",
+    "quedas de objetos",
+    "trabalhos em altura",
+  ])("regressão Dropsafe: %s", (question) => {
+    expect(answerKnowledge(question).map((a) => a.product)).toContain("Dropsafe");
+  });
+  it("plural em todas as palavras: áreas classificadas é Wolf Safety", () => {
+    expect(answerKnowledge("áreas classificadas").map((a) => a.product)).toContain("Wolf Safety");
+  });
+  it("plural em todas as palavras: redes antiderrapantes é Frictape", () => {
+    expect(answerKnowledge("redes antiderrapantes").map((a) => a.product)).toContain("Frictape");
+  });
   it("pergunta com dois produtos mostra os dois", () => {
     const products = answerKnowledge("Frictape no helideck e Wolf Safety em área classificada?").map((a) => a.product);
     expect(products).toEqual(expect.arrayContaining(["Frictape", "Wolf Safety"]));
