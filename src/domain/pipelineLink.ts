@@ -3,10 +3,6 @@ import { foldText } from "./text";
 /** Conta gravada quando a RFQ/oportunidade nasce sem conta informada. */
 export const UNCONFIRMED_ACCOUNT = "Conta a confirmar";
 
-/**
- * Link do atalho RFQ → Pipeline: só pré-preenche conta, título e a
- * marcação de exclusiva. Valor e probabilidade nunca são inventados.
- */
 function rfqHref(path: string, entries: [string, string][]): string {
   const params = new URLSearchParams();
   for (const [key, value] of entries) {
@@ -20,6 +16,10 @@ function accountParam(accountName: string): string {
   return accountName && accountName !== UNCONFIRMED_ACCOUNT ? accountName : "";
 }
 
+/**
+ * Link do atalho RFQ → Pipeline: só pré-preenche conta, título e a
+ * marcação de exclusiva. Valor e probabilidade nunca são inventados.
+ */
 export function pipelineHrefFromRfq(input: {
   accountName: string;
   title: string;

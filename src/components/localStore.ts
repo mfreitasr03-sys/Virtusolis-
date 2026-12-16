@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 /** Persistência local da Etapa 1 (navegador). Banco real entra com gate. */
 export interface LocalStorageLike {
@@ -118,15 +118,30 @@ export function useLocalState<T>(key: string, fallback: T): [T, (next: T) => boo
 }
 
 /**
- * Parâmetro da URL como valor inicial: snapshot de servidor vazio evita
- * erro de hidratação ao abrir ou recarregar o link direto.
+ * Parâmetro da URL como valor inicial, lido uma única vez quando a tela
+ * abre: reler a URL a cada renderização apagaria os campos ao clicar no
+ * menu da própria tela, que remove os parâmetros. Congelar logo após a
+ * abertura evita erro de hidratação no link direto e não guarda a URL da
+ * tela anterior ao chegar por Link.
  */
 export function useInitialParam(param: string): string {
-  return useSyncExternalStore(
-    () => () => {},
+  const [store] = useState<{ frozen: string | null }>(() => ({ frozen: null }));
+  const read = useCallback(
     () => new URLSearchParams(window.location.search).get(param) ?? "",
-    () => "",
+    [param],
   );
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const timer = window.setTimeout(() => {
+        store.frozen = read();
+        onChange();
+      }, 0);
+      return () => window.clearTimeout(timer);
+    },
+    [read, store],
+  );
+  const getSnapshot = useCallback(() => store.frozen ?? read(), [read, store]);
+  return useSyncExternalStore(subscribe, getSnapshot, () => "");
 }
 
 /**

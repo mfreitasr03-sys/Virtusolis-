@@ -9,12 +9,6 @@ export interface TranslatorInput {
   scopeNotes: string;
 }
 
-/**
- * Minutas do Technical Translator. Regras duras:
- * - nunca inventa preço, prazo de entrega, disponibilidade ou especificação;
- * - estratégia de margem NUNCA entra na minuta para a fábrica;
- * - campos não informados viram [a confirmar], não chute.
- */
 export const TRANSLATOR_PRODUCTS = ["Frictape", "Roxtec", "Dropsafe", "Wolf Safety"];
 
 /**
@@ -32,6 +26,12 @@ function accountLabel(accountName: string): string {
   return trimmed && trimmed !== UNCONFIRMED_ACCOUNT ? trimmed : "";
 }
 
+/**
+ * Minutas do Technical Translator. Regras duras:
+ * - nunca inventa preço, prazo de entrega, disponibilidade ou especificação;
+ * - estratégia de margem NUNCA entra na minuta para a fábrica;
+ * - campos não informados viram [a confirmar], não chute.
+ */
 export function factoryEmailEn(input: TranslatorInput): string {
   const product = input.product.trim() || "[product to be confirmed]";
   const account = accountLabel(input.accountName);

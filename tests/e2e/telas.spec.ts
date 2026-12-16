@@ -146,6 +146,66 @@ for (const width of WIDTHS) {
 }
 
 for (const width of WIDTHS) {
+  test(`clicar no menu da própria tela não apaga campos do link em ${width}px`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+
+    await page.goto("/tradutor?conta=Petrobras&titulo=Rede&produto=Frictape", { waitUntil: "networkidle" });
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Petrobras");
+    await page.getByRole("link", { name: "Translator", exact: true }).click();
+    await page.getByLabel("Notas de escopo").fill("x");
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Petrobras");
+    await expect(page.getByLabel("Título da RFQ")).toHaveValue("Rede");
+    await expect(page.getByLabel("Produto")).toHaveValue("Frictape");
+
+    await page.goto("/pipeline?conta=MODEC&titulo=Rede&exclusiva=1", { waitUntil: "networkidle" });
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("MODEC");
+    await page.getByRole("link", { name: "Pipeline", exact: true }).click();
+    await page.getByLabel(/Próxima ação/).fill("x");
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("MODEC");
+    await expect(page.getByLabel("Título", { exact: true })).toHaveValue("Rede");
+    await expect(page.getByLabel(/Proposta exclusiva/)).toBeChecked();
+
+    expect(errors, `menu da própria tela em ${width}px sem erro de página ou console`).toEqual([]);
+  });
+
+  test(`atalho a partir de RFQ com conta na URL vale a conta da RFQ em ${width}px`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+
+    async function salvarDePrio(conta: string, titulo: string) {
+      await page.goto("/rfq?conta=PRIO", { waitUntil: "networkidle" });
+      await page.getByLabel("Conta", { exact: true }).fill(conta);
+      await page.getByLabel("Título da RFQ").fill(titulo);
+      await page.getByRole("button", { name: "Salvar RFQ" }).click();
+      return page.locator("article.card", { hasText: titulo });
+    }
+
+    const outra = await salvarDePrio("Equinor Brasil", "Rede antiderrapante de helideque");
+    await outra.getByRole("link", { name: "Preparar minuta" }).click();
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Equinor Brasil");
+
+    const outraPipeline = await salvarDePrio("Equinor Brasil", "Iluminação de área classificada");
+    await outraPipeline.first().getByRole("link", { name: "Levar ao Pipeline" }).click();
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Equinor Brasil");
+
+    const semConta = await salvarDePrio("", "Serviço geral sem conta");
+    await semConta.getByRole("link", { name: "Preparar minuta" }).click();
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("");
+
+    const semContaPipeline = await salvarDePrio("", "Serviço geral sem conta pipeline");
+    await semContaPipeline.getByRole("link", { name: "Levar ao Pipeline" }).click();
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("");
+
+    expect(errors, `atalho de RFQ com conta na URL em ${width}px sem erro`).toEqual([]);
+  });
+}
+
+for (const width of WIDTHS) {
   test(`atalho RFQ para Translator em ${width}px`, async ({ page }) => {
     const errors: string[] = [];
     page.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
