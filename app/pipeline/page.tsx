@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { forecast, parseProbabilityInput, parseValueInput } from "../../src/domain/rules";
 import type { Opportunity } from "../../src/domain/types";
 import { useAccountNameField, useInitialParam, useInitialParamField, useLocalState } from "../../src/components/localStore";
-import { hasSameAccountAndTitle } from "../../src/domain/pipelineLink";
+import { hasSameAccountAndTitle, UNCONFIRMED_ACCOUNT } from "../../src/domain/pipelineLink";
 import { createSubmitGuard } from "../../src/components/submitGuard";
 
 const STAGES = ["qualificacao", "proposta", "negociacao", "fechamento", "ganha", "perdida"];
@@ -55,7 +55,7 @@ export default function PipelinePage() {
       const saved = setOpportunities([
         {
           id: `opp-${crypto.randomUUID()}`,
-          accountName: accountName || "Conta a confirmar",
+          accountName: accountName || UNCONFIRMED_ACCOUNT,
           title,
           stage,
           valueBrl: parsedValue.value,

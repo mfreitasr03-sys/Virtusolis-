@@ -187,8 +187,10 @@ Bravante Offshore, 1 contato).
    não existe hoje.
 3. **RFQ Intelligence** → humano cola a RFQ → estrutura + classificação
    assistiva por portfólio → análise com checklist e próximas ações.
-   Atalho RFQ → Pipeline **existe hoje** (conta e título pré-preenchidos,
-   exclusiva bloqueada chega marcada); RFQ → Translator é **planejado**.
+   Atalhos RFQ → Pipeline (conta e título pré-preenchidos, exclusiva
+   bloqueada chega marcada) e RFQ → Translator (conta, título, referência
+   e prazo pré-preenchidos; produto único selecionado, vários/nenhum sem
+   escolha do sistema) **existem hoje**.
 4. **Technical Translator** → dados da RFQ/conta → minuta EN para fábrica +
    minuta PT para cliente → copiar/compartilhar em `#comex-importacao`.
    Sem preço/prazo/disponibilidade inventados; sem estratégia de margem.
@@ -326,6 +328,6 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   Workspace. Pipeline nasce vazio, sem valor de exemplo tratado como real.
 - **Planejado, não existe**: IA embarcada e `LlmProvider`, `Clock`,
   `AuditLog`/log de auditoria, casos de uso em `src/modules`, playbooks
-  versionados, atalhos RFQ → Translator e Radar → Workspace,
+  versionados, atalho Radar → Workspace,
   banco/autenticação, Caçador de portal, envio real,
   abordagem de pessoas, deploy e cobrança.

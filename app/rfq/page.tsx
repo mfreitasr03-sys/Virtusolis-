@@ -1,12 +1,13 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
 import { FEATURED_RFQ } from "../../src/domain/featuredRfq";
 import { useFeaturedRfqOpen } from "../../src/components/useFeaturedRfqOpen";
 import { classifyRfqText, evaluateRfqExclusivity, modalityForAccount } from "../../src/domain/rules";
 import { shareToWorkspace, useAccountNameField, useLocalState } from "../../src/components/localStore";
 import { createSubmitGuard } from "../../src/components/submitGuard";
-import { pipelineHrefFromRfq } from "../../src/domain/pipelineLink";
+import { pipelineHrefFromRfq, translatorHrefFromRfq, UNCONFIRMED_ACCOUNT } from "../../src/domain/pipelineLink";
 
 interface ManualRfq {
   id: string;
@@ -64,7 +65,7 @@ export default function RfqPage() {
       }
       const rfq: ManualRfq = {
         id: `rfq-${crypto.randomUUID()}`,
-        accountName: accountName || "Conta a confirmar",
+        accountName: accountName || UNCONFIRMED_ACCOUNT,
         title,
         processRef,
         deadline,
@@ -156,7 +157,7 @@ export default function RfqPage() {
         {exclusivity.blocked && (
           <p className="ok">
             Regra dura aplicada: exclusiva Frictape fora da caça — destino é o Pipeline.{" "}
-            <a className="btn" href={pipelineHrefFromRfq({ accountName, title, exclusive: true })}>Levar ao Pipeline</a>
+            <Link className="btn" href={pipelineHrefFromRfq({ accountName, title, exclusive: true })}>Levar ao Pipeline</Link>
           </p>
         )}
         {!exclusivity.blocked && exclusivity.warning && <p className="warn">{exclusivity.warning}</p>}
@@ -177,7 +178,19 @@ export default function RfqPage() {
             <strong>{rfq.title}</strong>
             <span className="muted">{rfq.accountName} · {rfq.processRef || "sem referência"} · prazo {rfq.deadline || "a confirmar"} · {rfq.products.join(", ") || "produto a validar"}</span>
             <div className="row-actions">
-              <a className="btn" href={pipelineHrefFromRfq({ accountName: rfq.accountName, title: rfq.title, exclusive: false })}>Levar ao Pipeline</a>
+              <Link className="btn" href={pipelineHrefFromRfq({ accountName: rfq.accountName, title: rfq.title, exclusive: false })}>Levar ao Pipeline</Link>
+              <Link
+                className="btn"
+                href={translatorHrefFromRfq({
+                  accountName: rfq.accountName,
+                  title: rfq.title,
+                  processRef: rfq.processRef,
+                  deadline: rfq.deadline,
+                  products: rfq.products,
+                })}
+              >
+                Preparar minuta
+              </Link>
             </div>
           </article>
         ))}

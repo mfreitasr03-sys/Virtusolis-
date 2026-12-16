@@ -1,15 +1,28 @@
 "use client";
 
 import { useState } from "react";
-import { clientDraftPt, factoryEmailEn, hasMarginLeak } from "../../src/domain/translator";
-import { shareToWorkspace } from "../../src/components/localStore";
+import {
+  clientDraftPt,
+  factoryEmailEn,
+  hasMarginLeak,
+  initialTranslatorProduct,
+  TRANSLATOR_PRODUCTS,
+} from "../../src/domain/translator";
+import {
+  shareToWorkspace,
+  useAccountNameField,
+  useInitialParam,
+  useInitialParamField,
+} from "../../src/components/localStore";
 
 export default function TranslatorPage() {
-  const [accountName, setAccountName] = useState("");
-  const [product, setProduct] = useState("Wolf Safety");
-  const [rfqTitle, setRfqTitle] = useState("");
-  const [processRef, setProcessRef] = useState("");
-  const [deadline, setDeadline] = useState("");
+  const [accountName, setAccountName] = useAccountNameField();
+  const productParam = useInitialParam("produto");
+  const [productInput, setProductInput] = useState<string | null>(null);
+  const product = productInput ?? initialTranslatorProduct(productParam);
+  const [rfqTitle, setRfqTitle] = useInitialParamField("titulo");
+  const [processRef, setProcessRef] = useInitialParamField("referencia");
+  const [deadline, setDeadline] = useInitialParamField("prazo");
   const [scopeNotes, setScopeNotes] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -45,11 +58,11 @@ export default function TranslatorPage() {
         <label>Conta<input value={accountName} onChange={(e) => setAccountName(e.target.value)} /></label>
         <label>
           Produto
-          <select value={product} onChange={(e) => setProduct(e.target.value)}>
-            <option>Frictape</option>
-            <option>Roxtec</option>
-            <option>Dropsafe</option>
-            <option>Wolf Safety</option>
+          <select value={product} onChange={(e) => setProductInput(e.target.value)}>
+            {product === "" && <option value="">Escolha o produto</option>}
+            {TRANSLATOR_PRODUCTS.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
           </select>
         </label>
         <label>Título da RFQ<input value={rfqTitle} onChange={(e) => setRfqTitle(e.target.value)} /></label>
@@ -79,7 +92,11 @@ export default function TranslatorPage() {
               setNotice("Bloqueado: a minuta EN contém margem/desconto. Remova antes de compartilhar.");
               return;
             }
-            const shared = shareToWorkspace("#comex-importacao", `Minuta fábrica: ${product} — ${accountName}`, en);
+            const shared = shareToWorkspace(
+              "#comex-importacao",
+              `Minuta fábrica: ${product || "produto a confirmar"}${accountName.trim() ? ` — ${accountName.trim()}` : ""}`,
+              en,
+            );
             setNotice(shared ? "Compartilhado em #comex-importacao." : "Não foi possível gravar neste navegador. Nada foi compartilhado.");
           }}
         >
