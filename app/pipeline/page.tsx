@@ -30,10 +30,6 @@ export default function PipelinePage() {
 
   const totals = forecast(opportunities);
 
-  function persist(next: Opportunity[]): boolean {
-    return setOpportunities(next);
-  }
-
   const [notice, setNotice] = useState("");
   function add() {
     if (!submitGuard.current.tryAcquire()) return;
@@ -52,7 +48,7 @@ export default function PipelinePage() {
         setNotice("Probabilidade inválida: informe um número de 0 a 100 (ex.: 50, 50% ou 12,5%) ou deixe vazio. Nada foi salvo.");
         return;
       }
-      const saved = persist([
+      const saved = setOpportunities([
         {
           id: `opp-${crypto.randomUUID()}`,
           accountName: accountName || "Conta a confirmar",
@@ -109,8 +105,8 @@ export default function PipelinePage() {
         </label>
         <label>Valor (R$, opcional)<input inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} placeholder="Deixe vazio se não houver valor real" /></label>
         <label>Probabilidade (%) — informe, sem padrão inventado<input inputMode="numeric" value={probability} onChange={(e) => setProbability(e.target.value)} placeholder="Ex.: 50" /></label>
-        <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <input type="checkbox" checked={exclusive} onChange={(e) => setExclusive(e.target.checked)} style={{ width: "auto" }} />
+        <label className="checkbox-label">
+          <input type="checkbox" className="auto-width" checked={exclusive} onChange={(e) => setExclusive(e.target.checked)} />
           Proposta exclusiva/single-source Frictape (inbound, não caçada)
         </label>
         <label>Próxima ação<input value={nextAction} onChange={(e) => setNextAction(e.target.value)} /></label>
@@ -128,16 +124,16 @@ export default function PipelinePage() {
               {opp.accountName} · {STAGE_LABELS[opp.stage] ?? opp.stage} · {opp.valueBrl !== null ? brl(opp.valueBrl) : "sem valor informado"} · {opp.probability === null ? "probabilidade não informada" : `${Math.round(opp.probability * 100)}%`}
               {opp.exclusiveFrictape ? " · EXCLUSIVA FRICTAPE (inbound)" : ""}{opp.nextAction ? ` · próxima ação: ${opp.nextAction}` : ""}{opp.followUpDate ? ` · follow-up ${opp.followUpDate}` : ""}
             </span>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <div className="row-actions">
               <select
                 aria-label={`Estágio de ${opp.title}`}
                 value={opp.stage}
-                onChange={(e) => { if (!persist(opportunities.map((o) => o.id === opp.id ? { ...o, stage: e.target.value } : o))) setNotice("Não foi possível gravar neste navegador."); }}
-                style={{ width: "auto" }}
+                onChange={(e) => { if (!setOpportunities(opportunities.map((o) => o.id === opp.id ? { ...o, stage: e.target.value } : o))) setNotice("Não foi possível gravar neste navegador."); }}
+                className="auto-width"
               >
                 {STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}
               </select>
-              <button type="button" className="btn" onClick={() => { if (!persist(opportunities.filter((o) => o.id !== opp.id))) setNotice("Não foi possível gravar neste navegador."); }}>Remover</button>
+              <button type="button" className="btn" onClick={() => { if (!setOpportunities(opportunities.filter((o) => o.id !== opp.id))) setNotice("Não foi possível gravar neste navegador."); }}>Remover</button>
             </div>
           </article>
         ))}

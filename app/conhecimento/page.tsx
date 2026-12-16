@@ -34,14 +34,14 @@ export default function KnowledgePage() {
         <button type="submit" className="btn primary">Perguntar</button>
       </form>
 
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
+      <div className="row-actions row-actions-spaced">
         {EXAMPLES.map((example) => (
           <button key={example} type="button" className="btn" onClick={() => ask(example)}>{example}</button>
         ))}
       </div>
 
       {answer && (
-        <article className="card" style={{ marginTop: 20 }}>
+        <article className="card card-top-space-lg">
           {answer.product && <span className="tag">{answer.product.toUpperCase()}</span>}
           <p>{answer.answer}</p>
           {answer.crossSell && <p><strong>Cross-sell:</strong> {answer.crossSell}</p>}

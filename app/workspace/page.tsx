@@ -44,12 +44,13 @@ export default function WorkspacePage() {
         <p>Canais internos locais · cards dos módulos caem aqui · nada sai do sistema</p>
       </header>
 
-      <div className="nav" role="tablist" aria-label="Canais">
+      <div className="nav" role="group" aria-label="Canais">
         {CHANNELS.map((c) => (
           <button
             key={c}
             type="button"
             className={channel === c ? "btn primary" : "btn"}
+            aria-pressed={channel === c}
             onClick={() => setChannel(c)}
           >
             {c}

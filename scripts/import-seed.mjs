@@ -3,8 +3,9 @@
  * já sanitizada: sem e-mail, telefone ou LinkedIn. A seed real NÃO vai para
  * repositório público; o arquivo gerado fica fora do Git (ver .gitignore).
  *
- * Uso: node scripts/import-seed.mjs [caminho-da-seed-origem]
- * Padrão: ../virtusolis/prospectos-seed.json
+ * Uso: node scripts/import-seed.mjs [caminho-da-seed-origem] [caminho-de-saida]
+ * Padrão: origem ../virtusolis/prospectos-seed.json,
+ * saída src/data/generated/seed.json (fora do Git).
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -12,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sourcePath = resolve(process.argv[2] ?? resolve(here, "../../virtusolis/prospectos-seed.json"));
-const outPath = resolve(here, "../src/data/generated/seed.json");
+const outPath = resolve(process.argv[3] ?? resolve(here, "../src/data/generated/seed.json"));
 
 const raw = JSON.parse(readFileSync(sourcePath, "utf8"));
 
@@ -38,24 +39,18 @@ const accounts = raw.empresas.map((e) => ({
   name: e["Empresa"],
   priority: e["Prioridade"],
   segment: e["Segmento"],
-  category: e["Categoria"],
   potential: e["Potencial comercial"],
-  status: e["Status"],
   helideck: e["Tem helideck?"] ?? null,
-  portfolio: e["Portfólio aplicável"],
   coreFit: (() => {
     const fit = String(e["Aderência ao núcleo offshore/naval"]);
     if (fit.startsWith("Núcleo")) return "nucleo";
     if (fit.startsWith("Adjacente")) return "adjacente";
     throw new Error(`Aderência desconhecida para ${e["Empresa"]}: ${fit} (onshore não entra disfarçado)`);
   })(),
-  coreFitBasis: e["Base da classificação"],
-  origin: e["Origem"],
   portal: {
     name: e["Portal de RFQ/compras"],
     identified: e["Portal de RFQ/compras"] !== "Não identificado publicamente",
     confidence: e["Confiança do portal"],
-    source: e["Fonte do portal"] ?? null,
     note: e["Observação do portal"] ?? null,
   },
 }));
@@ -70,40 +65,32 @@ const contacts = raw.contatos.map((c, i) => {
   return {
     id: `contato-${i + 1}`,
     accountId: account?.id ?? null,
-    accountNameRaw: c["Empresa"],
     name: c["Nome"],
     role: c["Cargo"],
-    area: c["Área"],
     buyingRole: c["Papel no ciclo de compra"],
-    productFit: {
-      Frictape: c["Frictape"],
-      Roxtec: c["Roxtec"],
-      Dropsafe: c["Dropsafe"],
-      "Wolf Safety": c["Wolf Safety"],
-    },
-    fullPortfolioFit: c["Aptidão ao portfólio completo"],
-    confidence: c["Confiança"],
-    origin: c["Origem"],
   };
 });
 
+// Normalização na importação (não na renderização): a frase de abordagem
+// vira a instrução sem abordagem já na seed gerada. Seed real antiga
+// precisa ser reimportada para refletir isto.
+const normalizeNextListAction = (text) =>
+  String(text ?? "").replace(
+    /confirmar canal de compras com o contato mapeado antes de qualquer abordagem/i,
+    "Confirmar canal de compras — sem abordagem; aguardar palavra de Marlon",
+  );
+
 const offers = raw.ofertas.map((o) => ({
-  accountId: accountByName.get(o["Empresa"])?.id ?? slug(o["Empresa"]),
-  accountName: o["Empresa"],
-  priority: o["Prioridade"],
-  segment: o["Segmento"],
+  accountId: accountByName.get(o["Empresa"])?.id ?? null,
   strongestFit: o["Maior aderência"],
   openingOffer: o["Oferta para abrir a conta"],
   crossSell: o["Cross-sell na sequência"],
-  rationale: o["Justificativa"],
   buyerContact: o["Contato comprador"],
   specifierContact: o["Contato especificador/aprovador"],
-  nextListAction: o["Próxima ação de lista"],
+  nextListAction: normalizeNextListAction(o["Próxima ação de lista"]),
 }));
 
 const seed = {
-  generatedAt: new Date().toISOString(),
-  source: "Planilha oficial Virtusolis_Prospectos_Unificado.xlsx (export local)",
   accounts,
   contacts,
   offers,
@@ -114,23 +101,66 @@ const seed = {
 // reprova o import — sanitização não é só remover colunas nomeadas.
 const SENSITIVE = /[\w.+-]+@[\w-]+\.[\w.]+|https?:\/\/|linkedin\.com|\+?\d[\d\s().-]{8,}\d/i;
 const serialized = JSON.stringify({ accounts, contacts, offers });
-const sensitiveHit = serialized.match(SENSITIVE);
-if (sensitiveHit) {
-  console.error(`Seed reprovada na varredura de dados sensíveis: "${sensitiveHit[0]}"`);
+if (SENSITIVE.test(serialized)) {
+  // Sem imprimir o dado encontrado: ele é justamente o dado sensível.
+  console.error("Seed reprovada na varredura de dados sensíveis (dado não exibido).");
   process.exit(1);
 }
 
-// Validação dura: se a seed mudar de forma, o import falha em vez de chutar.
-const checks = [
-  ["contas", accounts.length, 70],
-  ["contatos", contacts.length, 106],
-  ["ofertas", offers.length, 70],
-];
-for (const [label, got, expected] of checks) {
-  if (got !== expected) {
-    console.error(`Seed inválida: ${label} = ${got}, esperado ${expected}`);
-    process.exit(1);
+// Integridade (sem totais fixos: a base pode crescer): listas não vazias,
+// ids únicos, campos obrigatórios presentes e toda oferta ligada a uma
+// conta. Se a seed mudar de forma, o import falha em vez de chutar.
+const problems = [];
+const requireList = (label, list) => {
+  if (!Array.isArray(list) || list.length === 0) problems.push(`${label}: lista vazia ou ausente`);
+};
+requireList("contas", accounts);
+requireList("contatos", contacts);
+requireList("ofertas", offers);
+
+const requireUniqueIds = (label, list) => {
+  const seen = new Set();
+  for (const item of list) {
+    if (seen.has(item.id)) problems.push(`${label}: id duplicado "${item.id}"`);
+    seen.add(item.id);
   }
+};
+requireUniqueIds("contas", accounts);
+requireUniqueIds("contatos", contacts);
+
+const isBlank = (value) => value === undefined || value === null || String(value).trim() === "";
+const requireFields = (label, list, fields) => {
+  list.forEach((item, index) => {
+    for (const field of fields) {
+      if (isBlank(item[field])) problems.push(`${label}[${index}]: campo obrigatório ausente "${field}"`);
+    }
+  });
+};
+// helideck e portal.note são anuláveis de propósito; os demais, não.
+requireFields("contas", accounts, ["id", "name", "priority", "segment", "potential", "coreFit"]);
+accounts.forEach((account, index) => {
+  for (const field of ["name", "confidence"]) {
+    if (isBlank(account.portal?.[field])) {
+      problems.push(`contas[${index}]: campo obrigatório ausente "portal.${field}"`);
+    }
+  }
+});
+requireFields("contatos", contacts, ["id", "name", "role", "buyingRole"]);
+requireFields("ofertas", offers, [
+  "strongestFit", "openingOffer", "crossSell",
+  "buyerContact", "specifierContact", "nextListAction",
+]);
+
+const accountIds = new Set(accounts.map((a) => a.id));
+offers.forEach((offer, index) => {
+  if (!offer.accountId || !accountIds.has(offer.accountId)) {
+    problems.push(`ofertas[${index}]: oferta sem conta correspondente`);
+  }
+});
+
+if (problems.length > 0) {
+  for (const problem of problems) console.error(`Seed inválida: ${problem}`);
+  process.exit(1);
 }
 
 mkdirSync(dirname(outPath), { recursive: true });

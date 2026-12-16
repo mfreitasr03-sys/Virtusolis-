@@ -1,3 +1,4 @@
+import { foldText } from "./text";
 import type { ModalityInfo, Opportunity, Product, RfqCandidate } from "./types";
 
 /**
@@ -64,10 +65,6 @@ function isHuntable(candidate: RfqCandidate): boolean {
   return !candidate.exclusiveFrictape;
 }
 
-export function huntableCandidates(candidates: RfqCandidate[]): RfqCandidate[] {
-  return candidates.filter(isHuntable);
-}
-
 /** Forecast do pipeline: bruto e ponderado, só sobre valores informados. */
 export function forecast(opportunities: Opportunity[]): {
   grossBrl: number;
@@ -115,11 +112,7 @@ const PRODUCT_KEYWORDS: Record<Product, string[]> = {
 };
 
 function normalizeText(text: string): string {
-  return text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/-/g, " ");
+  return foldText(text).replace(/-/g, " ");
 }
 
 /** Casa a frase por palavra inteira, aceitando plural simples (s/es). */

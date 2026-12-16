@@ -129,3 +129,15 @@ th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: l
 .warn { color: var(--gold); font-size: 0.9rem; }
 .account-list a { display: inline-flex; align-items: center; min-height: 44px; }
 .kpi .value { overflow-wrap: anywhere; }
+
+.row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.row-actions-spaced { margin-top: 14px; }
+.card-bottom-space { margin-bottom: 20px; }
+.card-top-space { margin-top: 16px; }
+.card-top-space-lg { margin-top: 20px; }
+.title-tight { margin-top: 8px; }
+.table-scroll { overflow-x: auto; }
+.checkbox-label { display: flex; gap: 8px; align-items: center; }
+.auto-width { width: auto; }
+textarea.draft-en { min-height: 260px; }
+textarea.draft-pt { min-height: 220px; }

@@ -1,3 +1,4 @@
+import { foldText } from "./text";
 import type { Product } from "./types";
 
 export interface KnowledgeAnswer {
@@ -40,10 +41,7 @@ const KNOWLEDGE: { keywords: string[]; product: Product; answer: string; crossSe
 
 /** Resposta assistiva determinística; especificação fina exige manual oficial. */
 export function answerKnowledge(question: string): KnowledgeAnswer {
-  const normalized = question
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
+  const normalized = foldText(question);
   const hit = KNOWLEDGE.find((entry) =>
     entry.keywords.some((keyword) => normalized.includes(keyword)),
   );
