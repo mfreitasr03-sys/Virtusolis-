@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyRfqText,
+  evaluateRfqExclusivity,
   forecast,
-  huntableCandidates,
   modalityForAccount,
+  parseBrl,
 } from "../src/domain/rules";
-import type { Opportunity, RfqCandidate } from "../src/domain/types";
+import type { Opportunity } from "../src/domain/types";
 
 describe("modalidade de compra", () => {
   it("afirma modalidade só onde há evidência", () => {
@@ -23,14 +24,22 @@ describe("modalidade de compra", () => {
 });
 
 describe("regra dura: exclusiva Frictape não se caça", () => {
-  const candidates: RfqCandidate[] = [
-    { id: "1", accountName: "MODEC", product: "Frictape", exclusiveFrictape: true, source: "inbound" },
-    { id: "2", accountName: "Equinor Brasil", product: "Frictape", exclusiveFrictape: false, source: "manual" },
-    { id: "3", accountName: "Petrobras", product: "Wolf Safety", exclusiveFrictape: false, source: "fonte-publica" },
-  ];
-
   it("exclui exclusiva da caça e mantém contexto não exclusivo", () => {
-    expect(huntableCandidates(candidates).map((c) => c.id)).toEqual(["2", "3"]);
+    expect(
+      evaluateRfqExclusivity({
+        exclusiveChecked: true, singleSourceAccount: false, products: ["Frictape"],
+      }).blocked,
+    ).toBe(true);
+    expect(
+      evaluateRfqExclusivity({
+        exclusiveChecked: false, singleSourceAccount: false, products: ["Frictape"],
+      }).blocked,
+    ).toBe(false);
+    expect(
+      evaluateRfqExclusivity({
+        exclusiveChecked: false, singleSourceAccount: false, products: ["Wolf Safety"],
+      }).blocked,
+    ).toBe(false);
   });
 });
 
@@ -69,9 +78,7 @@ describe("classificação assistiva de RFQ manual", () => {
   });
 });
 
-import { parseBrl } from "../src/domain/rules";
-
-describe("correções da auditoria 1", () => {
+describe("forecast, modalidade, classificação e parseBrl em casos-limite", () => {
   it("forecast exclui ganha/perdida e valor negativo", () => {
     const opportunities: Opportunity[] = [
       { id: "a", accountName: "X", title: "x", stage: "perdida", valueBrl: 500_000, probability: 0.9, exclusiveFrictape: false },

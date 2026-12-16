@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { Account, Contact, Offer, SeedData } from "../domain/types";
+import type { SeedData } from "../domain/types";
 import exampleSeed from "./seed.example.json";
 
 /**
@@ -15,9 +15,6 @@ import exampleSeed from "./seed.example.json";
 export interface Repository {
   seed(): SeedData;
   seedKind(): "real-local" | "sintetica";
-  accounts(): Account[];
-  contacts(): Contact[];
-  offers(): Offer[];
 }
 
 function loadSeed(): { seed: SeedData; kind: "real-local" | "sintetica" } {
@@ -43,15 +40,6 @@ class LocalSeedRepository implements Repository {
   }
   seedKind(): "real-local" | "sintetica" {
     return this.load().kind;
-  }
-  accounts(): Account[] {
-    return this.seed().accounts;
-  }
-  contacts(): Contact[] {
-    return this.seed().contacts;
-  }
-  offers(): Offer[] {
-    return this.seed().offers;
   }
 }
 

@@ -6,7 +6,7 @@ import {
   parseValueInput,
 } from "../src/domain/rules";
 import { hasMarginLeak } from "../src/domain/translator";
-import { applyLocalState, loadLocal, saveLocal } from "../src/components/localStore";
+import { loadLocal, saveLocal } from "../src/components/localStore";
 import { createSubmitGuard } from "../src/components/submitGuard";
 
 describe("SLOP-02.1 probabilidade e valor", () => {
@@ -150,25 +150,8 @@ describe("SLOP-02 correção 1: getter de window.localStorage lançando", () => 
   });
 });
 
-describe("SLOP-02 correção 2: falha de gravação não atualiza cache nem dispara evento", () => {
-  it("save false: sem cache, sem evento, retorna false; save true: cache e evento", () => {
-    const calls: string[] = [];
-    const failed = applyLocalState({
-      save: () => false,
-      setCache: () => calls.push("cache"),
-      dispatch: () => calls.push("event"),
-    });
-    expect(failed).toBe(false);
-    expect(calls).toEqual([]);
-    const ok = applyLocalState({
-      save: () => true,
-      setCache: () => calls.push("cache"),
-      dispatch: () => calls.push("event"),
-    });
-    expect(ok).toBe(true);
-    expect(calls).toEqual(["cache", "event"]);
-  });
-});
+// A falha de gravação sem atualizar cache/evento é testada pelo
+// comportamento de useLocalState em tests/slop03.test.ts.
 
 describe("SLOP-02 correção 3: Frictape+outros fora de conta single-source salva tudo", () => {
   it("conta comum (Petrobras): todos os produtos, sem aviso", () => {

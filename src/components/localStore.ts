@@ -91,21 +91,6 @@ function snapshot<T>(key: string, fallback: T): T {
 }
 
 /**
- * Commit do estado local: cache e evento só mudam se a gravação
- * funcionou. Falha mantém lista/KPIs como antes.
- */
-export function applyLocalState(effects: {
-  save: () => boolean;
-  setCache: () => void;
-  dispatch: () => void;
-}): boolean {
-  if (!effects.save()) return false;
-  effects.setCache();
-  effects.dispatch();
-  return true;
-}
-
-/**
  * Estado persistido em localStorage, sem efeito de sincronização.
  * O setter retorna se a gravação funcionou.
  */
@@ -122,12 +107,13 @@ export function useLocalState<T>(key: string, fallback: T): [T, (next: T) => boo
     () => snapshot(key, fallback),
     () => fallback,
   );
-  const setValue = (next: T): boolean =>
-    applyLocalState({
-      save: () => saveLocal(key, next),
-      setCache: () => cache.set(key, { raw: readLocalRaw(key), value: next }),
-      dispatch: () => window.dispatchEvent(new Event(`virtusolis:${key}`)),
-    });
+  // Cache e evento só mudam se a gravação funcionou; falha mantém o antes.
+  const setValue = (next: T): boolean => {
+    if (!saveLocal(key, next)) return false;
+    cache.set(key, { raw: readLocalRaw(key), value: next });
+    window.dispatchEvent(new Event(`virtusolis:${key}`));
+    return true;
+  };
   return [value, setValue];
 }
 

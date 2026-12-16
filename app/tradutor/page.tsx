@@ -68,8 +68,8 @@ export default function TranslatorPage() {
         </p>
       )}
       {marginLeak && <p className="warn">Bloqueio: as notas de escopo citam margem/desconto. Remova antes de enviar à fábrica — estratégia de margem nunca vaza.</p>}
-      <textarea aria-label="Minuta EN editável" value={en} onChange={(e) => setEnDraft(e.target.value)} style={{ minHeight: 260 }} />
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <textarea aria-label="Minuta EN editável" className="draft-en" value={en} onChange={(e) => setEnDraft(e.target.value)} />
+      <div className="row-actions">
         <button type="button" className="btn" onClick={() => copy(en, "Minuta EN")}>Copiar EN</button>
         <button
           type="button"
@@ -89,7 +89,7 @@ export default function TranslatorPage() {
 
       <h2>Minuta para o cliente (PT)</h2>
       {marginLeakPt && <p className="warn">Bloqueio: a minuta PT cita margem/desconto. Remova antes de copiar.</p>}
-      <textarea aria-label="Minuta PT editável" value={pt} onChange={(e) => setPtDraft(e.target.value)} style={{ minHeight: 220 }} />
+      <textarea aria-label="Minuta PT editável" className="draft-pt" value={pt} onChange={(e) => setPtDraft(e.target.value)} />
       <button type="button" className="btn" onClick={() => copy(pt, "Minuta PT")}>Copiar PT</button>
       {notice && <p className="ok">{notice}</p>}
       <p className="muted">Envio é humano, fora do sistema, após revisão. Nada é enviado automaticamente.</p>

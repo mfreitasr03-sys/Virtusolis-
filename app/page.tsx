@@ -1,5 +1,9 @@
+import { FEATURED_RFQ, isFeaturedRfqOpen } from "../src/domain/featuredRfq";
 import { dashboardKpis } from "../src/domain/kpis";
 import { repository } from "../src/data/repository";
+
+// Dinâmico: o estado aberto/encerrado da RFQ em destaque depende da data.
+export const dynamic = "force-dynamic";
 
 const MODULES: { name: string; description: string; status: string; live: boolean }[] = [
   { name: "Dashboard", description: "KPIs da base e RFQ real em destaque.", status: "Base pronta", live: true },
@@ -14,6 +18,7 @@ const MODULES: { name: string; description: string; status: string; live: boolea
 ];
 
 export default function DashboardPage() {
+  const featuredOpen = isFeaturedRfqOpen(new Date());
   const kpis = dashboardKpis(repository.seed());
   const seedKind = repository.seedKind();
 
@@ -48,11 +53,20 @@ export default function DashboardPage() {
 
       <h2>RFQ real em destaque</h2>
       <article className="card rfq-real">
-        <span className="badge">RFQ REAL · FONTE PÚBLICA 16/12/2026</span>
-        <h3>Petrobras via Petronect — processo 7004707427</h3>
+        <span className="badge">
+          {featuredOpen
+            ? `RFQ REAL · FONTE PÚBLICA ${FEATURED_RFQ.sourceCheckedLabel}`
+            : `RFQ REAL ENCERRADA · PRAZO ${FEATURED_RFQ.deadlineLabel}`}
+        </span>
+        <h3>{FEATURED_RFQ.accountName} via {FEATURED_RFQ.portal} — processo {FEATURED_RFQ.processRef}</h3>
         <p>
-          Iluminação industrial para área classificada (<strong>Wolf Safety</strong>),
-          publicada em 11/12/2026, prazo até <strong>04/01/2027</strong>.
+          {FEATURED_RFQ.title} (<strong>{FEATURED_RFQ.product}</strong>),
+          publicada em {FEATURED_RFQ.publishedLabel},{" "}
+          {featuredOpen ? (
+            <>prazo até <strong>{FEATURED_RFQ.deadlineLabel}</strong>.</>
+          ) : (
+            <>prazo encerrado em <strong>{FEATURED_RFQ.deadlineLabel}</strong>.</>
+          )}
         </p>
         <p>
           Modalidade: licitação pública Petronect. Estratégia: margem defendida por

@@ -2,12 +2,12 @@
 
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { featuredRfqSuggestion } from "../domain/featuredRfq";
 import { CHANNELS, shareToWorkspace } from "./localStore";
 
 const SUGGESTIONS: Record<string, string[]> = {
   "/": [
     "Comece pelas contas A sem portal identificado: confirmar canal de compra é a próxima ação de lista.",
-    "RFQ real da Petrobras (7004707427) vence 04/01/2027: validar cadastro/qualificação no Petronect.",
   ],
   "/radar": [
     "Filtre por prioridade A e maior aderência para montar a primeira onda.",
@@ -46,7 +46,11 @@ export function Copilot() {
     setSharedChannel(null);
     setShareFailed(false);
   }
-  const suggestions = SUGGESTIONS[pathname] ?? SUGGESTIONS["/"];
+  const featuredSuggestion = featuredRfqSuggestion(new Date());
+  const suggestions =
+    pathname === "/" && featuredSuggestion
+      ? [...SUGGESTIONS["/"], featuredSuggestion]
+      : (SUGGESTIONS[pathname] ?? SUGGESTIONS["/"]);
 
   return (
     <aside className="copilot">

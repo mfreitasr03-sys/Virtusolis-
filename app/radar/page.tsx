@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { modalityForAccount } from "../../src/domain/rules";
+import { foldText } from "../../src/domain/text";
 import { repository } from "../../src/data/repository";
 
 interface RadarSearch {
@@ -19,11 +20,9 @@ export default async function RadarPage({
   const seed = repository.seed();
   const offerByAccount = new Map(seed.offers.map((o) => [o.accountId, o]));
 
-  const fold = (text: string) =>
-    text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const filtered = seed.accounts.filter((account) => {
     const offer = offerByAccount.get(account.id);
-    if (params.q && !fold(account.name).includes(fold(params.q))) return false;
+    if (params.q && !foldText(account.name).includes(foldText(params.q))) return false;
     if (params.prioridade && account.priority !== params.prioridade) return false;
     if (params.aderencia && offer?.strongestFit !== params.aderencia) return false;
     if (params.portal === "identificado" && !account.portal.identified) return false;
@@ -84,11 +83,11 @@ export default async function RadarPage({
       </form>
 
       {selected && selectedOffer && modality && (
-        <article className="card" style={{ marginBottom: 20 }}>
+        <article className="card card-bottom-space">
           <span className="tag">
             PRIORIDADE {selected.priority} · {selected.segment.toUpperCase()}
           </span>
-          <h2 style={{ marginTop: 8 }}>{selected.name}</h2>
+          <h2 className="title-tight">{selected.name}</h2>
           <p className="muted">{selected.potential}</p>
           <p><strong>Modalidade:</strong> {modality.label}</p>
           <p><strong>Estratégia de margem:</strong> {modality.marginStrategy}</p>
@@ -99,9 +98,9 @@ export default async function RadarPage({
             {selected.portal.identified && ` (confiança ${selected.portal.confidence.toLowerCase()})`}
             {selected.portal.note && ` — ${selected.portal.note}`}
           </p>
-          <p><strong>Próxima ação de lista:</strong> {selectedOffer.nextListAction.replace(/confirmar canal de compras com o contato mapeado antes de qualquer abordagem/i, "Confirmar canal de compras — sem abordagem; aguardar palavra de Marlon")}</p>
+          <p><strong>Próxima ação de lista:</strong> {selectedOffer.nextListAction}</p>
           <p className="muted">Lista não é autorização de contato: nenhuma abordagem sem palavra expressa de Marlon.</p>
-          <p style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <p className="row-actions">
             <Link className="btn" href={`/rfq?conta=${encodeURIComponent(selected.name)}`}>Registrar RFQ manual</Link>
             <Link className="btn" href={`/pipeline?conta=${encodeURIComponent(selected.name)}`}>Criar oportunidade</Link>
           </p>
@@ -109,7 +108,7 @@ export default async function RadarPage({
           {selectedContacts.length === 0 ? (
             <p className="muted">Sem contato nomeado vinculado nesta conta.</p>
           ) : (
-            <div style={{ overflowX: "auto" }}><table>
+            <div className="table-scroll"><table>
               <thead><tr><th>Nome</th><th>Cargo</th><th>Papel</th></tr></thead>
               <tbody>
                 {selectedContacts.map((contact) => (

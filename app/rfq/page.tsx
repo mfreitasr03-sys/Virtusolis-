@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { FEATURED_RFQ, isFeaturedRfqOpen } from "../../src/domain/featuredRfq";
 import { classifyRfqText, evaluateRfqExclusivity, modalityForAccount } from "../../src/domain/rules";
 import { shareToWorkspace, useAccountNameField, useLocalState } from "../../src/components/localStore";
 import { createSubmitGuard } from "../../src/components/submitGuard";
@@ -28,6 +29,7 @@ export default function RfqPage() {
   const [notice, setNotice] = useState("");
 
 
+  const featuredOpen = isFeaturedRfqOpen(new Date());
   const products = classifyRfqText(`${title} ${text}`);
   const modality = accountName ? modalityForAccount(accountName) : null;
 
@@ -109,10 +111,21 @@ export default function RfqPage() {
         <p>Humano caça a RFQ e traz para cá · análise assistiva · exclusiva Frictape vive no Pipeline</p>
       </header>
 
-      <article className="card rfq-real" style={{ marginBottom: 20 }}>
-        <span className="badge">EXEMPLO REAL · FONTE PÚBLICA 16/12/2026</span>
-        <h3>Petrobras via Petronect — 7004707427</h3>
-        <p>Iluminação industrial para área classificada (Wolf Safety), prazo até <strong>04/01/2027</strong>.</p>
+      <article className="card rfq-real card-bottom-space">
+        <span className="badge">
+          {featuredOpen
+            ? `EXEMPLO REAL · FONTE PÚBLICA ${FEATURED_RFQ.sourceCheckedLabel}`
+            : `EXEMPLO REAL ENCERRADO · PRAZO ${FEATURED_RFQ.deadlineLabel}`}
+        </span>
+        <h3>{FEATURED_RFQ.accountName} via {FEATURED_RFQ.portal} — {FEATURED_RFQ.processRef}</h3>
+        <p>
+          {FEATURED_RFQ.title} ({FEATURED_RFQ.product}),{" "}
+          {featuredOpen ? (
+            <>prazo até <strong>{FEATURED_RFQ.deadlineLabel}</strong>.</>
+          ) : (
+            <>prazo encerrado em <strong>{FEATURED_RFQ.deadlineLabel}</strong>.</>
+          )}
+        </p>
       </article>
 
       <form className="stack" onSubmit={(e) => e.preventDefault()}>
@@ -121,13 +134,13 @@ export default function RfqPage() {
         <label>Referência do processo<input value={processRef} onChange={(e) => setProcessRef(e.target.value)} placeholder="Ex.: 7004707427" /></label>
         <label>Prazo de submissão<input value={deadline} onChange={(e) => setDeadline(e.target.value)} placeholder="Ex.: 04/01/2027" /></label>
         <label>Texto da RFQ (cole o que você caçou)<textarea value={text} onChange={(e) => setText(e.target.value)} /></label>
-        <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <input type="checkbox" checked={exclusive} onChange={(e) => setExclusive(e.target.checked)} style={{ width: "auto" }} />
+        <label className="checkbox-label">
+          <input type="checkbox" className="auto-width" checked={exclusive} onChange={(e) => setExclusive(e.target.checked)} />
           Proposta exclusiva/single-source Frictape (inbound)
         </label>
       </form>
 
-      <article className="card" style={{ marginTop: 16 }}>
+      <article className="card card-top-space">
         <h3>Análise assistiva</h3>
         <p className="muted">
           Produtos do portfólio detectados: {products.length ? products.join(", ") : "nenhum detectado — validar manualmente"}.
@@ -141,7 +154,7 @@ export default function RfqPage() {
         {exclusivity.blocked && <p className="ok">Regra dura aplicada: exclusiva Frictape fora da caça — destino é o Pipeline.</p>}
         {!exclusivity.blocked && exclusivity.warning && <p className="warn">{exclusivity.warning}</p>}
         <p className="muted">Checklist: confirmar especificação e certificação exigidas; validar cadastro/qualificação no portal; confirmar contato comprador e especificador; não comprometer preço/prazo antes da fábrica.</p>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div className="row-actions">
           <button type="button" className="btn primary" onClick={save}>Salvar RFQ</button>
           <button type="button" className="btn" onClick={share}>
             Enviar para #cotacoes-rfq
