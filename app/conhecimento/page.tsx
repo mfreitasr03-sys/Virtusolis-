@@ -12,18 +12,18 @@ const EXAMPLES = [
 
 export default function KnowledgePage() {
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState<KnowledgeAnswer | null>(null);
+  const [answers, setAnswers] = useState<KnowledgeAnswer[]>([]);
 
   function ask(text: string) {
     setQuestion(text);
-    setAnswer(answerKnowledge(text));
+    setAnswers(answerKnowledge(text));
   }
 
   return (
     <main>
       <header className="top">
-        <h1>Technical <span>Knowledge</span></h1>
-        <p>Resposta assistiva sobre o portfólio · especificação fina exige manual oficial</p>
+        <h1>Guia rápido do <span>portfólio</span></h1>
+        <p>Technical Knowledge assistivo sobre o portfólio · especificação fina exige manual oficial</p>
       </header>
 
       <form className="stack" onSubmit={(e) => { e.preventDefault(); ask(question); }}>
@@ -40,16 +40,14 @@ export default function KnowledgePage() {
         ))}
       </div>
 
-      {answer && (
-        <article className="card card-top-space-lg">
+      {answers.map((answer) => (
+        <article className="card card-top-space-lg" key={answer.product ?? "sem-base"}>
           {answer.product && <span className="tag">{answer.product.toUpperCase()}</span>}
           <p>{answer.answer}</p>
           {answer.crossSell && <p><strong>Cross-sell:</strong> {answer.crossSell}</p>}
-          {answer.needsOfficialManual && (
-            <p className="muted">Resposta assistiva (DEMO determinístico, sem IA externa nesta etapa). Dependência: confirmar especificação, certificação e limites no manual oficial do fabricante antes de propor.</p>
-          )}
         </article>
-      )}
+      ))}
+      <p className="muted card-top-space-lg">Resposta assistiva (DEMO determinístico, sem IA externa nesta etapa). Dependência: confirmar especificação, certificação e limites no manual oficial do fabricante antes de propor.</p>
     </main>
   );
 }

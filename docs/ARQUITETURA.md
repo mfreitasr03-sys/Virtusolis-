@@ -5,8 +5,8 @@
 > adotada para este projeto a pedido de Marlon — playbooks + princípios,
 > entender antes de codar, revisão adversarial, verificação com evidência,
 > *verify first, then scale* — combinada à governança de Marlon (branch por
-> etapa quando houver repositório, testes reais antes de merge, auditoria
-> independente em no máximo 2 rodadas, gates explícitos).
+> etapa, testes reais antes de merge, auditoria independente sem limite
+> de rodadas e merge só com autorização expressa de Marlon em cada PR).
 > Isto **não** afirma que Marlon usa ou instalou pstack nos projetos dele;
 > a relação registrada é de convergência independente de método.
 
@@ -41,21 +41,24 @@ primeira.
   disponibilidade ou especificação.
 - **Pipeline Intelligence**: oportunidades editáveis, estágios, forecast
   bruto e ponderado, follow-up. Propostas exclusivas Frictape vivem aqui.
-- **Technical Knowledge**: base técnica do portfólio e Cross-Sell Engine
-  assistivo, sinalizando dependência de manual oficial quando aplicável.
+- **Guia rápido do portfólio (Technical Knowledge)**: respostas assistivas
+  determinísticas e cross-sell, com aviso fixo de dependência de manual
+  oficial.
 - **Workspace**: canais `#geral-virtusolis`, `#cotacoes-rfq`,
   `#comex-importacao`, `#bd-operadoras`, com compartilhamento de cards dos
   módulos.
-- **AI Copilot contextual**: sugestões e compartilhamento por tela, sobre os
-  dados da base; sem ação externa.
+- **Dicas da tela**: sugestões contextuais determinísticas e
+  compartilhamento por tela; sem IA nesta etapa e sem ação externa. O nome
+  “AI Copilot” só volta quando a IA da Etapa 2 existir.
 - **Fora da Etapa 1**: Caçador buscando RFQs em portais, login em portal,
   monitoramento automático, envio real (e-mail/mensagem), abordagem de
   pessoas, deploy/publicação, gasto, contas novas.
 
 ### Etapa 2 — IA embarcada (depois, com a operação usando)
 
-- RFQ Intelligence e Copilot com modelo de linguagem atrás de porta
-  (`LlmProvider`), aprendendo com as RFQs reais já registradas.
+- RFQ Intelligence e Dicas da tela com modelo de linguagem atrás de porta
+  planejada (`LlmProvider`, ainda não existe), aprendendo com as RFQs
+  reais já registradas.
 - Technical Knowledge com recuperação sobre manuais/documentos aprovados.
 - Toda saída de IA continua **assistiva**: humano aprova antes de qualquer
   uso externo; evidência e fonte acompanham a resposta.
@@ -109,7 +112,7 @@ primeira.
 | UI | CSS próprio com tokens da identidade | Controle total, sem dependência de design system | Componentes construídos à mão |
 | Dados (agora) | Seed local validada + camada de repositório | Roda sem conta, sem gasto, sem credencial | Sem multiusuário real nem escrita compartilhada |
 | Dados (depois) | **PostgreSQL/Supabase** atrás da mesma porta de repositório | Padrão de Marlon; RLS, migrations, backup | Só com provisionamento aprovado (gate de gasto/conta) |
-| IA (Etapa 2) | Porta `LlmProvider` (mock determinístico agora) | Troca de provedor sem reescrever módulo | Qualidade depende de provedor/chave aprovados |
+| IA (Etapa 2, planejado) | Porta `LlmProvider` a criar; hoje análise determinística sem IA | Troca de provedor sem reescrever módulo | Qualidade depende de provedor/chave aprovados |
 | Testes | Vitest (regras/domínio) + typecheck + build | Rápido, roda local e em CI futura | E2E de navegador entra quando houver fluxo crítico |
 | Qualidade | ESLint + TypeScript estrito | Pega erro antes da tela | Configuração inicial |
 
@@ -122,21 +125,21 @@ e nenhum serviço pago/conta nova sem gate explícito de Marlon.
 ┌──────────────────────────────────────────────────────────────┐
 │ UI mobile-first (Next.js App Router)                         │
 │ Dashboard · BD Radar · RFQ Intelligence · Translator ·       │
-│ Pipeline · Knowledge · Workspace · Copilot                   │
+│ Pipeline · Guia do portfólio · Workspace · Dicas da tela     │
 ├──────────────────────────────────────────────────────────────┤
-│ Módulos (casos de uso)                                       │
+│ Módulos (casos de uso) — PLANEJADO (src/modules só tem README)│
 │ contas · rfqs · pipeline · workspace · conhecimento          │
 ├──────────────────────────────────────────────────────────────┤
 │ Domínio puro (regras duras, sem framework)                   │
 │ modalidade/margem · exclusiva Frictape · forecast · KPIs ·   │
 │ classificação assistiva de RFQ · aptidão de contato          │
 ├──────────────────────────────────────────────────────────────┤
-│ Portas (interfaces)                                          │
-│ Repository · LlmProvider · Clock · AuditLog                  │
+│ Portas: Repository (existe) · LlmProvider/Clock/AuditLog     │
+│ (PLANEJADOS — ports.ts foi apagado, não existem hoje)         │
 ├──────────────────────────────────────────────────────────────┤
 │ Adaptadores                                                  │
-│ Seed local validada (agora) · Supabase/Postgres (depois) ·   │
-│ MockAI determinístico (agora) · provedor LLM (Etapa 2)       │
+│ Seed local validada (agora) · Supabase/Postgres (planejado) ·│
+│ análise determinística (agora) · provedor LLM (Etapa 2)      │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -147,20 +150,16 @@ testes atacam primeiro (*verify first*).
 
 Entidades da Etapa 1 (nomes em inglês no código, rótulos em português na UI):
 
-- **Account** (conta): id, nome, prioridade (A/B/C), segmento, categoria,
-  potencial, status, helideck (`sim`/`não`/`a confirmar`), portfólio
-  aplicável, aderência ao núcleo (`nucleo`/`adjacente`), base da
-  classificação, origem, fonte.
+- **Account** (conta): id, nome, prioridade (A/B/C), segmento, potencial,
+  helideck (anulável), aderência ao núcleo (`nucleo`/`adjacente`) e portal.
 - **Contact** (contato): id, conta (pode ser nula = órfão a resolver), nome,
-  cargo, área, papel no ciclo de compra, aptidão por produto
-  (Frictape/Roxtec/Dropsafe/Wolf), confiança, origem. **Sem** e-mail,
-  telefone ou LinkedIn no modelo de exibição.
+  cargo e papel no ciclo de compra. **Sem** e-mail, telefone ou LinkedIn
+  no modelo de exibição.
 - **Offer** (oferta por conta): conta, maior aderência, oferta de abertura,
-  cross-sell, justificativa, contato comprador, contato especificador,
-  próxima ação de lista.
-- **Portal** (portal de RFQ/compras da conta): nome ou
-  `não identificado publicamente`, confiança (alta/média/baixa/—), fonte,
-  observação. Ausência de evidência é registrada, nunca chutada.
+  cross-sell, contato comprador, contato especificador e próxima ação.
+- **Portal** (portal de RFQ/compras da conta): nome, identificado ou não,
+  confiança (Alta/Média/Baixa/—) e observação anulável. Ausência de
+  evidência é registrada, nunca chutada.
 - **Rfq** (RFQ manual ou exemplo real): id, conta, título, origem
   (`manual`/`fonte pública`), processo, portal, produto do portfólio,
   modalidade, prazo, status, natureza (`real`/`demo`), fonte e data da
@@ -170,8 +169,8 @@ Entidades da Etapa 1 (nomes em inglês no código, rótulos em português na UI)
   follow-up, `exclusiveFrictape` (single-source vive aqui).
 - **WorkspaceMessage**: canal, autor (persona), texto, card anexado opcional,
   horário; persistência local na Etapa 1.
-- **AuditEvent**: quem/o quê/quando/antes/depois para toda escrita relevante
-  (pipeline, RFQ, compartilhamento) — base para auditoria e kill switch.
+- **AuditEvent (planejado)**: quem/o quê/quando/antes/depois para escrita
+  relevante — log de auditoria ainda não implementado.
 
 Normalização conhecida da seed: nomes de empresa nos contatos podem divergir
 do nome da conta (ex.: “MODEC Brasil” → conta “MODEC”; “Saipem Brasil” →
@@ -184,20 +183,21 @@ Bravante Offshore, 1 contato).
 
 1. **Dashboard** → KPIs reais, RFQ real 7004707427, contas A, atalhos.
 2. **BD Radar** → busca/filtro → detalhe da conta → oferta, modalidade,
-   margem, portal, contatos → ações: criar oportunidade, abrir RFQ manual,
-   compartilhar no Workspace.
+   margem, portal e contatos. Atalho Radar → Workspace é **planejado**,
+   não existe hoje.
 3. **RFQ Intelligence** → humano cola a RFQ → estrutura + classificação
-   assistiva por portfólio → análise com checklist e próximas ações →
-   enviar para `#cotacoes-rfq`, abrir Translator, criar oportunidade.
+   assistiva por portfólio → análise com checklist e próximas ações.
+   Atalhos RFQ → Translator e RFQ → Pipeline são **planejados**, não
+   existem hoje.
 4. **Technical Translator** → dados da RFQ/conta → minuta EN para fábrica +
    minuta PT para cliente → copiar/compartilhar em `#comex-importacao`.
    Sem preço/prazo/disponibilidade inventados; sem estratégia de margem.
 5. **Pipeline** → estágios e forecast → follow-up estratégico → exclusiva
    Frictape só aqui.
-6. **Technical Knowledge** → perguntas técnicas assistivas + cross-sell,
-   com aviso de dependência de manual oficial.
-7. **Workspace/Copilot** → compartilhamento de cards e sugestões contextuais;
-   nenhuma ação externa automática.
+6. **Guia rápido do portfólio** → perguntas assistivas + cross-sell, com
+   aviso fixo de dependência de manual oficial.
+7. **Workspace/Dicas da tela** → compartilhamento de cards e sugestões
+   contextuais determinísticas; nenhuma ação externa automática.
 
 ## 8. Agentes do sistema
 
@@ -209,19 +209,20 @@ determinísticos/assistivos; IA de linguagem entra na Etapa 2 atrás da porta.
 | Análise de RFQ | Estrutura RFQ manual, cruza portfólio, checklist | Submeter proposta, afirmar preço/prazo | Antes de qualquer uso externo |
 | Conhecimento técnico | Responde com base aprovada, sugere cross-sell | Inventar especificação/certificação | Quando faltar manual oficial, declara a lacuna |
 | Tradutor/minuta | Redige EN/PT a partir de dados dados | Inventar condição comercial; vazar margem | Revisão antes de enviar (envio é humano) |
-| Copilot | Sugere próximo passo e compartilhamento interno | Abordar pessoas, enviar mensagem externa | Compartilhar é ação do usuário |
-| Auditor | Revisão adversarial de saída e de mudança de código | Aprovar o próprio trabalho | Auditoria independente, máx. 2 rodadas |
+| Dicas da tela | Sugere próximo passo e compartilhamento interno, sem IA hoje | Abordar pessoas, enviar mensagem externa | Compartilhar é ação do usuário |
+| Auditor | Revisão adversarial de saída e de mudança de código | Aprovar o próprio trabalho | Auditoria independente, sem limite de rodadas; merge só com autorização expressa de Marlon |
 | Caçador (Etapa 3) | Lê portal piloto, somente leitura, com evidência | Login sem humano, CAPTCHA/MFA, submissão | Login, desafio e qualquer escrita |
 
-Controles transversais: **evidência anexada** (fonte/data), **log de
-auditoria**, **kill switch** por agente/módulo, **limite de escopo** por
-playbook e parada imediata por ordem de Marlon (“parar por aqui” vale
-literalmente).
+Controles transversais: **evidência anexada** (fonte/data), **limite de
+escopo** por tarefa e parada imediata por ordem de Marlon (“parar por
+aqui” vale literalmente). **Log de auditoria** e **kill switch** por
+agente/módulo são **planejados**, não existem hoje.
 
 ## 9. Skills / playbooks (pstack) a criar e usar
 
-Cada skill é um playbook versionado no repositório (`docs/playbooks/` quando
-criada), com entradas, passos fixos, princípios, saída e critério de pronto.
+Playbooks são **planejados**: `docs/playbooks/` hoje só tem um README, sem
+playbook versionado. Quando criados, cada um terá entradas, passos fixos,
+princípios, saída e critério de pronto.
 Princípios que guiam todas: entender antes de codar; evidência antes de
 afirmação; revisão adversarial por quem não fez; *verify first, then scale*;
 parar no gate.
@@ -250,24 +251,23 @@ parar no gate.
 
 ## 11. Testes e qualidade
 
-- **Domínio primeiro**: testes das regras duras (totais da seed, prioridades,
-  portais 43/27, compradores diretos, abertura por produto, exclusiva
+- **Domínio primeiro**: testes das regras duras (invariantes da seed —
+  somas e vínculos, sem totais fixos —, prioridades, portais,
+  compradores diretos, abertura por produto, exclusiva
   Frictape fora da caça, forecast ponderado, modalidade/fallback,
   sanitização da seed).
 - **Verificação completa por etapa**: `npm test`, `npm run typecheck`,
   `npm run lint`, `npm run build` e conferência visual desktop/mobile.
-- Check que falhou: diagnóstico somente leitura com log antes de qualquer
-  reexecução; reexecução só do job autorizado (governança de Marlon).
+- Check que falhou: diagnóstico com log antes de qualquer reexecução.
 - Sem ampliar API pública nem exportar wrapper só para teste sem autorização.
 
 ## 12. Governança e gates
 
 - Branch por etapa e PR para tudo.
-- **Governança específica deste projeto (autorização expressa de Marlon,
-  2026-12-16):** solicitações de autorização Muse↔GitHub já concedidas;
-  merge autorizado sem nova pergunta após **duas auditorias independentes
-  aprovadas**; se não aprovar, terceira/quarta auditoria até aprovar,
-  corrigindo achados entre rodadas, e então mergear. Ritmo intenso 24h.
+- **Auditorias e merge (decisão de Marlon, 2026-12-16):** auditoria
+  independente **sem limite de rodadas**, corrigindo achados entre elas;
+  **merge só com autorização expressa de Marlon em cada PR**. Não existe
+  autorização automática de merge após auditorias aprovadas.
 - Gates que continuam: Caçador buscando RFQ fora; deploy pago,
   provisionamento, gasto e contas novas fora; login em portal fora;
   abordagem de pessoas fora; dados reais de contatos fora do repo público.
@@ -292,16 +292,15 @@ parar no gate.
 - Repositório de destino criado por Marlon em 2026-12-16:
   **`mfreitasr03-sys/Virtusolis-`** (nome com hífen no final), branch `main`.
 - **Decisão de Marlon: o repositório fica PÚBLICO**, sem problema para ele.
-- Consequência obrigatória: **código** pode ir ao repositório público em
-  etapa futura expressamente autorizada, mas **dados reais de contatos
+- Consequência obrigatória: o **código** já está no repositório público
+  (Etapa 1 e saneamentos, por branch e PR), mas **dados reais de contatos
   nomeados (seed de prospectos) nunca entram no repositório**. A seed real
   fica só local/ambiente privado; no repo entra apenas seed
   sintética/anonimizada (`src/data/seed.example.json`), e o `.gitignore`
   exclui a seed real gerada e planilhas.
-- Ritmo decidido por Marlon em 2026-12-16: **construir localmente agora e
-  enviar ao GitHub só quando o projeto estiver pronto** — push único em
-  branch, PR, duas auditorias independentes e merge pela autorização já
-  concedida. Dados reais continuam fora do repositório.
+- A Etapa 1 já está no GitHub; mudanças entram por branch e PR para a
+  `main`, com merge só mediante autorização expressa de Marlon em cada PR.
+  Dados reais continuam fora do repositório.
 
 ## 15. Decisões pendentes de Marlon (não travam o scaffold)
 
@@ -313,11 +312,16 @@ parar no gate.
 6. Domínio/hospedagem, se e quando houver deploy autorizado.
 7. Nome definitivo do repositório (hoje `Virtusolis-`, com hífen no final).
 
-## 16. Estado real vs DEMO
+## 16. Existe hoje vs planejado
 
-- **Real**: base de 70 empresas/106 contatos/70 ofertas/portais da lista
-  oficial; KPIs derivados dela; RFQ Petrobras 7004707427 de fonte pública.
-- **DEMO/assistivo**: análise determinística de RFQ, personas do Workspace,
-  qualquer valor de pipeline de exemplo, conectores e monitoramento.
-- **Inexistente até gate**: Caçador de portal, envio real, abordagem,
-  deploy, cobrança, integração com CRM/portal.
+- **Existe hoje**: Dashboard, BD Radar, RFQ Intelligence manual, Technical
+  Translator, Pipeline, guia rápido do portfólio, Workspace e Dicas da
+  tela, com persistência local no navegador; base real só local e seed
+  sintética no repositório; RFQ Petrobras 7004707427 de fonte pública.
+- **DEMO/assistivo**: análise determinística de RFQ e do guia, personas do
+  Workspace. Pipeline nasce vazio, sem valor de exemplo tratado como real.
+- **Planejado, não existe**: IA embarcada e `LlmProvider`, `Clock`,
+  `AuditLog`/log de auditoria, casos de uso em `src/modules`, playbooks
+  versionados, atalhos RFQ → Translator, RFQ → Pipeline e
+  Radar → Workspace, banco/autenticação, Caçador de portal, envio real,
+  abordagem de pessoas, deploy e cobrança.

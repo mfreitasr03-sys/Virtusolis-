@@ -5,7 +5,6 @@ export interface KnowledgeAnswer {
   product: Product | null;
   answer: string;
   crossSell: string;
-  needsOfficialManual: boolean;
 }
 
 const KNOWLEDGE: { keywords: string[]; product: Product; answer: string; crossSell: string }[] = [
@@ -24,7 +23,7 @@ const KNOWLEDGE: { keywords: string[]; product: Product; answer: string; crossSe
     crossSell: "Frictape se o ativo tiver helideck; Wolf Safety nas áreas classificadas do projeto.",
   },
   {
-    keywords: ["queda", "dropsafe", "altura", "objeto"],
+    keywords: ["queda", "dropsafe", "trabalho em altura", "dropped objects", "dropped object"],
     product: "Dropsafe",
     answer:
       "Dropsafe trata de prevenção de queda de objetos em trabalho em altura offshore. Abre conta onde há operação/manutenção em altura estruturada; nos demais casos entra como cross-sell de segurança.",
@@ -39,25 +38,38 @@ const KNOWLEDGE: { keywords: string[]; product: Product; answer: string; crossSe
   },
 ];
 
-/** Resposta assistiva determinística; especificação fina exige manual oficial. */
-export function answerKnowledge(question: string): KnowledgeAnswer {
+function keywordPattern(keyword: string): RegExp {
+  // Plural aceito em cada palavra da expressão, não só na última
+  // ("trabalhos em altura", "áreas classificadas", "redes antiderrapantes").
+  const words = keyword
+    .split(" ")
+    .map((word) => `${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:e?s)?`);
+  return new RegExp(`\\b${words.join("\\s+")}\\b`);
+}
+
+/**
+ * Guia rápido do portfólio: resposta assistiva determinística, por palavra
+ * inteira (plural aceito). Pergunta com mais de um produto mostra todos.
+ * Especificação fina exige manual oficial (aviso fixo na tela).
+ */
+export function answerKnowledge(question: string): KnowledgeAnswer[] {
   const normalized = foldText(question);
-  const hit = KNOWLEDGE.find((entry) =>
-    entry.keywords.some((keyword) => normalized.includes(keyword)),
+  const hits = KNOWLEDGE.filter((entry) =>
+    entry.keywords.some((keyword) => keywordPattern(keyword).test(normalized)),
   );
-  if (!hit) {
-    return {
-      product: null,
-      answer:
-        "Não tenho base aprovada para responder isso com segurança. Reformule citando o produto (Frictape, Roxtec, Dropsafe, Wolf Safety) ou consulte o manual oficial do fabricante.",
-      crossSell: "",
-      needsOfficialManual: true,
-    };
+  if (hits.length === 0) {
+    return [
+      {
+        product: null,
+        answer:
+          "Não tenho base aprovada para responder isso com segurança. Reformule citando o produto (Frictape, Roxtec, Dropsafe, Wolf Safety) ou consulte o manual oficial do fabricante.",
+        crossSell: "",
+      },
+    ];
   }
-  return {
+  return hits.map((hit) => ({
     product: hit.product,
     answer: hit.answer,
     crossSell: hit.crossSell,
-    needsOfficialManual: true,
-  };
+  }));
 }

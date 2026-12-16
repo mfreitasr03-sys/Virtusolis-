@@ -9,7 +9,7 @@ import { hasMarginLeak } from "../src/domain/translator";
 import { loadLocal, saveLocal } from "../src/components/localStore";
 import { createSubmitGuard } from "../src/components/submitGuard";
 
-describe("SLOP-02.1 probabilidade e valor", () => {
+describe("probabilidade e valor digitados", () => {
   it("aceita 50, 50%, 12,5 e 12,5%", () => {
     expect(parseProbabilityInput("50")).toEqual({ ok: true, value: 0.5 });
     expect(parseProbabilityInput("50%")).toEqual({ ok: true, value: 0.5 });
@@ -28,7 +28,7 @@ describe("SLOP-02.1 probabilidade e valor", () => {
   });
 });
 
-describe("SLOP-02.2 classificador em inglês e marcas", () => {
+describe("classificador reconhece marcas e termos em inglês", () => {
   it("reconhece marcas", () => {
     expect(classifyRfqText("Supply of Frictape net")).toContain("Frictape");
     expect(classifyRfqText("Roxtec seals")).toContain("Roxtec");
@@ -52,7 +52,7 @@ describe("SLOP-02.2 classificador em inglês e marcas", () => {
   });
 });
 
-describe("SLOP-02.3 trava de margem única", () => {
+describe("trava de margem única EN/PT", () => {
   it("bloqueia os termos listados", () => {
     for (const term of [
       "margem", "margens", "margin", "margins", "markup", "mark-up",
@@ -69,7 +69,7 @@ describe("SLOP-02.3 trava de margem única", () => {
   });
 });
 
-describe("SLOP-02.4 exclusividade da RFQ", () => {
+describe("exclusividade da RFQ manual", () => {
   it("checkbox marcada bloqueia sempre", () => {
     const result = evaluateRfqExclusivity({
       exclusiveChecked: true, singleSourceAccount: false, products: ["Wolf Safety"],
@@ -105,7 +105,7 @@ describe("SLOP-02.4 exclusividade da RFQ", () => {
   });
 });
 
-describe("SLOP-02.6 persistência retorna sucesso ou falha", () => {
+describe("persistência retorna sucesso ou falha", () => {
   it("saveLocal retorna true/false e loadLocal tolera getItem que lança", () => {
     const okStorage = {
       getItem: () => null,
@@ -121,7 +121,7 @@ describe("SLOP-02.6 persistência retorna sucesso ou falha", () => {
   });
 });
 
-describe("SLOP-02.7 dois cliques não duplicam", () => {
+describe("dois cliques não duplicam", () => {
   it("segunda tentativa imediata é ignorada até liberar", () => {
     const guard = createSubmitGuard();
     expect(guard.tryAcquire()).toBe(true);
@@ -131,7 +131,7 @@ describe("SLOP-02.7 dois cliques não duplicam", () => {
   });
 });
 
-describe("SLOP-02 correção 1: getter de window.localStorage lançando", () => {
+describe("getter de window.localStorage lançando não quebra leitura/gravação", () => {
   it("loadLocal/saveLocal sem storage não lançam quando o acesso ao localStorage lança SecurityError", () => {
     const original = Object.getOwnPropertyDescriptor(globalThis, "window");
     Object.defineProperty(globalThis, "window", {
@@ -151,9 +151,9 @@ describe("SLOP-02 correção 1: getter de window.localStorage lançando", () => 
 });
 
 // A falha de gravação sem atualizar cache/evento é testada pelo
-// comportamento de useLocalState em tests/slop03.test.ts.
+// comportamento de useLocalState em tests/limpeza-rfq-destaque-importador.test.ts.
 
-describe("SLOP-02 correção 3: Frictape+outros fora de conta single-source salva tudo", () => {
+describe("Frictape com outros fora de conta single-source salva tudo", () => {
   it("conta comum (Petrobras): todos os produtos, sem aviso", () => {
     const result = evaluateRfqExclusivity({
       exclusiveChecked: false, singleSourceAccount: false,
@@ -182,7 +182,7 @@ describe("SLOP-02 correção 3: Frictape+outros fora de conta single-source salv
   });
 });
 
-describe("SLOP-02 correção 4: parseValueInput rejeita formato ambíguo/americano", () => {
+describe("parse de valor rejeita formato ambíguo/americano", () => {
   it("rejeita 1,500.50, 150,000, 1e5 e 0x10", () => {
     for (const raw of ["1,500.50", "150,000", "1e5", "0x10"]) {
       expect(parseValueInput(raw), raw).toEqual({ ok: false });

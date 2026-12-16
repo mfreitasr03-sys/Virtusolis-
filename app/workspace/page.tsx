@@ -78,7 +78,7 @@ export default function WorkspacePage() {
             <span className="muted">{new Date(card.createdAt).toLocaleString("pt-BR")}</span>
           </article>
         ))}
-        {channelCards.length === 0 && <p className="muted">Nenhum card neste canal ainda. Compartilhe a partir de RFQ, Translator ou Copilot.</p>}
+        {channelCards.length === 0 && <p className="muted">Nenhum card neste canal ainda. Compartilhe a partir de RFQ, Translator ou Dicas da tela.</p>}
       </section>
 
       <h2>Mensagens em {channel}</h2>

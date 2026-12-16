@@ -14,7 +14,7 @@ import {
 } from "../src/domain/featuredRfq";
 import { foldText } from "../src/domain/text";
 
-describe("SLOP-03.4 RFQ em destaque: registro único e encerramento", () => {
+describe("RFQ em destaque: registro único e encerramento", () => {
   it("aberta até o fim de 04/01/2027 (São Paulo) e encerrada depois", () => {
     expect(isFeaturedRfqOpen(new Date("2027-01-04T23:59:00-03:00"))).toBe(true);
     expect(isFeaturedRfqOpen(new Date("2027-01-05T00:00:00-03:00"))).toBe(false);
@@ -28,13 +28,13 @@ describe("SLOP-03.4 RFQ em destaque: registro único e encerramento", () => {
   });
 });
 
-describe("SLOP-03.6 remoção de acentos unificada", () => {
+describe("remoção de acentos unificada", () => {
   it("foldText remove acentos e baixa a caixa", () => {
     expect(foldText("Iluminação ÁREA Classificada")).toBe("iluminacao area classificada");
   });
 });
 
-describe("SLOP-03 extra: useLocalState grava antes de confirmar", () => {
+describe("useLocalState grava antes de confirmar", () => {
   function captureSetter(key: string) {
     let setter: ((next: string[]) => boolean) | null = null;
     function Probe() {
@@ -73,7 +73,7 @@ describe("SLOP-03 extra: useLocalState grava antes de confirmar", () => {
   }
 
   it("gravação que falha retorna false e não dispara evento", () => {
-    const setter = captureSetter("slop03-falha");
+    const setter = captureSetter("gravacao-falha");
     const fake = withWindow({
       getItem: () => null,
       setItem: () => { throw new Error("quota"); },
@@ -87,7 +87,7 @@ describe("SLOP-03 extra: useLocalState grava antes de confirmar", () => {
   });
 
   it("gravação que funciona retorna true, grava e dispara evento", () => {
-    const setter = captureSetter("slop03-ok");
+    const setter = captureSetter("gravacao-ok");
     const stored = new Map<string, string>();
     const fake = withWindow({
       getItem: () => null,
@@ -95,8 +95,8 @@ describe("SLOP-03 extra: useLocalState grava antes de confirmar", () => {
     });
     try {
       expect(setter(["x"])).toBe(true);
-      expect(stored.get("virtusolis:slop03-ok")).toBe('["x"]');
-      expect(fake.events).toEqual(["virtusolis:slop03-ok"]);
+      expect(stored.get("virtusolis:gravacao-ok")).toBe('["x"]');
+      expect(fake.events).toEqual(["virtusolis:gravacao-ok"]);
     } finally {
       fake.restore();
     }
@@ -152,7 +152,7 @@ function runImporter(raw: unknown) {
   return { ...result, out };
 }
 
-describe("SLOP-03.3/5 importador: normalização e integridade sem totais fixos", () => {
+describe("importador: normalização e integridade sem totais fixos", () => {
   it("seed pequena válida importa, imprime totais e normaliza a próxima ação", () => {
     const result = runImporter(rawSeed());
     expect(result.status, result.stderr).toBe(0);
@@ -196,7 +196,7 @@ describe("SLOP-03.3/5 importador: normalização e integridade sem totais fixos"
   });
 });
 
-describe("SLOP-03 correção PR #3: estado da RFQ seguro para hidratação", () => {
+describe("estado da RFQ seguro para hidratação", () => {
   it("snapshot de servidor é fixo e não depende do relógio do render", () => {
     function Probe() {
       return createElement("span", null, useFeaturedRfqOpen() ? "aberta" : "encerrada");

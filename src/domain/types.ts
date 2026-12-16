@@ -70,10 +70,3 @@ export interface Opportunity {
   followUpDate?: string;
 }
 
-export interface RfqCandidate {
-  id: string;
-  accountName: string;
-  product: Product;
-  exclusiveFrictape: boolean;
-  source: "manual" | "fonte-publica" | "inbound";
-}
