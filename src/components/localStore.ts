@@ -8,14 +8,13 @@ export interface LocalStorageLike {
   setItem(key: string, value: string): void;
 }
 
-function defaultStorage(): LocalStorageLike {
-  return window.localStorage;
-}
-
-/** Única rotina de leitura bruta: qualquer falha vira null. */
-function readLocalRaw(key: string, storage: LocalStorageLike): string | null {
+/**
+ * Única rotina de leitura bruta: qualquer falha vira null, inclusive o
+ * próprio acesso a window.localStorage lançar (SecurityError).
+ */
+function readLocalRaw(key: string, storage?: LocalStorageLike): string | null {
   try {
-    return storage.getItem(`virtusolis:${key}`);
+    return (storage ?? window.localStorage).getItem(`virtusolis:${key}`);
   } catch {
     return null;
   }
@@ -32,7 +31,7 @@ function parseLocalRaw<T>(raw: string | null, fallback: T): T {
 export function loadLocal<T>(
   key: string,
   fallback: T,
-  storage: LocalStorageLike = defaultStorage(),
+  storage?: LocalStorageLike,
 ): T {
   return parseLocalRaw(readLocalRaw(key, storage), fallback);
 }
@@ -41,10 +40,10 @@ export function loadLocal<T>(
 export function saveLocal<T>(
   key: string,
   value: T,
-  storage: LocalStorageLike = defaultStorage(),
+  storage?: LocalStorageLike,
 ): boolean {
   try {
-    storage.setItem(`virtusolis:${key}`, JSON.stringify(value));
+    (storage ?? window.localStorage).setItem(`virtusolis:${key}`, JSON.stringify(value));
     return true;
   } catch {
     return false;
@@ -83,12 +82,27 @@ export const CHANNELS = [
 const cache = new Map<string, { raw: string | null; value: unknown }>();
 
 function snapshot<T>(key: string, fallback: T): T {
-  const raw = readLocalRaw(key, defaultStorage());
+  const raw = readLocalRaw(key);
   const hit = cache.get(key);
   if (hit && hit.raw === raw) return hit.value as T;
   const value = parseLocalRaw(raw, fallback);
   cache.set(key, { raw, value });
   return value;
+}
+
+/**
+ * Commit do estado local: cache e evento só mudam se a gravação
+ * funcionou. Falha mantém lista/KPIs como antes.
+ */
+export function applyLocalState(effects: {
+  save: () => boolean;
+  setCache: () => void;
+  dispatch: () => void;
+}): boolean {
+  if (!effects.save()) return false;
+  effects.setCache();
+  effects.dispatch();
+  return true;
 }
 
 /**
@@ -108,12 +122,12 @@ export function useLocalState<T>(key: string, fallback: T): [T, (next: T) => boo
     () => snapshot(key, fallback),
     () => fallback,
   );
-  const setValue = (next: T): boolean => {
-    const saved = saveLocal(key, next);
-    cache.set(key, { raw: readLocalRaw(key, defaultStorage()), value: next });
-    window.dispatchEvent(new Event(`virtusolis:${key}`));
-    return saved;
-  };
+  const setValue = (next: T): boolean =>
+    applyLocalState({
+      save: () => saveLocal(key, next),
+      setCache: () => cache.set(key, { raw: readLocalRaw(key), value: next }),
+      dispatch: () => window.dispatchEvent(new Event(`virtusolis:${key}`)),
+    });
   return [value, setValue];
 }
 

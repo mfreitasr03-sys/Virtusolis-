@@ -6,7 +6,7 @@ import {
   parseValueInput,
 } from "../src/domain/rules";
 import { hasMarginLeak } from "../src/domain/translator";
-import { loadLocal, saveLocal } from "../src/components/localStore";
+import { applyLocalState, loadLocal, saveLocal } from "../src/components/localStore";
 import { createSubmitGuard } from "../src/components/submitGuard";
 
 describe("SLOP-02.1 probabilidade e valor", () => {
@@ -128,5 +128,89 @@ describe("SLOP-02.7 dois cliques não duplicam", () => {
     expect(guard.tryAcquire()).toBe(false);
     guard.release();
     expect(guard.tryAcquire()).toBe(true);
+  });
+});
+
+describe("SLOP-02 correção 1: getter de window.localStorage lançando", () => {
+  it("loadLocal/saveLocal sem storage não lançam quando o acesso ao localStorage lança SecurityError", () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: Object.defineProperty({}, "localStorage", {
+        get() { throw new DOMException("denied", "SecurityError"); },
+      }),
+    });
+    try {
+      expect(loadLocal("k", "fallback")).toBe("fallback");
+      expect(saveLocal("k", { a: 1 })).toBe(false);
+    } finally {
+      if (original) Object.defineProperty(globalThis, "window", original);
+      else delete (globalThis as Record<string, unknown>).window;
+    }
+  });
+});
+
+describe("SLOP-02 correção 2: falha de gravação não atualiza cache nem dispara evento", () => {
+  it("save false: sem cache, sem evento, retorna false; save true: cache e evento", () => {
+    const calls: string[] = [];
+    const failed = applyLocalState({
+      save: () => false,
+      setCache: () => calls.push("cache"),
+      dispatch: () => calls.push("event"),
+    });
+    expect(failed).toBe(false);
+    expect(calls).toEqual([]);
+    const ok = applyLocalState({
+      save: () => true,
+      setCache: () => calls.push("cache"),
+      dispatch: () => calls.push("event"),
+    });
+    expect(ok).toBe(true);
+    expect(calls).toEqual(["cache", "event"]);
+  });
+});
+
+describe("SLOP-02 correção 3: Frictape+outros fora de conta single-source salva tudo", () => {
+  it("conta comum (Petrobras): todos os produtos, sem aviso", () => {
+    const result = evaluateRfqExclusivity({
+      exclusiveChecked: false, singleSourceAccount: false,
+      products: ["Frictape", "Wolf Safety"],
+    });
+    expect(result.blocked).toBe(false);
+    expect(result.productsToSave).toEqual(["Frictape", "Wolf Safety"]);
+    expect(result.warning).toBeNull();
+  });
+
+  it("conta single-source: retira Frictape, salva os outros e avisa", () => {
+    const result = evaluateRfqExclusivity({
+      exclusiveChecked: false, singleSourceAccount: true,
+      products: ["Frictape", "Wolf Safety"],
+    });
+    expect(result.blocked).toBe(false);
+    expect(result.productsToSave).toEqual(["Wolf Safety"]);
+    expect(result.warning).toContain("Pipeline");
+  });
+
+  it("checkbox exclusiva bloqueia sempre, mesmo com vários produtos", () => {
+    expect(evaluateRfqExclusivity({
+      exclusiveChecked: true, singleSourceAccount: false,
+      products: ["Frictape", "Wolf Safety"],
+    }).blocked).toBe(true);
+  });
+});
+
+describe("SLOP-02 correção 4: parseValueInput rejeita formato ambíguo/americano", () => {
+  it("rejeita 1,500.50, 150,000, 1e5 e 0x10", () => {
+    for (const raw of ["1,500.50", "150,000", "1e5", "0x10"]) {
+      expect(parseValueInput(raw), raw).toEqual({ ok: false });
+    }
+  });
+
+  it("continua aceitando formatos brasileiros claros", () => {
+    expect(parseValueInput("1500")).toEqual({ ok: true, value: 1500 });
+    expect(parseValueInput("1500.50")).toEqual({ ok: true, value: 1500.5 });
+    expect(parseValueInput("1.500,50")).toEqual({ ok: true, value: 1500.5 });
+    expect(parseValueInput("150.000")).toEqual({ ok: true, value: 150000 });
+    expect(parseValueInput("R$ 100.000")).toEqual({ ok: true, value: 100000 });
   });
 });

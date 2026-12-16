@@ -141,8 +141,9 @@ export function classifyRfqText(text: string): Product[] {
 
 /**
  * Exclusividade na RFQ manual: checkbox bloqueia sempre; conta
- * single-source bloqueia sozinha só quando Frictape é o único produto;
- * Frictape com outros salva só os outros; nenhum produto salva com aviso.
+ * single-source bloqueia sozinha só quando Frictape é o único produto e,
+ * com outros produtos, retira Frictape salvando só os outros; nas demais
+ * contas todos os produtos salvam; nenhum produto salva com aviso.
  */
 export function evaluateRfqExclusivity(input: {
   exclusiveChecked: boolean;
@@ -157,7 +158,7 @@ export function evaluateRfqExclusivity(input: {
   if (!isHuntable({ id: "draft", accountName: "", product: "Frictape", exclusiveFrictape, source: "manual" })) {
     return { blocked: true, productsToSave: [], warning: null };
   }
-  if (hasFrictape && others.length > 0) {
+  if (input.singleSourceAccount && hasFrictape && others.length > 0) {
     return {
       blocked: false,
       productsToSave: others,
@@ -174,15 +175,27 @@ export function evaluateRfqExclusivity(input: {
   return { blocked: false, productsToSave: input.products, warning: null };
 }
 
-/** Parse de valor em R$ digitado: aceita 1500.50, 1.500,50 e R$ 100.000. */
+/**
+ * Parse de valor em R$ digitado, só formatos brasileiros claros:
+ * "1500", "1500.50", "1.500,50", "150.000", "R$ 100.000".
+ * Formato ambíguo/americano ("1,500.50", "150,000", "1e5", "0x10")
+ * é rejeitado (null), nunca interpretado no chute.
+ */
 export function parseBrl(raw: string): number | null {
   const cleaned = raw.replace(/R\$/gi, "").trim();
   if (!cleaned) return null;
-  const normalized = cleaned.includes(",")
-    ? cleaned.replace(/\./g, "").replace(",", ".")
-    : /^\d{1,3}(\.\d{3})+$/.test(cleaned)
-      ? cleaned.replace(/\./g, "")
-      : cleaned;
+  let normalized: string;
+  if (/^\d+$/.test(cleaned)) {
+    normalized = cleaned;
+  } else if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(cleaned)) {
+    normalized = cleaned.replace(/\./g, "").replace(",", ".");
+  } else if (/^\d+,\d{1,2}$/.test(cleaned)) {
+    normalized = cleaned.replace(",", ".");
+  } else if (/^\d+\.\d{1,2}$/.test(cleaned)) {
+    normalized = cleaned;
+  } else {
+    return null;
+  }
   const value = Number(normalized);
   return Number.isFinite(value) && value >= 0 ? value : null;
 }
