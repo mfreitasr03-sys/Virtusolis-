@@ -33,7 +33,7 @@ const KNOWN_MODALITIES: Record<string, ModalityInfo> = {
   },
 };
 
-export const MODALITY_FALLBACK: ModalityInfo = {
+const MODALITY_FALLBACK: ModalityInfo = {
   modality: "a-confirmar",
   label: "Modalidade a confirmar",
   marginStrategy:

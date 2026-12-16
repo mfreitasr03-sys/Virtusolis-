@@ -21,3 +21,7 @@ data-real/
 prospectos-seed.json
 *contatos*.json
 backup*
+
+# Artefatos do Playwright
+test-results/
+playwright-report/

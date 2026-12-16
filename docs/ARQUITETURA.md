@@ -220,6 +220,8 @@ agente/módulo são **planejados**, não existem hoje.
 
 ## 9. Skills / playbooks (pstack) a criar e usar
 
+Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
+
 Playbooks são **planejados**: `docs/playbooks/` hoje só tem um README, sem
 playbook versionado. Quando criados, cada um terá entradas, passos fixos,
 princípios, saída e critério de pronto.
@@ -250,6 +252,8 @@ parar no gate.
 - Saída de IA é rascunho assistivo; decisão comercial é humana.
 
 ## 11. Testes e qualidade
+
+Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 
 - **Domínio primeiro**: testes das regras duras (invariantes da seed —
   somas e vínculos, sem totais fixos —, prioridades, portais,
