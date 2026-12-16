@@ -144,3 +144,152 @@ for (const width of WIDTHS) {
     expect(errors, `atalho em ${width}px sem erro de página ou console`).toEqual([]);
   });
 }
+
+for (const width of WIDTHS) {
+  test(`clicar no menu da própria tela não apaga campos do link em ${width}px`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+
+    await page.goto("/tradutor?conta=Petrobras&titulo=Rede&produto=Frictape", { waitUntil: "networkidle" });
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Petrobras");
+    await page.getByRole("link", { name: "Translator", exact: true }).click();
+    await page.getByLabel("Notas de escopo").fill("x");
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Petrobras");
+    await expect(page.getByLabel("Título da RFQ")).toHaveValue("Rede");
+    await expect(page.getByLabel("Produto")).toHaveValue("Frictape");
+
+    await page.goto("/pipeline?conta=MODEC&titulo=Rede&exclusiva=1", { waitUntil: "networkidle" });
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("MODEC");
+    await page.getByRole("link", { name: "Pipeline", exact: true }).click();
+    await page.getByLabel(/Próxima ação/).fill("x");
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("MODEC");
+    await expect(page.getByLabel("Título", { exact: true })).toHaveValue("Rede");
+    await expect(page.getByLabel(/Proposta exclusiva/)).toBeChecked();
+
+    expect(errors, `menu da própria tela em ${width}px sem erro de página ou console`).toEqual([]);
+  });
+
+  test(`atalho a partir de RFQ com conta na URL vale a conta da RFQ em ${width}px`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+
+    async function salvarDePrio(conta: string, titulo: string) {
+      await page.goto("/rfq?conta=PRIO", { waitUntil: "networkidle" });
+      await page.getByLabel("Conta", { exact: true }).fill(conta);
+      await page.getByLabel("Título da RFQ").fill(titulo);
+      await page.getByRole("button", { name: "Salvar RFQ" }).click();
+      return page.locator("article.card", { hasText: titulo });
+    }
+
+    const outra = await salvarDePrio("Equinor Brasil", "Rede antiderrapante de helideque");
+    await outra.getByRole("link", { name: "Preparar minuta" }).click();
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Equinor Brasil");
+
+    const outraPipeline = await salvarDePrio("Equinor Brasil", "Iluminação de área classificada");
+    await outraPipeline.first().getByRole("link", { name: "Levar ao Pipeline" }).click();
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Equinor Brasil");
+
+    const semConta = await salvarDePrio("", "Serviço geral sem conta");
+    await semConta.getByRole("link", { name: "Preparar minuta" }).click();
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("");
+
+    const semContaPipeline = await salvarDePrio("", "Serviço geral sem conta pipeline");
+    await semContaPipeline.getByRole("link", { name: "Levar ao Pipeline" }).click();
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("");
+
+    expect(errors, `atalho de RFQ com conta na URL em ${width}px sem erro`).toEqual([]);
+  });
+}
+
+for (const width of WIDTHS) {
+  test(`atalho RFQ para Translator em ${width}px`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+
+    async function salvarRfq(conta: string, titulo: string, texto = "") {
+      await page.goto("/rfq", { waitUntil: "networkidle" });
+      if (conta) await page.getByLabel("Conta", { exact: true }).fill(conta);
+      await page.getByLabel("Título da RFQ").fill(titulo);
+      await page.getByLabel("Referência do processo").fill("7004/2027");
+      await page.getByLabel("Prazo de submissão").fill("04/01/2027");
+      if (texto) await page.getByLabel(/Texto da RFQ/).fill(texto);
+      await page.getByRole("button", { name: "Salvar RFQ" }).click();
+      return page.locator("article.card", { hasText: titulo });
+    }
+
+    // Um produto, caracteres especiais: chega selecionado, texto colado fora.
+    const unica = await salvarRfq("Petróleo & Gás 100%", "Rede #1 antiderrapante de helideque", "TEXTO-COLADO-SECRETO");
+    await unica.getByRole("link", { name: "Preparar minuta" }).click();
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Petróleo & Gás 100%");
+    await expect(page.getByLabel("Título da RFQ")).toHaveValue("Rede #1 antiderrapante de helideque");
+    await expect(page.getByLabel("Referência do processo")).toHaveValue("7004/2027");
+    await expect(page.getByLabel("Prazo de submissão")).toHaveValue("04/01/2027");
+    await expect(page.getByLabel("Produto")).toHaveValue("Frictape");
+    await expect(page.getByLabel("Notas de escopo")).toHaveValue("");
+    await expect(page.getByLabel("Minuta EN editável")).not.toHaveValue(/TEXTO-COLADO-SECRETO/);
+    await expect(page.getByLabel("Minuta PT editável")).not.toHaveValue(/TEXTO-COLADO-SECRETO/);
+
+    // Apagar campo preenchido é respeitado; recarregar preenche de novo.
+    await page.getByLabel("Título da RFQ").fill("");
+    await expect(page.getByLabel("Título da RFQ")).toHaveValue("");
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.getByLabel("Título da RFQ")).toHaveValue("Rede #1 antiderrapante de helideque");
+    await expect(page.getByLabel("Produto")).toHaveValue("Frictape");
+
+    // Trocar o produto atualiza as duas minutas.
+    await page.getByLabel("Produto").selectOption("Roxtec");
+    await expect(page.getByLabel("Minuta EN editável")).toHaveValue(/Roxtec/);
+    await expect(page.getByLabel("Minuta PT editável")).toHaveValue(/Roxtec/);
+
+    // Vários produtos: sistema não escolhe; compartilhar sai com título certo.
+    const varios = await salvarRfq("Petrobras", "Rede antiderrapante e iluminação de área classificada");
+    await varios.getByRole("link", { name: "Preparar minuta" }).click();
+    await expect(page.getByLabel("Produto")).toHaveValue("");
+    await expect(page.getByLabel("Produto").locator("option:checked")).toHaveText("Escolha o produto");
+    await expect(page.getByLabel("Minuta EN editável")).toHaveValue(/\[product to be confirmed\]/);
+    await expect(page.getByLabel("Minuta PT editável")).toHaveValue(/\[produto a confirmar\]/);
+    await page.getByRole("button", { name: "Compartilhar em #comex-importacao" }).click();
+    await expect(page.getByText("Compartilhado em #comex-importacao.")).toBeVisible();
+    await page.goto("/workspace", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "#comex-importacao" }).click();
+    await expect(page.getByText("Minuta fábrica: produto a confirmar — Petrobras")).toBeVisible();
+
+    // Nenhum produto e sem conta: conta vazia, sem conta fantasma nas minutas.
+    const semConta = await salvarRfq("", "Serviço geral offshore");
+    await semConta.getByRole("link", { name: "Preparar minuta" }).click();
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("");
+    await expect(page.getByLabel("Produto")).toHaveValue("");
+    await expect(page.getByLabel("Minuta EN editável")).not.toHaveValue(/Conta a confirmar/);
+    await expect(page.getByLabel("Minuta PT editável")).not.toHaveValue(/Conta a confirmar/);
+
+    // Título com desconto: trava de margem bloqueia copiar e compartilhar.
+    const desconto = await salvarRfq("PRIO", "Iluminação de área classificada com desconto");
+    await desconto.getByRole("link", { name: "Preparar minuta" }).click();
+    await expect(page.getByLabel("Produto")).toHaveValue("Wolf Safety");
+    await page.getByRole("button", { name: "Copiar EN" }).click();
+    await expect(page.getByText(/Bloqueado: a minuta en contém margem\/desconto/)).toBeVisible();
+    await page.getByRole("button", { name: "Compartilhar em #comex-importacao" }).click();
+    await expect(page.getByText(/Bloqueado: a minuta EN contém margem\/desconto/)).toBeVisible();
+
+    // Produto inválido no link não cai em Wolf; direto continua em Wolf.
+    await page.goto("/tradutor?produto=Invalido&titulo=Teste", { waitUntil: "networkidle" });
+    await expect(page.getByLabel("Produto")).toHaveValue("");
+    await page.goto("/tradutor", { waitUntil: "networkidle" });
+    await expect(page.getByLabel("Produto")).toHaveValue("Wolf Safety");
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("");
+
+    // Levar ao Pipeline continua funcionando com Link.
+    const pipeline = await salvarRfq("Equinor Brasil", "Iluminação de área classificada");
+    await pipeline.first().getByRole("link", { name: "Levar ao Pipeline" }).click();
+    await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Equinor Brasil");
+    await expect(page.getByLabel("Título", { exact: true })).toHaveValue("Iluminação de área classificada");
+
+    expect(errors, `atalho translator em ${width}px sem erro de página ou console`).toEqual([]);
+  });
+}

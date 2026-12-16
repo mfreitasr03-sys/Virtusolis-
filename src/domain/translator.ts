@@ -1,3 +1,5 @@
+import { UNCONFIRMED_ACCOUNT } from "./pipelineLink";
+
 export interface TranslatorInput {
   accountName: string;
   product: string;
@@ -7,6 +9,23 @@ export interface TranslatorInput {
   scopeNotes: string;
 }
 
+export const TRANSLATOR_PRODUCTS = ["Frictape", "Roxtec", "Dropsafe", "Wolf Safety"];
+
+/**
+ * Produto inicial do Translator: aberto direto começa em Wolf Safety;
+ * vindo do atalho, só produto válido chega selecionado — "escolher" ou
+ * valor inválido mostram "Escolha o produto", sem cair em Wolf.
+ */
+export function initialTranslatorProduct(param: string): string {
+  if (!param) return "Wolf Safety";
+  return TRANSLATOR_PRODUCTS.includes(param) ? param : "";
+}
+
+function accountLabel(accountName: string): string {
+  const trimmed = accountName.trim();
+  return trimmed && trimmed !== UNCONFIRMED_ACCOUNT ? trimmed : "";
+}
+
 /**
  * Minutas do Technical Translator. Regras duras:
  * - nunca inventa preço, prazo de entrega, disponibilidade ou especificação;
@@ -14,15 +33,17 @@ export interface TranslatorInput {
  * - campos não informados viram [a confirmar], não chute.
  */
 export function factoryEmailEn(input: TranslatorInput): string {
+  const product = input.product.trim() || "[product to be confirmed]";
+  const account = accountLabel(input.accountName);
   const ref = input.processRef.trim() || "[process reference to be confirmed]";
   const deadline = input.deadline.trim() || "[deadline to be confirmed]";
   const scope = input.scopeNotes.trim() || "[scope details to be confirmed]";
   return [
-    `Subject: RFQ support request — ${input.product} — ${input.accountName.trim() || "[client to be confirmed]"} (${ref})`,
+    `Subject: RFQ support request — ${product} — ${account || "[client to be confirmed]"} (${ref})`,
     "",
     "Dear team,",
     "",
-    `We are preparing a proposal for ${input.accountName.trim() || "[client to be confirmed]"} regarding: ${input.rfqTitle.trim() || "[RFQ title to be confirmed]"}.`,
+    `We are preparing a proposal for ${account || "[client to be confirmed]"} regarding: ${input.rfqTitle.trim() || "[RFQ title to be confirmed]"}.`,
     `Process reference: ${ref}. Submission deadline: ${deadline}.`,
     "",
     `Scope notes: ${scope}`,
@@ -40,11 +61,12 @@ export function factoryEmailEn(input: TranslatorInput): string {
 }
 
 export function clientDraftPt(input: TranslatorInput): string {
+  const product = input.product.trim() || "[produto a confirmar]";
   const ref = input.processRef.trim() || "[referência do processo a confirmar]";
   const deadline = input.deadline.trim() || "[prazo a confirmar]";
   const scope = input.scopeNotes.trim() || "[escopo a confirmar]";
   return [
-    `Assunto: Proposta em preparação — ${input.product} — ${ref}`,
+    `Assunto: Proposta em preparação — ${product} — ${ref}`,
     "",
     `Prezados,`,
     "",
