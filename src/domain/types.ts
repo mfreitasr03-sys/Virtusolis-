@@ -82,8 +82,10 @@ export interface Opportunity {
   title: string;
   stage: string;
   valueBrl: number | null;
-  probability: number; // 0..1
+  probability: number | null; // 0..1, null = não informada
   exclusiveFrictape: boolean;
+  nextAction?: string;
+  followUpDate?: string;
 }
 
 export interface RfqCandidate {

@@ -298,8 +298,10 @@ parar no gate.
   fica só local/ambiente privado; no repo entra apenas seed
   sintética/anonimizada (`src/data/seed.example.json`), e o `.gitignore`
   exclui a seed real gerada e planilhas.
-- Push de código em branch/PR autorizado por Marlon em 2026-12-16 sob a
-  governança da seção 12; dados reais continuam fora do repositório.
+- Ritmo decidido por Marlon em 2026-12-16: **construir localmente agora e
+  enviar ao GitHub só quando o projeto estiver pronto** — push único em
+  branch, PR, duas auditorias independentes e merge pela autorização já
+  concedida. Dados reais continuam fora do repositório.
 
 ## 15. Decisões pendentes de Marlon (não travam o scaffold)
 

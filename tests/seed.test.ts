@@ -10,7 +10,9 @@ const hasRealSeed = existsSync(realSeedPath);
 // A seed real (contatos nomeados) fica fora do Git; num clone público estes
 // testes são pulados e valem os testes de regra + seed sintética.
 describe.skipIf(!hasRealSeed)("seed real local — regras duras da base", () => {
-  const seed = JSON.parse(readFileSync(realSeedPath, "utf8")) as SeedData;
+  const seed = (hasRealSeed
+    ? JSON.parse(readFileSync(realSeedPath, "utf8"))
+    : { accounts: [], contacts: [], offers: [], orphanContacts: [] }) as SeedData;
   const kpis = dashboardKpis(seed);
 
   it("totais 70 contas / 106 contatos / 70 ofertas", () => {
@@ -56,7 +58,7 @@ describe.skipIf(!hasRealSeed)("seed real local — regras duras da base", () => 
   });
 
   it("seed gerada é sanitizada: sem e-mail, telefone ou LinkedIn", () => {
-    const text = readFileSync(realSeedPath, "utf8").toLowerCase();
+    const text = hasRealSeed ? readFileSync(realSeedPath, "utf8").toLowerCase() : "";
     expect(text).not.toContain("linkedin");
     expect(text).not.toContain("e-mail");
     expect(text).not.toContain("telefone");

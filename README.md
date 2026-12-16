@@ -16,11 +16,19 @@ de codar, revisão adversarial, verificação com evidência,
 *verify first, then scale* — com a governança de Marlon (testes reais,
 auditoria independente, gates explícitos).
 
+## Estado da Etapa 1 (local)
+
+Dashboard, BD Radar, RFQ Intelligence manual, Technical Translator,
+Pipeline, Technical Knowledge, Workspace e Copilot funcionais localmente,
+com persistência no navegador. Construção local primeiro; GitHub só quando
+o projeto estiver pronto (push único em branch, PR, duas auditorias
+independentes e merge pela autorização já concedida por Marlon).
+
 ## Como rodar (local)
 
 ```bash
 npm install
-npm run seed:import   # gera a seed local sanitizada (só ambiente privado)
+npm run seed:import   # opcional, só com a fonte real local; sem ela o app usa a seed sintética
 npm run dev           # http://localhost:3000 — Dashboard
 ```
 
@@ -44,8 +52,9 @@ npm run build
   seed real gerada é excluída pelo `.gitignore`; no repo vai apenas a seed
   sintética/anonimizada `src/data/seed.example.json`, usada automaticamente
   quando a seed real não existe.
-- **DEMO/assistivo:** classificação determinística de RFQ, personas do
-  Workspace, valores de pipeline de exemplo.
+- **DEMO/assistivo:** classificação determinística de RFQ e personas do
+  Workspace. O Pipeline nasce vazio: nenhum valor de exemplo é tratado
+  como real.
 - **Inexistente até gate:** Caçador de portal, login em portal, envio real,
   abordagem de pessoas, deploy, cobrança.
 

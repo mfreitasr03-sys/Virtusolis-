@@ -1,7 +1,9 @@
 node_modules/
 .next/
 out/
-.env*.local
+.env
+.env.*
+!.env.example
 *.tsbuildinfo
 next-env.d.ts
 
@@ -10,6 +12,12 @@ next-env.d.ts
 # fica PÚBLICO. Código pode ir ao repo em etapa futura autorizada, mas seed
 # com contatos nomeados NÃO entra: fica só local/ambiente privado.
 # No repo, apenas seed sintética/anonimizada (src/data/seed.example.json).
-src/data/generated/seed.json
+src/data/generated/
 data-real/
 *.xlsx
+*.csv
+*.sql
+*seed-real*
+prospectos-seed.json
+*contatos*.json
+backup*

@@ -43,9 +43,12 @@ const accounts = raw.empresas.map((e) => ({
   status: e["Status"],
   helideck: e["Tem helideck?"] ?? null,
   portfolio: e["Portfólio aplicável"],
-  coreFit: String(e["Aderência ao núcleo offshore/naval"]).startsWith("Núcleo")
-    ? "nucleo"
-    : "adjacente",
+  coreFit: (() => {
+    const fit = String(e["Aderência ao núcleo offshore/naval"]);
+    if (fit.startsWith("Núcleo")) return "nucleo";
+    if (fit.startsWith("Adjacente")) return "adjacente";
+    throw new Error(`Aderência desconhecida para ${e["Empresa"]}: ${fit} (onshore não entra disfarçado)`);
+  })(),
   coreFitBasis: e["Base da classificação"],
   origin: e["Origem"],
   portal: {
@@ -106,6 +109,16 @@ const seed = {
   offers,
   orphanContacts: contacts.filter((c) => c.accountId === null),
 };
+
+// Varredura de texto livre: e-mail, telefone ou URL em qualquer campo
+// reprova o import — sanitização não é só remover colunas nomeadas.
+const SENSITIVE = /[\w.+-]+@[\w-]+\.[\w.]+|https?:\/\/|linkedin\.com|\+?\d[\d\s().-]{8,}\d/i;
+const serialized = JSON.stringify({ accounts, contacts, offers });
+const sensitiveHit = serialized.match(SENSITIVE);
+if (sensitiveHit) {
+  console.error(`Seed reprovada na varredura de dados sensíveis: "${sensitiveHit[0]}"`);
+  process.exit(1);
+}
 
 // Validação dura: se a seed mudar de forma, o import falha em vez de chutar.
 const checks = [

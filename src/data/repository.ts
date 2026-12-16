@@ -14,24 +14,35 @@ import exampleSeed from "./seed.example.json";
  */
 export interface Repository {
   seed(): SeedData;
+  seedKind(): "real-local" | "sintetica";
   accounts(): Account[];
   contacts(): Contact[];
   offers(): Offer[];
 }
 
-function loadSeed(): SeedData {
+function loadSeed(): { seed: SeedData; kind: "real-local" | "sintetica" } {
   const realSeedPath = resolve(process.cwd(), "src/data/generated/seed.json");
   if (existsSync(realSeedPath)) {
-    return JSON.parse(readFileSync(realSeedPath, "utf8")) as SeedData;
+    const parsed = JSON.parse(readFileSync(realSeedPath, "utf8")) as SeedData;
+    if (!Array.isArray(parsed.accounts) || !Array.isArray(parsed.contacts) || !Array.isArray(parsed.offers)) {
+      throw new Error("Seed local inválida: faltam accounts/contacts/offers. Rode npm run seed:import.");
+    }
+    return { seed: parsed, kind: "real-local" };
   }
-  return exampleSeed as SeedData;
+  return { seed: exampleSeed as SeedData, kind: "sintetica" };
 }
 
 class LocalSeedRepository implements Repository {
-  private cached: SeedData | null = null;
-  seed(): SeedData {
+  private cached: { seed: SeedData; kind: "real-local" | "sintetica" } | null = null;
+  private load() {
     this.cached ??= loadSeed();
     return this.cached;
+  }
+  seed(): SeedData {
+    return this.load().seed;
+  }
+  seedKind(): "real-local" | "sintetica" {
+    return this.load().kind;
   }
   accounts(): Account[] {
     return this.seed().accounts;

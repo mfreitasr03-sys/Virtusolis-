@@ -40,8 +40,9 @@ describe("forecast do pipeline", () => {
       { id: "a", accountName: "PRIO", title: "x", stage: "proposta", valueBrl: 100_000, probability: 0.5, exclusiveFrictape: false },
       { id: "b", accountName: "MODEC", title: "y", stage: "negociacao", valueBrl: 200_000, probability: 0.25, exclusiveFrictape: true },
       { id: "c", accountName: "Equinor Brasil", title: "z", stage: "qualificacao", valueBrl: null, probability: 0.9, exclusiveFrictape: false },
+      { id: "d", accountName: "X", title: "w", stage: "proposta", valueBrl: 50_000, probability: null, exclusiveFrictape: false },
     ];
-    expect(forecast(opportunities)).toEqual({ grossBrl: 300_000, weightedBrl: 100_000, counted: 2 });
+    expect(forecast(opportunities)).toEqual({ grossBrl: 350_000, weightedBrl: 100_000, counted: 3 });
   });
 
   it("limita probabilidade ao intervalo 0..1", () => {
@@ -65,5 +66,39 @@ describe("classificação assistiva de RFQ manual", () => {
 
   it("texto sem aderência não força produto", () => {
     expect(classifyRfqText("Contratação de serviço de limpeza predial")).toEqual([]);
+  });
+});
+
+import { parseBrl } from "../src/domain/rules";
+
+describe("correções da auditoria 1", () => {
+  it("forecast exclui ganha/perdida e valor negativo", () => {
+    const opportunities: Opportunity[] = [
+      { id: "a", accountName: "X", title: "x", stage: "perdida", valueBrl: 500_000, probability: 0.9, exclusiveFrictape: false },
+      { id: "b", accountName: "X", title: "y", stage: "ganha", valueBrl: 100_000, probability: 1, exclusiveFrictape: false },
+      { id: "c", accountName: "X", title: "z", stage: "proposta", valueBrl: -50_000, probability: 0.5, exclusiveFrictape: false },
+      { id: "d", accountName: "X", title: "w", stage: "proposta", valueBrl: 10_000, probability: 0.5, exclusiveFrictape: false },
+    ];
+    expect(forecast(opportunities)).toEqual({ grossBrl: 10_000, weightedBrl: 5_000, counted: 1 });
+  });
+
+  it("modalidade tolera caixa, espaço e alias", () => {
+    expect(modalityForAccount("equinor").modality).toBe("via-epcista-capex");
+    expect(modalityForAccount("PRIO ").modality).toBe("rfq-competitiva-avl");
+    expect(modalityForAccount("MODEC Brasil").modality).toBe("single-source-exclusividade");
+    expect(modalityForAccount("Petrobras S.A.").modality).toBe("licitacao-lpu-guarda-chuva");
+  });
+
+  it("classificação sem acento e sem falso positivo de trânsito", () => {
+    expect(classifyRfqText("Iluminacao industrial para area classificada")).toEqual(["Wolf Safety"]);
+    expect(classifyRfqText("Servico de transito e transporte")).toEqual([]);
+  });
+
+  it("parseBrl aceita formatos brasileiros e rejeita inválido", () => {
+    expect(parseBrl("1500.50")).toBe(1500.5);
+    expect(parseBrl("1.500,50")).toBe(1500.5);
+    expect(parseBrl("R$ 100.000")).toBe(100000);
+    expect(parseBrl("abc")).toBeNull();
+    expect(parseBrl("-10")).toBeNull();
   });
 });

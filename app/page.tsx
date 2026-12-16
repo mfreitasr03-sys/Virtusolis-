@@ -2,26 +2,27 @@ import { dashboardKpis } from "../src/domain/kpis";
 import { repository } from "../src/data/repository";
 
 const MODULES: { name: string; description: string; status: string; live: boolean }[] = [
-  { name: "Dashboard", description: "KPIs reais da base e RFQ real em destaque.", status: "Base pronta", live: true },
-  { name: "BD Radar", description: "Contas, oferta, portal, modalidade e contatos por papel de compra.", status: "Próxima fatia", live: false },
-  { name: "RFQ Intelligence", description: "Humano traz a RFQ; sistema estrutura e cruza com o portfólio.", status: "Próxima fatia", live: false },
-  { name: "Technical Translator", description: "Minuta EN para a fábrica e PT para o cliente, sem inventar condição.", status: "Próxima fatia", live: false },
-  { name: "Pipeline Intelligence", description: "Oportunidades, estágios e forecast. Exclusiva Frictape vive aqui.", status: "Próxima fatia", live: false },
-  { name: "Technical Knowledge", description: "Conhecimento técnico assistivo e cross-sell do portfólio.", status: "Próxima fatia", live: false },
-  { name: "Workspace", description: "#geral-virtusolis · #cotacoes-rfq · #comex-importacao · #bd-operadoras", status: "Próxima fatia", live: false },
-  { name: "AI Copilot", description: "Sugestões contextuais por tela, sem ação externa.", status: "Etapa 2 (IA)", live: false },
+  { name: "Dashboard", description: "KPIs da base e RFQ real em destaque.", status: "Base pronta", live: true },
+  { name: "BD Radar", description: "Contas, oferta, portal, modalidade e contatos por papel de compra.", status: "Etapa 1 local", live: true },
+  { name: "RFQ Intelligence", description: "Humano traz a RFQ; sistema estrutura e cruza com o portfólio.", status: "Etapa 1 local", live: true },
+  { name: "Technical Translator", description: "Minuta EN para a fábrica e PT para o cliente, sem inventar condição.", status: "Etapa 1 local", live: true },
+  { name: "Pipeline Intelligence", description: "Oportunidades, estágios e forecast. Exclusiva Frictape vive aqui.", status: "Etapa 1 local", live: true },
+  { name: "Technical Knowledge", description: "Conhecimento técnico assistivo e cross-sell do portfólio.", status: "Etapa 1 local", live: true },
+  { name: "Workspace", description: "#geral-virtusolis · #cotacoes-rfq · #comex-importacao · #bd-operadoras", status: "Etapa 1 local", live: true },
+  { name: "AI Copilot", description: "Sugestões contextuais por tela, sem ação externa.", status: "Etapa 1 local (assistivo)", live: true },
   { name: "Caçador de RFQs", description: "Somente leitura em portal piloto, com humano no login.", status: "Etapa 3 — fora agora", live: false },
 ];
 
 export default function DashboardPage() {
   const kpis = dashboardKpis(repository.seed());
+  const seedKind = repository.seedKind();
 
   const cards = [
     { value: kpis.accounts, label: "Empresas na base", detail: `${kpis.priorityA} A · ${kpis.priorityB} B · ${kpis.priorityC} C` },
     { value: kpis.contacts, label: "Contatos mapeados", detail: `${kpis.directBuyers} compradores diretos` },
     { value: kpis.portalsIdentified, label: "Portais de RFQ identificados", detail: `${kpis.portalsUnidentified} não identificados publicamente` },
     { value: kpis.coreAccounts, label: "Contas do núcleo offshore/naval", detail: `${kpis.adjacentAccounts} adjacentes · onshore fora` },
-    { value: kpis.frictapeOpens, label: "Contas que Frictape abre", detail: `${kpis.frictapeConditional} condicionais a helideck confirmado` },
+    { value: `${kpis.frictapeOpens - kpis.frictapeConditional}+${kpis.frictapeConditional}`, label: "Contas Frictape: firmes + condicionais", detail: `${kpis.frictapeConditional} condicionais a helideck · inclui single-source inbound, que não se caça` },
     { value: kpis.roxtecOpens + kpis.dropsafeOpens, label: "Contas Roxtec + Dropsafe", detail: `Roxtec ${kpis.roxtecOpens} · Dropsafe ${kpis.dropsafeOpens} · Wolf é cross-sell` },
   ];
 
@@ -32,7 +33,8 @@ export default function DashboardPage() {
         <p>Dashboard · Etapa 1 sem Caçador — humano caça RFQ, sistema organiza</p>
       </header>
 
-      <section aria-label="Indicadores da base real">
+      <section aria-label="Indicadores da base">
+        <p className="muted">{seedKind === "real-local" ? "Base real local (fora do Git)." : "Seed sintética/anonimizada de exemplo — sem dados reais neste ambiente."}</p>
         <div className="grid">
           {cards.map((card) => (
             <article className="card kpi" key={card.label}>
@@ -71,7 +73,7 @@ export default function DashboardPage() {
       </section>
 
       <footer>
-        Base real local: {kpis.accounts} empresas, {kpis.contacts} contatos,{" "}
+        {seedKind === "real-local" ? "Base real local" : "Seed sintética de exemplo"}: {kpis.accounts} empresas, {kpis.contacts} contatos,{" "}
         {kpis.portalsIdentified} portais identificados. Contatos exibidos só com nome,
         cargo e papel no ciclo de compra; ninguém é abordado pelo sistema.
         {kpis.orphanContacts > 0 &&
