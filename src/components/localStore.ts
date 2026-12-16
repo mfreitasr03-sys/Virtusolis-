@@ -118,16 +118,28 @@ export function useLocalState<T>(key: string, fallback: T): [T, (next: T) => boo
 }
 
 /**
- * Campo Conta: ?conta= só preenche o valor inicial; depois o usuário
- * manda no campo, inclusive apagando. Snapshot de servidor vazio evita
- * erro de hidratação.
+ * Parâmetro da URL como valor inicial: snapshot de servidor vazio evita
+ * erro de hidratação ao abrir ou recarregar o link direto.
  */
-export function useAccountNameField(): [string, (next: string) => void] {
-  const contaParam = useSyncExternalStore(
+export function useInitialParam(param: string): string {
+  return useSyncExternalStore(
     () => () => {},
-    () => new URLSearchParams(window.location.search).get("conta") ?? "",
+    () => new URLSearchParams(window.location.search).get(param) ?? "",
     () => "",
   );
+}
+
+/**
+ * Campo pré-preenchido por parâmetro: o parâmetro só dá o valor inicial;
+ * depois o usuário manda no campo, inclusive apagando.
+ */
+export function useInitialParamField(param: string): [string, (next: string) => void] {
+  const initial = useInitialParam(param);
   const [input, setInput] = useState<string | null>(null);
-  return [input ?? contaParam, setInput];
+  return [input ?? initial, setInput];
+}
+
+/** Campo Conta: ?conta= só preenche o valor inicial. */
+export function useAccountNameField(): [string, (next: string) => void] {
+  return useInitialParamField("conta");
 }

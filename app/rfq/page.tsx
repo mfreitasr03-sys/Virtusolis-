@@ -6,6 +6,7 @@ import { useFeaturedRfqOpen } from "../../src/components/useFeaturedRfqOpen";
 import { classifyRfqText, evaluateRfqExclusivity, modalityForAccount } from "../../src/domain/rules";
 import { shareToWorkspace, useAccountNameField, useLocalState } from "../../src/components/localStore";
 import { createSubmitGuard } from "../../src/components/submitGuard";
+import { pipelineHrefFromRfq } from "../../src/domain/pipelineLink";
 
 interface ManualRfq {
   id: string;
@@ -152,7 +153,12 @@ export default function RfqPage() {
             <p><strong>Estratégia de margem:</strong> {modality.marginStrategy}</p>
           </>
         )}
-        {exclusivity.blocked && <p className="ok">Regra dura aplicada: exclusiva Frictape fora da caça — destino é o Pipeline.</p>}
+        {exclusivity.blocked && (
+          <p className="ok">
+            Regra dura aplicada: exclusiva Frictape fora da caça — destino é o Pipeline.{" "}
+            <a className="btn" href={pipelineHrefFromRfq({ accountName, title, exclusive: true })}>Levar ao Pipeline</a>
+          </p>
+        )}
         {!exclusivity.blocked && exclusivity.warning && <p className="warn">{exclusivity.warning}</p>}
         <p className="muted">Checklist: confirmar especificação e certificação exigidas; validar cadastro/qualificação no portal; confirmar contato comprador e especificador; não comprometer preço/prazo antes da fábrica.</p>
         <div className="row-actions">
@@ -170,6 +176,9 @@ export default function RfqPage() {
           <article className="card" key={rfq.id}>
             <strong>{rfq.title}</strong>
             <span className="muted">{rfq.accountName} · {rfq.processRef || "sem referência"} · prazo {rfq.deadline || "a confirmar"} · {rfq.products.join(", ") || "produto a validar"}</span>
+            <div className="row-actions">
+              <a className="btn" href={pipelineHrefFromRfq({ accountName: rfq.accountName, title: rfq.title, exclusive: false })}>Levar ao Pipeline</a>
+            </div>
           </article>
         ))}
         {rfqs.length === 0 && <p className="muted">Nenhuma RFQ manual salva ainda neste navegador.</p>}
