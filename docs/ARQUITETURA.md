@@ -1,0 +1,321 @@
+# Virtusolis AI Hub — Arquitetura
+
+> Documento de arquitetura aprovado para início em 2026-12-16 por Marlon.
+> Método de construção: técnica **pstack** (Lauren Tan) como referência de método
+> adotada para este projeto a pedido de Marlon — playbooks + princípios,
+> entender antes de codar, revisão adversarial, verificação com evidência,
+> *verify first, then scale* — combinada à governança de Marlon (branch por
+> etapa quando houver repositório, testes reais antes de merge, auditoria
+> independente em no máximo 2 rodadas, gates explícitos).
+> Isto **não** afirma que Marlon usa ou instalou pstack nos projetos dele;
+> a relação registrada é de convergência independente de método.
+
+## 1. Visão
+
+Estrutura comercial da Virtusolis em software: prospecção qualificada,
+análise de RFQ, ponte com a fábrica, pipeline/forecast, conhecimento técnico
+com cross-sell, comunicação interna e visão da diretoria — para o portfólio
+**Frictape, Roxtec, Dropsafe e Wolf Safety** em contas offshore/navais
+(FPSOs, plataformas, embarcações, estaleiros e adjacentes diretos).
+**A Virtusolis não atende onshore**; contas fora do núcleo não entram na base.
+
+Princípio operacional da primeira fase: **humano caça RFQ, sistema organiza,
+analisa e ajuda a vender**. Automação de portal é a última camada, não a
+primeira.
+
+## 2. Escopo por etapa
+
+### Etapa 1 — Estrutura comercial sem Caçador (agora)
+
+- **Dashboard primeiro**: KPIs reais da base, RFQ real em destaque, atalhos.
+- **BD Radar entra**: consulta da base real (busca/filtros por prioridade,
+  maior aderência, portal), detalhe da conta com oferta, cross-sell, portal,
+  contatos comprador/especificador e modalidade de compra. Radar nesta etapa
+  é inteligência sobre a base conhecida — **não** é monitoramento automático
+  de portais nem alerta em tempo real.
+- **RFQ Intelligence manual**: humano cola/traz a RFQ; sistema estrutura,
+  cruza com o portfólio, sugere oferta/cross-sell, checklist normativo e
+  próximas ações. Análise determinística/assistiva nesta etapa.
+- **Technical Translator**: minuta formal em inglês para a fábrica e minuta
+  em português para o cliente, editável, sem inventar preço, prazo,
+  disponibilidade ou especificação.
+- **Pipeline Intelligence**: oportunidades editáveis, estágios, forecast
+  bruto e ponderado, follow-up. Propostas exclusivas Frictape vivem aqui.
+- **Technical Knowledge**: base técnica do portfólio e Cross-Sell Engine
+  assistivo, sinalizando dependência de manual oficial quando aplicável.
+- **Workspace**: canais `#geral-virtusolis`, `#cotacoes-rfq`,
+  `#comex-importacao`, `#bd-operadoras`, com compartilhamento de cards dos
+  módulos.
+- **AI Copilot contextual**: sugestões e compartilhamento por tela, sobre os
+  dados da base; sem ação externa.
+- **Fora da Etapa 1**: Caçador buscando RFQs em portais, login em portal,
+  monitoramento automático, envio real (e-mail/mensagem), abordagem de
+  pessoas, deploy/publicação, gasto, contas novas.
+
+### Etapa 2 — IA embarcada (depois, com a operação usando)
+
+- RFQ Intelligence e Copilot com modelo de linguagem atrás de porta
+  (`LlmProvider`), aprendendo com as RFQs reais já registradas.
+- Technical Knowledge com recuperação sobre manuais/documentos aprovados.
+- Toda saída de IA continua **assistiva**: humano aprova antes de qualquer
+  uso externo; evidência e fonte acompanham a resposta.
+
+### Etapa 3 — Caçador somente leitura, piloto (por último, com calma)
+
+- Agente de navegador **somente leitura** em um portal piloto, com
+  autorização expressa, credencial em cofre, humano aprovando login/MFA,
+  sem contornar CAPTCHA/anti-bot, logs/evidências e kill switch.
+- Um agente isolado por cliente/conta; submissão de cotação/proposta nunca é
+  automática.
+- Só escala depois de provar leitura correta no piloto (*verify first,
+  then scale*).
+
+## 3. Regras comerciais duras (não negociáveis no código)
+
+1. **Exclusiva Frictape não se caça.** Proposta single-source/exclusiva chega
+   inbound e vive só no Pipeline/propostas. Nunca aparece em resultado,
+   filtro, KPI ou contador de caça. Contexto Frictape **não exclusivo**
+   (ex.: via EPCista/CAPEX) permanece visível.
+2. **Modalidade de compra e estratégia de margem por conta**, com fallback
+   explícito **“Modalidade a confirmar”** quando não houver evidência:
+   - PRIO — RFQ competitiva (AVL): competitividade seletiva, sem desconto
+     linear em todo o pacote.
+   - Equinor — compra via EPCista/CAPEX: spec-in na engenharia da operadora
+     e suprimentos de quem efetivamente compra.
+   - Petrobras — licitação LPU/guarda-chuva e Petronect: margem por volume,
+     recorrência, certificação e conformidade.
+   - MODEC/Frictape — single source/exclusividade: defesa de margem,
+     disponibilidade e lead time.
+   Estratégia de margem **nunca** vaza para a minuta enviada à fábrica.
+3. **Oferta por conta**: maior aderência abre a conta (Frictape 60, sendo 12
+   condicionais a helideck confirmado ativo a ativo; Roxtec 7; Dropsafe 3);
+   **Wolf Safety é cross-sell** de segurança em área classificada, não abre
+   conta. Aptidão do contato não garante aplicação na conta.
+4. **Contatos**: exibição só com nome, cargo e papel no ciclo de compra.
+   Sem e-mail, telefone ou LinkedIn na UI. **Ninguém é abordado** pelo
+   sistema; lista não é autorização de contato.
+5. **Nada inventado**: sem métrica, cliente, preço, prazo, certificação,
+   valor de pipeline ou vencedor sem fonte verificada. DEMO é rotulado DEMO.
+6. **Exemplo real de referência**: RFQ Petrobras/Petronect **7004707427**,
+   iluminação industrial para área classificada (Wolf Safety), publicada em
+   11/12/2026, prazo 04/01/2027, localizada em fonte pública em 16/12/2026.
+   Não se afirma participação da Virtusolis, valor, quantidade ou vencedor.
+
+## 4. Stack recomendada e trade-offs
+
+| Camada | Escolha | Por quê | Trade-off |
+|---|---|---|---|
+| App | **Next.js + TypeScript** (App Router) | Padrão de Marlon; um código para tela e servidor; mobile-first | Mais pesado que HTML estático; exige build |
+| UI | CSS próprio com tokens da identidade | Controle total, sem dependência de design system | Componentes construídos à mão |
+| Dados (agora) | Seed local validada + camada de repositório | Roda sem conta, sem gasto, sem credencial | Sem multiusuário real nem escrita compartilhada |
+| Dados (depois) | **PostgreSQL/Supabase** atrás da mesma porta de repositório | Padrão de Marlon; RLS, migrations, backup | Só com provisionamento aprovado (gate de gasto/conta) |
+| IA (Etapa 2) | Porta `LlmProvider` (mock determinístico agora) | Troca de provedor sem reescrever módulo | Qualidade depende de provedor/chave aprovados |
+| Testes | Vitest (regras/domínio) + typecheck + build | Rápido, roda local e em CI futura | E2E de navegador entra quando houver fluxo crítico |
+| Qualidade | ESLint + TypeScript estrito | Pega erro antes da tela | Configuração inicial |
+
+Regra de ouro: **nenhuma dependência externa nova sem necessidade provada**
+e nenhum serviço pago/conta nova sem gate explícito de Marlon.
+
+## 5. Camadas (diagrama textual)
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ UI mobile-first (Next.js App Router)                         │
+│ Dashboard · BD Radar · RFQ Intelligence · Translator ·       │
+│ Pipeline · Knowledge · Workspace · Copilot                   │
+├──────────────────────────────────────────────────────────────┤
+│ Módulos (casos de uso)                                       │
+│ contas · rfqs · pipeline · workspace · conhecimento          │
+├──────────────────────────────────────────────────────────────┤
+│ Domínio puro (regras duras, sem framework)                   │
+│ modalidade/margem · exclusiva Frictape · forecast · KPIs ·   │
+│ classificação assistiva de RFQ · aptidão de contato          │
+├──────────────────────────────────────────────────────────────┤
+│ Portas (interfaces)                                          │
+│ Repository · LlmProvider · Clock · AuditLog                  │
+├──────────────────────────────────────────────────────────────┤
+│ Adaptadores                                                  │
+│ Seed local validada (agora) · Supabase/Postgres (depois) ·   │
+│ MockAI determinístico (agora) · provedor LLM (Etapa 2)       │
+└──────────────────────────────────────────────────────────────┘
+```
+
+O domínio não conhece Next.js, banco nem provedor de IA. É ele que os
+testes atacam primeiro (*verify first*).
+
+## 6. Modelo de dados
+
+Entidades da Etapa 1 (nomes em inglês no código, rótulos em português na UI):
+
+- **Account** (conta): id, nome, prioridade (A/B/C), segmento, categoria,
+  potencial, status, helideck (`sim`/`não`/`a confirmar`), portfólio
+  aplicável, aderência ao núcleo (`nucleo`/`adjacente`), base da
+  classificação, origem, fonte.
+- **Contact** (contato): id, conta (pode ser nula = órfão a resolver), nome,
+  cargo, área, papel no ciclo de compra, aptidão por produto
+  (Frictape/Roxtec/Dropsafe/Wolf), confiança, origem. **Sem** e-mail,
+  telefone ou LinkedIn no modelo de exibição.
+- **Offer** (oferta por conta): conta, maior aderência, oferta de abertura,
+  cross-sell, justificativa, contato comprador, contato especificador,
+  próxima ação de lista.
+- **Portal** (portal de RFQ/compras da conta): nome ou
+  `não identificado publicamente`, confiança (alta/média/baixa/—), fonte,
+  observação. Ausência de evidência é registrada, nunca chutada.
+- **Rfq** (RFQ manual ou exemplo real): id, conta, título, origem
+  (`manual`/`fonte pública`), processo, portal, produto do portfólio,
+  modalidade, prazo, status, natureza (`real`/`demo`), fonte e data da
+  fonte. Valor/quantidade/vencedor só com fonte.
+- **Opportunity** (pipeline): id, conta, título, estágio, valor opcional,
+  probabilidade, forecast ponderado calculado, próxima ação, data de
+  follow-up, `exclusiveFrictape` (single-source vive aqui).
+- **WorkspaceMessage**: canal, autor (persona), texto, card anexado opcional,
+  horário; persistência local na Etapa 1.
+- **AuditEvent**: quem/o quê/quando/antes/depois para toda escrita relevante
+  (pipeline, RFQ, compartilhamento) — base para auditoria e kill switch.
+
+Normalização conhecida da seed: nomes de empresa nos contatos podem divergir
+do nome da conta (ex.: “MODEC Brasil” → conta “MODEC”; “Saipem Brasil” →
+“Saipem”; “DOF Brasil” → “DOF”; “Trident Energy Brasil” → “Trident Energy”).
+O importador aplica mapa de aliases explícito e **não descarta** contato sem
+conta correspondente: ele fica órfão e listado como pendência (hoje:
+Bravante Offshore, 1 contato).
+
+## 7. Módulos e fluxos principais
+
+1. **Dashboard** → KPIs reais, RFQ real 7004707427, contas A, atalhos.
+2. **BD Radar** → busca/filtro → detalhe da conta → oferta, modalidade,
+   margem, portal, contatos → ações: criar oportunidade, abrir RFQ manual,
+   compartilhar no Workspace.
+3. **RFQ Intelligence** → humano cola a RFQ → estrutura + classificação
+   assistiva por portfólio → análise com checklist e próximas ações →
+   enviar para `#cotacoes-rfq`, abrir Translator, criar oportunidade.
+4. **Technical Translator** → dados da RFQ/conta → minuta EN para fábrica +
+   minuta PT para cliente → copiar/compartilhar em `#comex-importacao`.
+   Sem preço/prazo/disponibilidade inventados; sem estratégia de margem.
+5. **Pipeline** → estágios e forecast → follow-up estratégico → exclusiva
+   Frictape só aqui.
+6. **Technical Knowledge** → perguntas técnicas assistivas + cross-sell,
+   com aviso de dependência de manual oficial.
+7. **Workspace/Copilot** → compartilhamento de cards e sugestões contextuais;
+   nenhuma ação externa automática.
+
+## 8. Agentes do sistema
+
+Agente aqui é papel com limite claro, não autonomia solta. Todos começam
+determinísticos/assistivos; IA de linguagem entra na Etapa 2 atrás da porta.
+
+| Agente | Faz | Não faz | Aprovação humana |
+|---|---|---|---|
+| Análise de RFQ | Estrutura RFQ manual, cruza portfólio, checklist | Submeter proposta, afirmar preço/prazo | Antes de qualquer uso externo |
+| Conhecimento técnico | Responde com base aprovada, sugere cross-sell | Inventar especificação/certificação | Quando faltar manual oficial, declara a lacuna |
+| Tradutor/minuta | Redige EN/PT a partir de dados dados | Inventar condição comercial; vazar margem | Revisão antes de enviar (envio é humano) |
+| Copilot | Sugere próximo passo e compartilhamento interno | Abordar pessoas, enviar mensagem externa | Compartilhar é ação do usuário |
+| Auditor | Revisão adversarial de saída e de mudança de código | Aprovar o próprio trabalho | Auditoria independente, máx. 2 rodadas |
+| Caçador (Etapa 3) | Lê portal piloto, somente leitura, com evidência | Login sem humano, CAPTCHA/MFA, submissão | Login, desafio e qualquer escrita |
+
+Controles transversais: **evidência anexada** (fonte/data), **log de
+auditoria**, **kill switch** por agente/módulo, **limite de escopo** por
+playbook e parada imediata por ordem de Marlon (“parar por aqui” vale
+literalmente).
+
+## 9. Skills / playbooks (pstack) a criar e usar
+
+Cada skill é um playbook versionado no repositório (`docs/playbooks/` quando
+criada), com entradas, passos fixos, princípios, saída e critério de pronto.
+Princípios que guiam todas: entender antes de codar; evidência antes de
+afirmação; revisão adversarial por quem não fez; *verify first, then scale*;
+parar no gate.
+
+| Playbook | Entrada | Saída | Pronto quando |
+|---|---|---|---|
+| Entender antes de codar | Pedido + contexto + dados | Escopo fechado, ambiguidades listadas | Marlon aprova o escopo |
+| Análise de RFQ | Texto/processo da RFQ + conta | Estrutura, portfólio, checklist, riscos | Sem campo inventado; fonte citada |
+| Estratégia de margem por modalidade | Conta + modalidade + oferta | Estratégia e limites de desconto | Coerente com a modalidade; fora da minuta à fábrica |
+| Minuta para fábrica | RFQ estruturada + dados aprovados | Minuta EN + minuta PT editáveis | Sem preço/prazo inventado; revisão humana |
+| Qualificação de conta | Conta + contatos + portal | Prioridade, porta de entrada, próxima ação | Papel de compra e lacunas explícitos |
+| Revisão adversarial | Diff/saída + escopo | Achados por severidade com evidência | Sem achado crítico/alto aberto |
+| Verificação com evidência | Build/testes/tela | Comandos e resultados reais | Verde reproduzível, desktop e mobile |
+
+## 10. Segurança, LGPD e segredos
+
+- Seed de contatos é dado pessoal profissional: uso interno de lista,
+  **sem abordagem** e sem exposição de e-mail/telefone/LinkedIn na UI.
+- Importador **remove** campos sensíveis (e-mail, telefone, LinkedIn) antes
+  de gerar a seed do app; o arquivo gerado é a única fonte da UI.
+- Segredos nunca no código nem no repositório; provedor de IA/banco só com
+  cofre e gate. Sem credencial de portal na Etapa 1/2.
+- Quando houver banco: autenticação, autorização por papel, RLS, backup e
+  log de auditoria antes de qualquer dado real de operação.
+- Saída de IA é rascunho assistivo; decisão comercial é humana.
+
+## 11. Testes e qualidade
+
+- **Domínio primeiro**: testes das regras duras (totais da seed, prioridades,
+  portais 43/27, compradores diretos, abertura por produto, exclusiva
+  Frictape fora da caça, forecast ponderado, modalidade/fallback,
+  sanitização da seed).
+- **Verificação completa por etapa**: `npm test`, `npm run typecheck`,
+  `npm run lint`, `npm run build` e conferência visual desktop/mobile.
+- Check que falhou: diagnóstico somente leitura com log antes de qualquer
+  reexecução; reexecução só do job autorizado (governança de Marlon).
+- Sem ampliar API pública nem exportar wrapper só para teste sem autorização.
+
+## 12. Governança e gates
+
+- Branch por etapa e PR para tudo.
+- **Governança específica deste projeto (autorização expressa de Marlon,
+  2026-12-16):** solicitações de autorização Muse↔GitHub já concedidas;
+  merge autorizado sem nova pergunta após **duas auditorias independentes
+  aprovadas**; se não aprovar, terceira/quarta auditoria até aprovar,
+  corrigindo achados entre rodadas, e então mergear. Ritmo intenso 24h.
+- Gates que continuam: Caçador buscando RFQ fora; deploy pago,
+  provisionamento, gasto e contas novas fora; login em portal fora;
+  abordagem de pessoas fora; dados reais de contatos fora do repo público.
+- Cada etapa termina com relatório de evidências e decisão pendente única
+  para Marlon, quando houver.
+
+## 13. Riscos
+
+- **Portal muda / sessão expira / MFA** (Etapa 3): mitigado por somente
+  leitura, piloto único, humano no login e kill switch.
+- **Termos do portal**: autorização do usuário não equivale à do portal;
+  validar antes do piloto.
+- **Dado de lista envelhece**: cargo/empresa mudam; confiança e data da
+  fonte acompanham o contato; validar antes de qualquer contato futuro.
+- **IA alucina condição comercial**: saída assistiva, campos proibidos,
+  revisão humana e evidência obrigatória.
+- **Escopo incha**: etapa fechada por vez; Caçador e IA não entram por
+  atalho.
+
+## 14. Repositório e privacidade dos dados
+
+- Repositório de destino criado por Marlon em 2026-12-16:
+  **`mfreitasr03-sys/Virtusolis-`** (nome com hífen no final), branch `main`.
+- **Decisão de Marlon: o repositório fica PÚBLICO**, sem problema para ele.
+- Consequência obrigatória: **código** pode ir ao repositório público em
+  etapa futura expressamente autorizada, mas **dados reais de contatos
+  nomeados (seed de prospectos) nunca entram no repositório**. A seed real
+  fica só local/ambiente privado; no repo entra apenas seed
+  sintética/anonimizada (`src/data/seed.example.json`), e o `.gitignore`
+  exclui a seed real gerada e planilhas.
+- Push de código em branch/PR autorizado por Marlon em 2026-12-16 sob a
+  governança da seção 12; dados reais continuam fora do repositório.
+
+## 15. Decisões pendentes de Marlon (não travam o scaffold)
+
+1. Banco/autenticação: provisionar Supabase agora ou só após validação?
+2. Provedor de IA da Etapa 2 e teto de custo mensal aceitável.
+3. Quem além de Marlon usaria o sistema na Virtusolis (papéis/permissões)?
+4. Contato órfão Bravante Offshore: criar conta, anexar a outra ou remover?
+5. Portal piloto da Etapa 3, quando chegar a hora.
+6. Domínio/hospedagem, se e quando houver deploy autorizado.
+7. Nome definitivo do repositório (hoje `Virtusolis-`, com hífen no final).
+
+## 16. Estado real vs DEMO
+
+- **Real**: base de 70 empresas/106 contatos/70 ofertas/portais da lista
+  oficial; KPIs derivados dela; RFQ Petrobras 7004707427 de fonte pública.
+- **DEMO/assistivo**: análise determinística de RFQ, personas do Workspace,
+  qualquer valor de pipeline de exemplo, conectores e monitoramento.
+- **Inexistente até gate**: Caçador de portal, envio real, abordagem,
+  deploy, cobrança, integração com CRM/portal.

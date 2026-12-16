@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+.env*.local
+*.tsbuildinfo
+next-env.d.ts
+
+# Dados reais NUNCA vão para o Git.
+# Decisão de Marlon (2026-12-16): o repositório mfreitasr03-sys/Virtusolis-
+# fica PÚBLICO. Código pode ir ao repo em etapa futura autorizada, mas seed
+# com contatos nomeados NÃO entra: fica só local/ambiente privado.
+# No repo, apenas seed sintética/anonimizada (src/data/seed.example.json).
+src/data/generated/seed.json
+data-real/
+*.xlsx
