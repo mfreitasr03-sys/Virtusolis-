@@ -37,7 +37,15 @@ export function Copilot() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [channel, setChannel] = useState<string>(CHANNELS[0]);
-  const [shared, setShared] = useState(false);
+  const [sharedChannel, setSharedChannel] = useState<string | null>(null);
+  const [shareFailed, setShareFailed] = useState(false);
+
+  const [lastPathname, setLastPathname] = useState(pathname);
+  if (pathname !== lastPathname) {
+    setLastPathname(pathname);
+    setSharedChannel(null);
+    setShareFailed(false);
+  }
   const suggestions = SUGGESTIONS[pathname] ?? SUGGESTIONS["/"];
 
   return (
@@ -54,7 +62,14 @@ export function Copilot() {
           </ul>
           <label>
             Compartilhar sugestões em
-            <select value={channel} onChange={(e) => setChannel(e.target.value)}>
+            <select
+              value={channel}
+              onChange={(e) => {
+                setChannel(e.target.value);
+                setSharedChannel(null);
+                setShareFailed(false);
+              }}
+            >
               {CHANNELS.map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
@@ -64,13 +79,15 @@ export function Copilot() {
             type="button"
             className="btn"
             onClick={() => {
-              shareToWorkspace(channel, "Sugestões do Copilot", suggestions.join("\n"));
-              setShared(true);
+              const shared = shareToWorkspace(channel, "Sugestões do Copilot", suggestions.join("\n"));
+              setSharedChannel(shared ? channel : null);
+              setShareFailed(!shared);
             }}
           >
             Compartilhar no Workspace
           </button>
-          {shared && <p className="ok">Compartilhado em {channel}.</p>}
+          {sharedChannel && <p className="ok">Compartilhado em {sharedChannel}.</p>}
+          {shareFailed && <p className="warn">Não foi possível gravar neste navegador. Nada foi compartilhado.</p>}
         </div>
       )}
     </aside>

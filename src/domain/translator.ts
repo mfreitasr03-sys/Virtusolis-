@@ -57,3 +57,15 @@ export function clientDraftPt(input: TranslatorInput): string {
     "Virtusolis — Desenvolvimento de Negócios",
   ].join("\n");
 }
+
+/**
+ * Trava única de margem para minutas EN e PT: bloqueia termos de margem,
+ * desconto e lucro por palavra inteira, sem bloquear "campo marginal",
+ * "marginal field" ou "Margem Equatorial".
+ */
+const MARGIN_LEAK_PATTERN =
+  /(?<![a-z0-9])(?:margem(?!\s+equatorial)|margens|margin|margins|markup|mark-up|descontos?|discounts?|lucros?|profit)(?![a-z0-9])/i;
+
+export function hasMarginLeak(text: string): boolean {
+  return MARGIN_LEAK_PATTERN.test(text);
+}

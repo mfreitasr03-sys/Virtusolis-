@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
-import { classifyRfqText, isHuntable, modalityForAccount } from "../../src/domain/rules";
-import { shareToWorkspace, useLocalState } from "../../src/components/localStore";
+import { useRef, useState } from "react";
+import { classifyRfqText, evaluateRfqExclusivity, modalityForAccount } from "../../src/domain/rules";
+import { shareToWorkspace, useAccountNameField, useLocalState } from "../../src/components/localStore";
+import { createSubmitGuard } from "../../src/components/submitGuard";
 
 interface ManualRfq {
   id: string;
@@ -16,13 +17,8 @@ interface ManualRfq {
 }
 
 export default function RfqPage() {
-  const contaParam = useSyncExternalStore(
-    () => () => {},
-    () => new URLSearchParams(window.location.search).get("conta") ?? "",
-    () => "",
-  );
-  const [accountNameInput, setAccountName] = useState("");
-  const accountName = accountNameInput || contaParam;
+  const [accountName, setAccountName] = useAccountNameField();
+  const submitGuard = useRef(createSubmitGuard());
   const [exclusive, setExclusive] = useState(false);
   const [title, setTitle] = useState("");
   const [processRef, setProcessRef] = useState("");
@@ -35,31 +31,75 @@ export default function RfqPage() {
   const products = classifyRfqText(`${title} ${text}`);
   const modality = accountName ? modalityForAccount(accountName) : null;
 
-  const autoExclusive = modality?.modality === "single-source-exclusividade";
-  const huntable = isHuntable({ id: "draft", accountName, product: "Frictape", exclusiveFrictape: exclusive || autoExclusive, source: "manual" });
+  const singleSourceAccount = modality?.modality === "single-source-exclusividade";
+  const exclusivity = evaluateRfqExclusivity({
+    exclusiveChecked: exclusive,
+    singleSourceAccount,
+    products,
+  });
+
+  function clearForm() {
+    setAccountName("");
+    setExclusive(false);
+    setTitle("");
+    setProcessRef("");
+    setDeadline("");
+    setText("");
+  }
 
   function save() {
-    if (!huntable) {
-      setNotice("Exclusiva Frictape não se caça: registre no Pipeline/propostas, não como RFQ caçada.");
+    if (!submitGuard.current.tryAcquire()) return;
+    try {
+      if (exclusivity.blocked) {
+        setNotice("Exclusiva Frictape não se caça: registre no Pipeline/propostas, não como RFQ caçada.");
+        return;
+      }
+      if (!title.trim()) {
+        setNotice("Informe ao menos o título da RFQ.");
+        return;
+      }
+      const rfq: ManualRfq = {
+        id: `rfq-${crypto.randomUUID()}`,
+        accountName: accountName || "Conta a confirmar",
+        title,
+        processRef,
+        deadline,
+        text,
+        products: exclusivity.productsToSave,
+        createdAt: new Date().toISOString(),
+      };
+      if (!setRfqs([rfq, ...rfqs])) {
+        setNotice("Não foi possível gravar neste navegador. Nada foi confirmado como salvo.");
+        return;
+      }
+      setNotice(
+        exclusivity.warning
+          ? `RFQ salva localmente. ${exclusivity.warning}`
+          : "RFQ salva localmente. Análise assistiva, sem preço ou prazo afirmados.",
+      );
+      clearForm();
+    } finally {
+      window.setTimeout(() => submitGuard.current.release(), 300);
+    }
+  }
+
+  function share() {
+    if (exclusivity.blocked) {
+      setNotice("Exclusiva Frictape não vai para #cotacoes-rfq como caça: ela vive no Pipeline.");
       return;
     }
-    if (!title.trim()) {
-      setNotice("Informe ao menos o título da RFQ.");
-      return;
-    }
-    const rfq: ManualRfq = {
-      id: `rfq-${crypto.randomUUID()}`,
-      accountName: accountName || "Conta a confirmar",
-      title,
-      processRef,
-      deadline,
-      text,
-      products,
-      createdAt: new Date().toISOString(),
-    };
-    const next = [rfq, ...rfqs];
-    setRfqs(next);
-    setNotice("RFQ salva localmente. Análise assistiva, sem preço ou prazo afirmados.");
+    const shared = shareToWorkspace(
+      "#cotacoes-rfq",
+      `RFQ: ${title || "sem título"}`,
+      `${accountName} · ${processRef} · prazo ${deadline} · produtos: ${exclusivity.productsToSave.join(", ") || "a validar"}`,
+    );
+    setNotice(
+      shared
+        ? exclusivity.warning
+          ? `Compartilhado em #cotacoes-rfq. ${exclusivity.warning}`
+          : "Compartilhado em #cotacoes-rfq."
+        : "Não foi possível gravar neste navegador. Nada foi compartilhado.",
+    );
   }
 
   return (
@@ -98,22 +138,12 @@ export default function RfqPage() {
             <p><strong>Estratégia de margem:</strong> {modality.marginStrategy}</p>
           </>
         )}
-        {!huntable && <p className="ok">Regra dura aplicada: exclusiva Frictape fora da caça — destino é o Pipeline.</p>}
+        {exclusivity.blocked && <p className="ok">Regra dura aplicada: exclusiva Frictape fora da caça — destino é o Pipeline.</p>}
+        {!exclusivity.blocked && exclusivity.warning && <p className="warn">{exclusivity.warning}</p>}
         <p className="muted">Checklist: confirmar especificação e certificação exigidas; validar cadastro/qualificação no portal; confirmar contato comprador e especificador; não comprometer preço/prazo antes da fábrica.</p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" className="btn primary" onClick={save}>Salvar RFQ</button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              if (!huntable) {
-                setNotice("Exclusiva Frictape não vai para #cotacoes-rfq como caça: ela vive no Pipeline.");
-                return;
-              }
-              shareToWorkspace("#cotacoes-rfq", `RFQ: ${title || "sem título"}`, `${accountName} · ${processRef} · prazo ${deadline} · produtos: ${products.join(", ") || "a validar"}`);
-              setNotice("Compartilhado em #cotacoes-rfq.");
-            }}
-          >
+          <button type="button" className="btn" onClick={share}>
             Enviar para #cotacoes-rfq
           </button>
         </div>
