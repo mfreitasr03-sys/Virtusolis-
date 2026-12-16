@@ -40,7 +40,7 @@ for (const width of WIDTHS) {
   test(`7 telas em ${width}px com relógio em 10/01/2027`, async ({ page }) => {
     await page.clock.install({ time: new Date("2027-01-10T12:00:00-03:00") });
     for (const route of ROUTES) await visit(page, route, width);
-    await page.goto("/rfq");
+    await page.goto("/rfq", { waitUntil: "networkidle" });
     await expect(page.getByText(/EXEMPLO REAL ENCERRADO/)).toBeVisible();
   });
 }
@@ -74,7 +74,7 @@ for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
 
     // RFQ salva com acento, &, % e # leva conta e título sem inventar valor.
-    await page.goto("/rfq");
+    await page.goto("/rfq", { waitUntil: "networkidle" });
     await page.getByLabel("Conta", { exact: true }).fill("Petróleo & Gás 100%");
     await page.getByLabel("Título da RFQ").fill("Rede #1 antiderrapante");
     await page.getByRole("button", { name: "Salvar RFQ" }).click();
@@ -99,11 +99,12 @@ for (const width of WIDTHS) {
     await page.getByLabel("Conta", { exact: true }).fill("petroleo & gas 100%");
     await page.getByLabel("Título", { exact: true }).fill("rede #1 antiderrapante");
     await expect(page.getByText("Já existe uma oportunidade com esta conta e este título.")).toBeVisible();
+    await page.waitForTimeout(400);
     await page.getByRole("button", { name: "Adicionar ao Pipeline" }).click();
     await expect(page.locator("article.card strong", { hasText: "Rede #1 antiderrapante" })).toHaveCount(2);
 
     // RFQ sem conta chega com Conta vazia.
-    await page.goto("/rfq");
+    await page.goto("/rfq", { waitUntil: "networkidle" });
     await page.getByLabel("Título da RFQ").fill("Iluminação sem conta");
     await page.getByRole("button", { name: "Salvar RFQ" }).click();
     await page.locator("article.card", { hasText: "Iluminação sem conta" })
@@ -112,7 +113,7 @@ for (const width of WIDTHS) {
     await expect(page.getByLabel("Título", { exact: true })).toHaveValue("Iluminação sem conta");
 
     // Exclusiva com título: um botão só, junto da regra dura, marcação ligada.
-    await page.goto("/rfq");
+    await page.goto("/rfq", { waitUntil: "networkidle" });
     await page.getByLabel("Conta", { exact: true }).fill("MODEC");
     await page.getByLabel("Título da RFQ").fill("Rede exclusiva de helideque");
     await page.getByLabel(/Proposta exclusiva/).check();
@@ -125,7 +126,7 @@ for (const width of WIDTHS) {
     await expect(page.getByLabel(/Proposta exclusiva/)).toBeChecked();
 
     // Exclusiva sem título: botão aparece e leva título vazio.
-    await page.goto("/rfq");
+    await page.goto("/rfq", { waitUntil: "networkidle" });
     await page.getByLabel("Conta", { exact: true }).fill("MODEC");
     await page.getByLabel(/Proposta exclusiva/).check();
     await page.locator("p.ok", { hasText: "Regra dura aplicada" })
