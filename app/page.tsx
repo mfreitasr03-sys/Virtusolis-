@@ -13,7 +13,7 @@ const MODULES: { name: string; description: string; status: string; live: boolea
   { name: "Pipeline Intelligence", description: "Oportunidades, estágios e forecast. Exclusiva Frictape vive aqui.", status: "Etapa 1 local", live: true },
   { name: "Technical Knowledge", description: "Conhecimento técnico assistivo e cross-sell do portfólio.", status: "Etapa 1 local", live: true },
   { name: "Workspace", description: "#geral-virtusolis · #cotacoes-rfq · #comex-importacao · #bd-operadoras", status: "Etapa 1 local", live: true },
-  { name: "AI Copilot", description: "Sugestões contextuais por tela, sem ação externa.", status: "Etapa 1 local (assistivo)", live: true },
+  { name: "Dicas da tela", description: "Sugestões contextuais por tela, sem ação externa. IA só na Etapa 2.", status: "Etapa 1 local (assistivo)", live: true },
   { name: "Caçador de RFQs", description: "Somente leitura em portal piloto, com humano no login.", status: "Etapa 3 — fora agora", live: false },
 ];
 

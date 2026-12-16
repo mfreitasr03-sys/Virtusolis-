@@ -1,5 +1,5 @@
 import { foldText } from "./text";
-import type { ModalityInfo, Opportunity, Product, RfqCandidate } from "./types";
+import type { ModalityInfo, Opportunity, Product } from "./types";
 
 /**
  * Modalidade de compra e estratégia de margem por conta.
@@ -54,15 +54,6 @@ export function modalityForAccount(accountName: string): ModalityInfo {
   const normalized = accountName.trim().toLowerCase();
   const canonical = MODALITY_ALIASES[normalized] ?? accountName.trim();
   return KNOWN_MODALITIES[canonical] ?? MODALITY_FALLBACK;
-}
-
-/**
- * Regra dura: proposta exclusiva Frictape não se caça.
- * Ela chega inbound e vive só no Pipeline/propostas; nunca entra em
- * resultado, filtro, KPI ou contador de caça.
- */
-function isHuntable(candidate: RfqCandidate): boolean {
-  return !candidate.exclusiveFrictape;
 }
 
 /** Forecast do pipeline: bruto e ponderado, só sobre valores informados. */
@@ -148,7 +139,7 @@ export function evaluateRfqExclusivity(input: {
   const exclusiveFrictape =
     input.exclusiveChecked ||
     (input.singleSourceAccount && hasFrictape && others.length === 0);
-  if (!isHuntable({ id: "draft", accountName: "", product: "Frictape", exclusiveFrictape, source: "manual" })) {
+  if (exclusiveFrictape) {
     return { blocked: true, productsToSave: [], warning: null };
   }
   if (input.singleSourceAccount && hasFrictape && others.length > 0) {

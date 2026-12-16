@@ -55,7 +55,7 @@ export function Copilot() {
   return (
     <aside className="copilot">
       <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        AI Copilot (assistivo/DEMO) {open ? "▾" : "▸"}
+        Dicas da tela (assistivo/DEMO) {open ? "▾" : "▸"}
       </button>
       {open && (
         <div className="card copilot-panel">
@@ -83,7 +83,7 @@ export function Copilot() {
             type="button"
             className="btn"
             onClick={() => {
-              const shared = shareToWorkspace(channel, "Sugestões do Copilot", suggestions.join("\n"));
+              const shared = shareToWorkspace(channel, "Dicas da tela", suggestions.join("\n"));
               setSharedChannel(shared ? channel : null);
               setShareFailed(!shared);
             }}
