@@ -3,7 +3,8 @@
 import { useRef, useState } from "react";
 import { forecast, parseProbabilityInput, parseValueInput } from "../../src/domain/rules";
 import type { Opportunity } from "../../src/domain/types";
-import { useAccountNameField, useLocalState } from "../../src/components/localStore";
+import { useAccountNameField, useInitialParam, useInitialParamField, useLocalState } from "../../src/components/localStore";
+import { hasSameAccountAndTitle } from "../../src/domain/pipelineLink";
 import { createSubmitGuard } from "../../src/components/submitGuard";
 
 const STAGES = ["qualificacao", "proposta", "negociacao", "fechamento", "ganha", "perdida"];
@@ -21,14 +22,17 @@ export default function PipelinePage() {
   const submitGuard = useRef(createSubmitGuard());
   const [nextAction, setNextAction] = useState("");
   const [followUpDate, setFollowUpDate] = useState("");
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useInitialParamField("titulo");
   const [stage, setStage] = useState(STAGES[0]);
   const [value, setValue] = useState("");
   const [probability, setProbability] = useState("");
-  const [exclusive, setExclusive] = useState(false);
+  const exclusiveParam = useInitialParam("exclusiva");
+  const [exclusiveInput, setExclusive] = useState<boolean | null>(null);
+  const exclusive = exclusiveInput ?? exclusiveParam === "1";
 
 
   const totals = forecast(opportunities);
+  const duplicate = hasSameAccountAndTitle(opportunities, accountName, title);
 
   const [notice, setNotice] = useState("");
   function add() {
@@ -111,6 +115,7 @@ export default function PipelinePage() {
         </label>
         <label>Próxima ação<input value={nextAction} onChange={(e) => setNextAction(e.target.value)} /></label>
         <label>Data de follow-up<input type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} /></label>
+        {duplicate && <p className="warn">Já existe uma oportunidade com esta conta e este título.</p>}
         <button type="button" className="btn primary" onClick={add}>Adicionar ao Pipeline</button>
         {notice && <p className="warn">{notice}</p>}
       </form>
