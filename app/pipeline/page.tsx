@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
-import { forecast, parseBrl } from "../../src/domain/rules";
+import { useRef, useState } from "react";
+import { forecast, parseProbabilityInput, parseValueInput } from "../../src/domain/rules";
 import type { Opportunity } from "../../src/domain/types";
-import { useLocalState } from "../../src/components/localStore";
+import { useAccountNameField, useLocalState } from "../../src/components/localStore";
+import { createSubmitGuard } from "../../src/components/submitGuard";
 
 const STAGES = ["qualificacao", "proposta", "negociacao", "fechamento", "ganha", "perdida"];
 const STAGE_LABELS: Record<string, string> = {
@@ -15,14 +16,9 @@ const brl = (value: number) =>
   value.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 
 export default function PipelinePage() {
-  const contaParam = useSyncExternalStore(
-    () => () => {},
-    () => new URLSearchParams(window.location.search).get("conta") ?? "",
-    () => "",
-  );
   const [opportunities, setOpportunities] = useLocalState<Opportunity[]>("pipeline", []);
-  const [accountNameInput, setAccountName] = useState("");
-  const accountName = accountNameInput || contaParam;
+  const [accountName, setAccountName] = useAccountNameField();
+  const submitGuard = useRef(createSubmitGuard());
   const [nextAction, setNextAction] = useState("");
   const [followUpDate, setFollowUpDate] = useState("");
   const [title, setTitle] = useState("");
@@ -34,35 +30,58 @@ export default function PipelinePage() {
 
   const totals = forecast(opportunities);
 
-  function persist(next: Opportunity[]) {
-    setOpportunities(next);
+  function persist(next: Opportunity[]): boolean {
+    return setOpportunities(next);
   }
 
   const [notice, setNotice] = useState("");
   function add() {
-    if (!title.trim()) {
-      setNotice("Informe o título da oportunidade.");
-      return;
+    if (!submitGuard.current.tryAcquire()) return;
+    try {
+      if (!title.trim()) {
+        setNotice("Informe o título da oportunidade.");
+        return;
+      }
+      const parsedValue = parseValueInput(value);
+      if (!parsedValue.ok) {
+        setNotice("Valor inválido: informe um número (ex.: 150000 ou 1.500,50) ou deixe vazio. Nada foi salvo.");
+        return;
+      }
+      const parsedProbability = parseProbabilityInput(probability);
+      if (!parsedProbability.ok) {
+        setNotice("Probabilidade inválida: informe um número de 0 a 100 (ex.: 50, 50% ou 12,5%) ou deixe vazio. Nada foi salvo.");
+        return;
+      }
+      const saved = persist([
+        {
+          id: `opp-${crypto.randomUUID()}`,
+          accountName: accountName || "Conta a confirmar",
+          title,
+          stage,
+          valueBrl: parsedValue.value,
+          probability: parsedProbability.value,
+          exclusiveFrictape: exclusive,
+          nextAction: nextAction || undefined,
+          followUpDate: followUpDate || undefined,
+        },
+        ...opportunities,
+      ]);
+      if (!saved) {
+        setNotice("Não foi possível gravar neste navegador. Nada foi confirmado como salvo.");
+        return;
+      }
+      setNotice("Oportunidade salva localmente.");
+      setAccountName("");
+      setTitle("");
+      setStage(STAGES[0]);
+      setValue("");
+      setProbability("");
+      setExclusive(false);
+      setNextAction("");
+      setFollowUpDate("");
+    } finally {
+      window.setTimeout(() => submitGuard.current.release(), 300);
     }
-    setNotice("");
-    const parsedValue = value.trim() ? parseBrl(value) : null;
-    persist([
-      {
-        id: `opp-${crypto.randomUUID()}`,
-        accountName: accountName || "Conta a confirmar",
-        title,
-        stage,
-        valueBrl: parsedValue !== null && Number.isFinite(parsedValue) ? parsedValue : null,
-        probability: probability.trim() ? Math.min(100, Math.max(0, Number(probability) || 0)) / 100 : null,
-        exclusiveFrictape: exclusive,
-        nextAction: nextAction || undefined,
-        followUpDate: followUpDate || undefined,
-      },
-      ...opportunities,
-    ]);
-    setTitle("");
-    setValue("");
-    setExclusive(false);
   }
 
   return (
@@ -113,12 +132,12 @@ export default function PipelinePage() {
               <select
                 aria-label={`Estágio de ${opp.title}`}
                 value={opp.stage}
-                onChange={(e) => persist(opportunities.map((o) => o.id === opp.id ? { ...o, stage: e.target.value } : o))}
+                onChange={(e) => { if (!persist(opportunities.map((o) => o.id === opp.id ? { ...o, stage: e.target.value } : o))) setNotice("Não foi possível gravar neste navegador."); }}
                 style={{ width: "auto" }}
               >
                 {STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}
               </select>
-              <button type="button" className="btn" onClick={() => persist(opportunities.filter((o) => o.id !== opp.id))}>Remover</button>
+              <button type="button" className="btn" onClick={() => { if (!persist(opportunities.filter((o) => o.id !== opp.id))) setNotice("Não foi possível gravar neste navegador."); }}>Remover</button>
             </div>
           </article>
         ))}

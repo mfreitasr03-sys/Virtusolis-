@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { clientDraftPt, factoryEmailEn } from "../../src/domain/translator";
+import { clientDraftPt, factoryEmailEn, hasMarginLeak } from "../../src/domain/translator";
 import { shareToWorkspace } from "../../src/components/localStore";
 
 export default function TranslatorPage() {
@@ -18,11 +18,11 @@ export default function TranslatorPage() {
   const [ptDraft, setPtDraft] = useState<string | null>(null);
   const en = enDraft ?? factoryEmailEn(input);
   const pt = ptDraft ?? clientDraftPt(input);
-  const marginLeak = /margem|margin|desconto|discount|markup|lucro/i.test(en);
-  const marginLeakPt = /margem|margin|desconto|discount|markup|lucro/i.test(pt);
+  const marginLeak = hasMarginLeak(en);
+  const marginLeakPt = hasMarginLeak(pt);
 
   async function copy(text: string, label: string) {
-    if ((label === "Minuta EN" && marginLeak) || (label === "Minuta PT" && marginLeakPt)) {
+    if (hasMarginLeak(text)) {
       setNotice(`Bloqueado: a ${label.toLowerCase()} contém margem/desconto. Remova antes de copiar ou compartilhar.`);
       return;
     }
@@ -79,8 +79,8 @@ export default function TranslatorPage() {
               setNotice("Bloqueado: a minuta EN contém margem/desconto. Remova antes de compartilhar.");
               return;
             }
-            shareToWorkspace("#comex-importacao", `Minuta fábrica: ${product} — ${accountName}`, en);
-            setNotice("Compartilhado em #comex-importacao.");
+            const shared = shareToWorkspace("#comex-importacao", `Minuta fábrica: ${product} — ${accountName}`, en);
+            setNotice(shared ? "Compartilhado em #comex-importacao." : "Não foi possível gravar neste navegador. Nada foi compartilhado.");
           }}
         >
           Compartilhar em #comex-importacao
@@ -88,6 +88,7 @@ export default function TranslatorPage() {
       </div>
 
       <h2>Minuta para o cliente (PT)</h2>
+      {marginLeakPt && <p className="warn">Bloqueio: a minuta PT cita margem/desconto. Remova antes de copiar.</p>}
       <textarea aria-label="Minuta PT editável" value={pt} onChange={(e) => setPtDraft(e.target.value)} style={{ minHeight: 220 }} />
       <button type="button" className="btn" onClick={() => copy(pt, "Minuta PT")}>Copiar PT</button>
       {notice && <p className="ok">{notice}</p>}
