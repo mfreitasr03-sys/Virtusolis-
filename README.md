@@ -27,8 +27,19 @@ npm run seed:import   # opcional, só com a fonte real local
 npm run dev           # http://localhost:3000
 ```
 
-Verificação: `npm test`, `npm run typecheck`, `npm run lint`,
-`npm run build`.
+O sistema inteiro é gerado como site estático. A geração local
+(`npm run build`, pasta `out-local/`) pode usar a base real local. A
+geração para publicação (`npm run build:publicacao`, pasta
+`out-publicacao/`) usa sempre a base sintética e falha se a base real
+existir no ambiente. A configuração da Cloudflare (`wrangler.jsonc`,
+Worker só de arquivos estáticos, endereços públicos desligados) aponta
+só para a pasta de publicação e roda a geração segura antes de qualquer
+envio. `npm run start` serve essa prévia de publicação localmente;
+uso local com a base real é pelo `npm run dev`. Nada foi publicado ainda: conta, login (Cloudflare Access) e
+publicação dependem de decisão de Marlon.
+
+Verificação: `npm run check` e `npm run test:e2e` (o teste de navegador
+roda sobre os arquivos de publicação servidos pelo wrangler).
 
 ## Regras duras
 

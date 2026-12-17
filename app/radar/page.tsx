@@ -1,25 +1,30 @@
+"use client";
+
+import { Suspense } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { buildAccountCard } from "../../src/domain/radarCard";
 import { modalityForAccount } from "../../src/domain/rules";
 import { ShareAccountButton } from "../../src/components/ShareAccountButton";
 import { foldText } from "../../src/domain/text";
-import { repository } from "../../src/data/repository";
+import type { SeedData } from "../../src/domain/types";
+import radarData from "../../src/data/generated/radar.json";
 
-interface RadarSearch {
-  q?: string;
-  prioridade?: string;
-  aderencia?: string;
-  portal?: string;
-  conta?: string;
-}
+// A base completa (com contatos) entra só nos arquivos do Radar.
+const seed = radarData.seed as unknown as SeedData;
+const seedKind = radarData.kind;
 
-export default async function RadarPage({
-  searchParams,
-}: {
-  searchParams: Promise<RadarSearch>;
-}) {
-  const params = await searchParams;
-  const seed = repository.seed();
+function RadarContent() {
+  // Filtros e conta vêm do endereço e são lidos no navegador: a página é
+  // arquivo pronto, sem montagem no servidor.
+  const search = useSearchParams();
+  const params = {
+    q: search.get("q") ?? undefined,
+    prioridade: search.get("prioridade") ?? undefined,
+    aderencia: search.get("aderencia") ?? undefined,
+    portal: search.get("portal") ?? undefined,
+    conta: search.get("conta") ?? undefined,
+  };
   const offerByAccount = new Map(seed.offers.map((o) => [o.accountId, o]));
 
   const filtered = seed.accounts.filter((account) => {
@@ -45,10 +50,10 @@ export default async function RadarPage({
     <main>
       <header className="top">
         <h1>BD <span>Radar</span></h1>
-        <p>{filtered.length} conta(s) · {repository.seedKind() === "real-local" ? "base real local" : "seed sintética de exemplo"} · ninguém é abordado pelo sistema</p>
+        <p>{filtered.length} conta(s) · {seedKind === "real-local" ? "base real local" : "seed sintética de exemplo"} · ninguém é abordado pelo sistema</p>
       </header>
 
-      <form className="filters" method="get">
+      <form className="filters" method="get" key={search.toString()}>
         <label>
           Buscar conta
           <input name="q" defaultValue={params.q ?? ""} placeholder="Ex.: Equinor" />
@@ -144,5 +149,22 @@ export default async function RadarPage({
         {filtered.length === 0 && <p className="muted">Nenhuma conta com esses filtros.</p>}
       </section>
     </main>
+  );
+}
+
+export default function RadarPage() {
+  return (
+    <Suspense
+      fallback={
+        <main>
+          <header className="top">
+            <h1>BD <span>Radar</span></h1>
+            <p>Carregando contas…</p>
+          </header>
+        </main>
+      }
+    >
+      <RadarContent />
+    </Suspense>
   );
 }

@@ -108,9 +108,9 @@ primeira.
 
 | Camada | Escolha | Por quê | Trade-off |
 |---|---|---|---|
-| App | **Next.js + TypeScript** (App Router) | Padrão de Marlon; um código para tela e servidor; mobile-first | Mais pesado que HTML estático; exige build |
+| App | **Next.js + TypeScript** (App Router), site inteiro estático (`output: "export"`) | Arquivos prontos servidos pela Cloudflare (plano gratuito, decisão de Marlon 2026-12-17); mobile-first | Sem página montada no servidor: o que depende de data ou endereço é calculado no navegador |
 | UI | CSS próprio com tokens da identidade | Controle total, sem dependência de design system | Componentes construídos à mão |
-| Dados (agora) | Seed local validada + camada de repositório | Roda sem conta, sem gasto, sem credencial | Sem multiusuário real nem escrita compartilhada |
+| Dados (agora) | Seed local validada, preparada na geração em dois arquivos: números do Dashboard e base do Radar | Roda sem conta, sem gasto, sem credencial; nome de contato só nos arquivos do Radar | Sem multiusuário real nem escrita compartilhada |
 | Dados (depois) | **PostgreSQL/Supabase** atrás da mesma porta de repositório | Padrão de Marlon; RLS, migrations, backup | Só com provisionamento aprovado (gate de gasto/conta) |
 | IA (Etapa 2, planejado) | Porta `LlmProvider` a criar; hoje análise determinística sem IA | Troca de provedor sem reescrever módulo | Qualidade depende de provedor/chave aprovados |
 | Testes | Vitest (regras/domínio) + typecheck + build | Rápido, roda local e em CI futura | E2E de navegador entra quando houver fluxo crítico |
@@ -134,11 +134,11 @@ e nenhum serviço pago/conta nova sem gate explícito de Marlon.
 │ modalidade/margem · exclusiva Frictape · forecast · KPIs ·   │
 │ classificação assistiva de RFQ · aptidão de contato          │
 ├──────────────────────────────────────────────────────────────┤
-│ Portas: Repository (existe) · LlmProvider/Clock/AuditLog     │
+│ Portas: LlmProvider/Clock/AuditLog                           │
 │ (PLANEJADOS — ports.ts foi apagado, não existem hoje)         │
 ├──────────────────────────────────────────────────────────────┤
 │ Adaptadores                                                  │
-│ Seed local validada (agora) · Supabase/Postgres (planejado) ·│
+│ Seed preparada na geração (agora) · Supabase/Postgres (plan.)│
 │ análise determinística (agora) · provedor LLM (Etapa 2)      │
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -316,6 +316,33 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   `main`, com merge só mediante autorização expressa de Marlon em cada PR.
   Dados reais continuam fora do repositório.
 
+### Publicação preparada (Cloudflare, ainda não publicado)
+
+- Decisão de Marlon (2026-12-17): o sistema vai rodar na **Cloudflare,
+  plano gratuito, com login (Cloudflare Access)**. O plano gratuito permite
+  pouco CPU por acesso, então o sistema inteiro é gerado como **site
+  estático** (`output: "export"`), sem página montada no servidor e sem
+  OpenNext/vinext. Dashboard e Radar calculam no navegador o que depende
+  de data ou de endereço, substituindo a decisão anterior de manter os
+  dois no servidor.
+- `wrangler.jsonc` configura um **Worker só de arquivos estáticos** (sem
+  código de Worker), apontando apenas para a pasta de publicação
+  (`out-publicacao/`), com `workers_dev: false` e `preview_urls: false`
+  até o login existir. `/radar/` redireciona para `/radar` mantendo a
+  query; endereço inexistente mostra a página de erro.
+- **Pastas separadas**: geração local (`out-local/`, pode ter a base real)
+  e geração para publicação (`out-publicacao/`) nunca usam a mesma pasta;
+  as duas ficam no `.gitignore`. A configuração da Cloudflare roda a
+  geração segura (`npm run build:publicacao`) antes de qualquer envio:
+  ela apaga a pasta antiga, **falha se a base real existir no ambiente** e
+  confere o resultado, que só passa com a base sintética nos arquivos.
+- Na geração, os dados são preparados em dois arquivos fora do Git:
+  números do Dashboard (sem nome de contato) e base completa do Radar.
+  Nome de contato não entra nos arquivos do Dashboard.
+- Nesta etapa: **sem conta criada, sem login e nada publicado**. A leitura
+  de RFQ com IA, quando vier, será um Worker pequeno separado, não uma
+  rota do Next.
+
 ## 15. Decisões pendentes de Marlon (não travam o scaffold)
 
 1. Banco/autenticação: provisionar Supabase agora ou só após validação?
@@ -323,7 +350,9 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 3. Quem além de Marlon usaria o sistema na Virtusolis (papéis/permissões)?
 4. Contato órfão Bravante Offshore: criar conta, anexar a outra ou remover?
 5. Portal piloto da Etapa 3, quando chegar a hora.
-6. Domínio/hospedagem, se e quando houver deploy autorizado.
+6. Domínio e login (Cloudflare Access): hospedagem decidida por Marlon em
+   2026-12-17 (Cloudflare, plano gratuito, Worker de arquivos estáticos);
+   conta, login e publicação ainda não feitos.
 7. Nome definitivo do repositório (hoje `Virtusolis-`, com hífen no final).
 
 ## 16. Existe hoje vs planejado
@@ -333,6 +362,9 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   tela, com persistência local no navegador e backup em arquivo JSON
   no Dashboard; base real só local e seed
   sintética no repositório; RFQ Petrobras 7004707427 de fonte pública.
+  Sistema inteiro gerado como site estático e configuração da Cloudflare
+  pronta (Worker de arquivos estáticos, endereços públicos desligados);
+  nada publicado ainda.
 - **DEMO/assistivo**: análise determinística de RFQ e do guia, personas do
   Workspace. Pipeline nasce vazio, sem valor de exemplo tratado como real.
 - **Planejado, não existe**: IA embarcada e `LlmProvider`, `Clock`,

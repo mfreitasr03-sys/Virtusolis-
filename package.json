@@ -5,13 +5,17 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "npx wrangler dev --port 3100",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "seed:import": "node scripts/import-seed.mjs",
-    "check": "npm run typecheck && npm run lint && npm test && npx knip && npm run build",
-    "test:e2e": "playwright test"
+    "check": "npm run prepare-data && npm run typecheck && npm run lint && npm test && npx knip && npm run build",
+    "test:e2e": "playwright test",
+    "prepare-data": "node --no-warnings scripts/prepare-data.mjs local",
+    "predev": "npm run prepare-data",
+    "prebuild": "npm run prepare-data",
+    "build:publicacao": "node scripts/build-publicacao.mjs"
   },
   "dependencies": {
     "next": "^16.5.2",
@@ -27,7 +31,8 @@
     "eslint-config-next": "^16.5.2",
     "knip": "^6.56.2",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.175.0"
   },
   "private": true
 }

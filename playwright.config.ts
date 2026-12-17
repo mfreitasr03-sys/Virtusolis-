@@ -12,7 +12,9 @@ export default defineConfig({
       : {},
   },
   webServer: {
-    command: "npm run build && npm run start -- --port 3100",
+    // O teste de navegador roda sobre os arquivos de publicação servidos
+    // pelo wrangler, os mesmos que serão publicados.
+    command: "npx wrangler dev --port 3100 --ip 127.0.0.1",
     url: "http://127.0.0.1:3100",
     reuseExistingServer: !process.env.CI,
     timeout: 240_000,

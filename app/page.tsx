@@ -1,10 +1,7 @@
-import { FEATURED_RFQ, isFeaturedRfqOpen } from "../src/domain/featuredRfq";
-import { dashboardKpis } from "../src/domain/kpis";
-import { repository } from "../src/data/repository";
+import type { DashboardKpis } from "../src/domain/kpis";
+import dashboardData from "../src/data/generated/dashboard.json";
 import BackupSection from "../src/components/BackupSection";
-
-// Dinâmico: o estado aberto/encerrado da RFQ em destaque depende da data.
-export const dynamic = "force-dynamic";
+import { FeaturedRfqCard } from "../src/components/FeaturedRfqCard";
 
 const MODULES: { name: string; description: string; status: string; live: boolean }[] = [
   { name: "Dashboard", description: "KPIs da base e RFQ real em destaque.", status: "Base pronta", live: true },
@@ -19,9 +16,11 @@ const MODULES: { name: string; description: string; status: string; live: boolea
 ];
 
 export default function DashboardPage() {
-  const featuredOpen = isFeaturedRfqOpen(new Date());
-  const kpis = dashboardKpis(repository.seed());
-  const seedKind = repository.seedKind();
+  // Só os números que a tela mostra entram neste arquivo; nome de contato
+  // fica apenas nos arquivos do Radar. O que depende de data (RFQ em
+  // destaque) é calculado no navegador, no FeaturedRfqCard.
+  const kpis = dashboardData.kpis as DashboardKpis;
+  const seedKind = dashboardData.kind;
 
   const cards = [
     { value: kpis.accounts, label: "Empresas na base", detail: `${kpis.priorityA} A · ${kpis.priorityB} B · ${kpis.priorityC} C` },
@@ -53,28 +52,7 @@ export default function DashboardPage() {
       </section>
 
       <h2>RFQ real em destaque</h2>
-      <article className="card rfq-real">
-        <span className="badge">
-          {featuredOpen
-            ? `RFQ REAL · FONTE PÚBLICA ${FEATURED_RFQ.sourceCheckedLabel}`
-            : `RFQ REAL ENCERRADA · PRAZO ${FEATURED_RFQ.deadlineLabel}`}
-        </span>
-        <h3>{FEATURED_RFQ.accountName} via {FEATURED_RFQ.portal} — processo {FEATURED_RFQ.processRef}</h3>
-        <p>
-          {FEATURED_RFQ.title} (<strong>{FEATURED_RFQ.product}</strong>),
-          publicada em {FEATURED_RFQ.publishedLabel},{" "}
-          {featuredOpen ? (
-            <>prazo até <strong>{FEATURED_RFQ.deadlineLabel}</strong>.</>
-          ) : (
-            <>prazo encerrado em <strong>{FEATURED_RFQ.deadlineLabel}</strong>.</>
-          )}
-        </p>
-        <p>
-          Modalidade: licitação pública Petronect. Estratégia: margem defendida por
-          certificação, garantia e conformidade Ex, sem desconto linear.
-        </p>
-        <p>Participação da Virtusolis não afirmada; sem valor, quantidade ou vencedor inventados.</p>
-      </article>
+      <FeaturedRfqCard />
 
       <h2>Módulos</h2>
       <section className="modules" aria-label="Módulos do sistema">
