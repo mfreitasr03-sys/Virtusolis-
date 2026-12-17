@@ -20,6 +20,7 @@ for (const width of [1280, 390]) {
     browser,
   }) => {
     const contexto = await browser.newContext({
+      baseURL: "http://127.0.0.1:3100",
       viewport: { width, height: width === 390 ? 844 : 900 },
       extraHTTPHeaders: { "cf-access-jwt-assertion": tokens().admin },
     });
@@ -47,6 +48,7 @@ for (const width of [1280, 390]) {
 
   test(`login sem cadastro vê só o aviso em ${width}px`, async ({ browser }) => {
     const contexto = await browser.newContext({
+      baseURL: "http://127.0.0.1:3100",
       viewport: { width, height: width === 390 ? 844 : 900 },
       extraHTTPHeaders: { "cf-access-jwt-assertion": tokens().semCadastro },
     });

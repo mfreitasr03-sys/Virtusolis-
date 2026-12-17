@@ -52,7 +52,7 @@ rmSync(estado, { recursive: true, force: true });
 const ambiente = { ...process.env, NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost" };
 execFileSync(
   resolve(root, "node_modules/.bin/wrangler"),
-  ["d1", "migrations", "apply", "virtusolis", "--local", "--persist-to", estado],
+  ["d1", "migrations", "apply", "virtusolis", "--local", "-y", "--persist-to", estado],
   { cwd: root, stdio: "inherit", env: ambiente },
 );
 
