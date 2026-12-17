@@ -10,6 +10,9 @@ export default defineConfig([
   ...nextTs,
   globalIgnores([
     ".next/**",
+    "out-local/**",
+    "out-publicacao/**",
+    ".wrangler/**",
     "node_modules/**",
     "src/data/generated/**",
     "test-results/**",

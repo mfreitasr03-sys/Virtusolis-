@@ -1,0 +1,22 @@
+{
+  // Worker só de arquivos estáticos (sem código de Worker nesta etapa).
+  // Nenhum token, conta ou segredo neste arquivo.
+  "name": "virtusolis-ai-hub",
+  "compatibility_date": "2026-12-17",
+  // Endereços públicos desligados até o login (Cloudflare Access) existir.
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    // Só a pasta de publicação; a geração local nunca é publicada.
+    "directory": "./out-publicacao",
+    // /radar/ redireciona para /radar mantendo a query; /radar serve
+    // radar.html. Endereço inexistente mostra a página de erro (404.html).
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "build": {
+    // Antes de qualquer envio, a geração segura roda de novo: apaga a
+    // pasta antiga, falha se a base real existir e confere o resultado.
+    "command": "npm run build:publicacao"
+  }
+}
