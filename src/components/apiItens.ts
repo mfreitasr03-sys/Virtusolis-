@@ -62,6 +62,7 @@ export interface RespostaApi<T> {
     atual?: unknown;
     aviso?: string | null;
     repetido?: boolean;
+    repetidoDiferente?: boolean;
   };
 }
 

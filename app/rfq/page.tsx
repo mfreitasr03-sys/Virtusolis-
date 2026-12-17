@@ -8,6 +8,7 @@ import { classifyRfqText, evaluateRfqExclusivity, modalityForAccount } from "../
 import { shareToWorkspace, useAccountNameField } from "../../src/components/localStore";
 import { createSubmitGuard } from "../../src/components/submitGuard";
 import { pipelineHrefFromRfq, translatorHrefFromRfq } from "../../src/domain/pipelineLink";
+import { ConflitoItem, type CampoConflito } from "../../src/components/ConflitoItem";
 import {
   AVISO_API_FORA,
   linhaAutoria,
@@ -58,7 +59,13 @@ export default function RfqPage() {
   const [permissoes, setPermissoes] = useState<PermissoesItens | null>(null);
   const [euId, setEuId] = useState("");
   const [edicao, setEdicao] = useState<Edicao | null>(null);
-  const [conflito, setConflito] = useState<RfqBanco | null>(null);
+  const [conflito, setConflito] = useState<{
+    atual: RfqBanco; original: CamposRfq; meus: CamposRfq; reaplicado: boolean;
+  } | null>(null);
+  const [estadoLista, setEstadoLista] = useState<"carregando" | "ok" | "erro">("carregando");
+  const carregouRef = useRef(false);
+  const [pendenteEditar, setPendenteEditar] = useState<RfqBanco | null>(null);
+  const ultimoSucesso = useRef("");
   const [confirmandoApagar, setConfirmandoApagar] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
 
@@ -77,15 +84,19 @@ export default function RfqPage() {
     try {
       const { status, corpo } = await pedirApi<ListaItens<RfqBanco>>("/api/rfqs");
       if (status !== 200) {
+        if (!carregouRef.current) setEstadoLista("erro");
         if (avisarFalha) setNotice(corpo.erro ?? AVISO_API_FORA);
         return false;
       }
+      carregouRef.current = true;
+      setEstadoLista("ok");
       setRfqs(corpo.itens);
       setApagadas(corpo.apagados ?? []);
       setPermissoes(corpo.permissoes);
       setEuId(corpo.euId);
       return true;
     } catch {
+      if (!carregouRef.current) setEstadoLista("erro");
       if (avisarFalha) setNotice(AVISO_API_FORA);
       return false;
     }
@@ -139,6 +150,8 @@ export default function RfqPage() {
         return;
       }
       if (!title.trim()) {
+        // Segundo clique logo após salvar mantém a mensagem de sucesso.
+        if (!edicao && notice && notice === ultimoSucesso.current) return;
         setNotice("Informe ao menos o título da RFQ.");
         return;
       }
@@ -156,8 +169,23 @@ export default function RfqPage() {
             ...campos,
             chaveEnvio: chaveEnvio.current,
           });
-      if (resposta.status === 409 && resposta.corpo.atual) {
-        setConflito(resposta.corpo.atual as RfqBanco);
+      if (resposta.corpo.repetidoDiferente && resposta.corpo.atual) {
+        // O primeiro envio gravou com outro conteúdo: abre esse item em
+        // edição mantendo o que foi digitado, sem confirmar nem limpar.
+        const atual = resposta.corpo.atual as RfqBanco;
+        setEdicao({ id: atual.id, versao: atual.versao, original: camposDe(atual) });
+        setConflito(null);
+        setNotice(resposta.corpo.erro ?? "O primeiro envio já tinha sido gravado.");
+        void carregar();
+        return;
+      }
+      if (resposta.status === 409 && resposta.corpo.atual && edicao) {
+        setConflito({
+          atual: resposta.corpo.atual as RfqBanco,
+          original: edicao.original,
+          meus: campos,
+          reaplicado: false,
+        });
         setNotice(resposta.corpo.erro ?? "Outra pessoa alterou esta RFQ.");
         void carregar();
         return;
@@ -168,11 +196,11 @@ export default function RfqPage() {
         return;
       }
       const aviso = resposta.corpo.aviso;
-      setNotice(
-        aviso
-          ? `RFQ salva e compartilhada com a equipe. ${aviso}`
-          : "RFQ salva e compartilhada com a equipe. Análise assistiva, sem preço ou prazo afirmados.",
-      );
+      const sucesso = aviso
+        ? `RFQ salva e compartilhada com a equipe. ${aviso}`
+        : "RFQ salva e compartilhada com a equipe. Análise assistiva, sem preço ou prazo afirmados.";
+      ultimoSucesso.current = sucesso;
+      setNotice(sucesso);
       limparFormulario();
       await carregar();
     } catch {
@@ -183,7 +211,29 @@ export default function RfqPage() {
     }
   }
 
+  function formularioSujo(): boolean {
+    const atuais = camposAtuais();
+    if (edicao) {
+      return (Object.keys(atuais) as (keyof CamposRfq)[]).some(
+        (campo) => atuais[campo] !== edicao.original[campo],
+      );
+    }
+    return Boolean(
+      atuais.conta || atuais.titulo || atuais.referencia || atuais.prazo ||
+      atuais.texto || atuais.exclusiva,
+    );
+  }
+
+  function pedirEditar(rfq: RfqBanco) {
+    if (formularioSujo()) {
+      setPendenteEditar(rfq);
+      return;
+    }
+    void editar(rfq);
+  }
+
   async function editar(rfq: RfqBanco) {
+    setPendenteEditar(null);
     try {
       const { status, corpo } = await pedirApi<{ item: RfqBanco }>(`/api/rfqs/${rfq.id}`);
       if (status !== 200) {
@@ -205,18 +255,34 @@ export default function RfqPage() {
   function reaplicar() {
     if (!conflito || !edicao) return;
     const atuais = camposAtuais();
-    const base = camposDe(conflito);
+    const base = camposDe(conflito.atual);
     const mesclado = { ...base };
     (Object.keys(base) as (keyof CamposRfq)[]).forEach((campo) => {
-      if (atuais[campo] !== edicao.original[campo]) {
+      if (atuais[campo] !== conflito.original[campo]) {
         (mesclado[campo] as CamposRfq[typeof campo]) = atuais[campo];
       }
     });
     preencher(mesclado);
-    setEdicao({ id: conflito.id, versao: conflito.versao, original: base });
-    setConflito(null);
+    setEdicao({ id: conflito.atual.id, versao: conflito.atual.versao, original: base });
+    setConflito({ ...conflito, meus: atuais, reaplicado: true });
     setNotice("Suas mudanças foram reaplicadas sobre a versão atual. Confira e salve.");
   }
+
+  const camposConflito: CampoConflito[] = conflito
+    ? ([
+        ["Conta", "conta"], ["Título", "titulo"], ["Referência", "referencia"],
+        ["Prazo", "prazo"], ["Exclusiva", "exclusiva"], ["Texto da RFQ", "texto"],
+      ] as [string, keyof CamposRfq][])
+        .filter(([, campo]) => camposDe(conflito.atual)[campo] !== conflito.original[campo])
+        .map(([rotulo, campo]) => ({
+          rotulo,
+          atual: String(camposDe(conflito.atual)[campo]),
+          meu: conflito.meus[campo] !== conflito.original[campo]
+            ? String(conflito.meus[campo])
+            : null,
+          textoLongo: campo === "texto",
+        }))
+    : [];
 
   async function apagar(rfq: RfqBanco) {
     setConfirmandoApagar(null);
@@ -327,15 +393,24 @@ export default function RfqPage() {
         {!exclusivity.blocked && exclusivity.warning && <p className="warn">{exclusivity.warning}</p>}
         <p className="muted">Checklist: confirmar especificação e certificação exigidas; validar cadastro/qualificação no portal; confirmar contato comprador e especificador; não comprometer preço/prazo antes da fábrica.</p>
         {conflito && (
+          <ConflitoItem
+            resumo={`${conflito.atual.accountName} · ${conflito.atual.title} · ${conflito.atual.processRef || "sem referência"} · prazo ${conflito.atual.deadline || "a confirmar"} · alterada por ${conflito.atual.atualizadoPorNome} em ${quando(conflito.atual.atualizadoEm)}.`}
+            campos={camposConflito}
+            reaplicado={conflito.reaplicado}
+            onReaplicar={reaplicar}
+          />
+        )}
+        {pendenteEditar && (
           <div>
             <p className="warn">
-              Versão atual no servidor: {conflito.accountName} · {conflito.title} ·{" "}
-              {conflito.processRef || "sem referência"} · prazo {conflito.deadline || "a confirmar"} ·{" "}
-              alterada por {conflito.atualizadoPorNome} em {quando(conflito.atualizadoEm)}.
+              Editar “{pendenteEditar.title}” vai descartar o que está no formulário. Continuar?
             </p>
             <div className="row-actions">
-              <button type="button" className="btn" onClick={reaplicar}>
-                Reaplicar minhas mudanças
+              <button type="button" className="btn" onClick={() => void editar(pendenteEditar)}>
+                Descartar e editar
+              </button>
+              <button type="button" className="btn" onClick={() => setPendenteEditar(null)}>
+                Manter o que digitei
               </button>
             </div>
           </div>
@@ -369,7 +444,7 @@ export default function RfqPage() {
             <span className="muted">{rfq.accountName} · {rfq.processRef || "sem referência"} · prazo {rfq.deadline || "a confirmar"} · {rfq.products.join(", ") || "produto a validar"}</span>
             <span className="muted">{linhaAutoria(rfq)}</span>
             <div className="row-actions">
-              <button type="button" className="btn" onClick={() => void editar(rfq)}>Editar</button>
+              <button type="button" className="btn" onClick={() => pedirEditar(rfq)}>Editar</button>
               <Link className="btn" href={pipelineHrefFromRfq({ accountName: rfq.accountName, title: rfq.title, exclusive: false })}>Levar ao Pipeline</Link>
               <Link
                 className="btn"
@@ -402,7 +477,13 @@ export default function RfqPage() {
             </div>
           </article>
         ))}
-        {rfqs.length === 0 && <p className="muted">Nenhuma RFQ compartilhada ainda.</p>}
+        {estadoLista === "carregando" && <p className="muted">Carregando RFQs…</p>}
+        {estadoLista === "erro" && (
+          <p className="muted">Não foi possível carregar as RFQs. Confira a conexão e toque em Atualizar.</p>
+        )}
+        {estadoLista === "ok" && rfqs.length === 0 && (
+          <p className="muted">Nenhuma RFQ compartilhada ainda.</p>
+        )}
       </section>
 
       {permissoes?.restaurar && apagadas.length > 0 && (

@@ -5,6 +5,7 @@ import { forecast, parseProbabilityInput, parseValueInput } from "../../src/doma
 import { PIPELINE_STAGES } from "../../src/domain/types";
 import { useAccountNameField, useInitialParam, useInitialParamField } from "../../src/components/localStore";
 import { hasSameAccountAndTitle } from "../../src/domain/pipelineLink";
+import { ConflitoItem, type CampoConflito } from "../../src/components/ConflitoItem";
 import { createSubmitGuard } from "../../src/components/submitGuard";
 import {
   AVISO_API_FORA,
@@ -94,7 +95,14 @@ export default function PipelinePage() {
   const [exclusiveInput, setExclusive] = useState<boolean | null>(null);
   const exclusive = exclusiveInput ?? exclusiveParam === "1";
   const [edicao, setEdicao] = useState<Edicao | null>(null);
-  const [conflito, setConflito] = useState<OportunidadeBanco | null>(null);
+  const [conflito, setConflito] = useState<{
+    atual: OportunidadeBanco; original: CamposOportunidade;
+    meus: CamposOportunidade; reaplicado: boolean;
+  } | null>(null);
+  const [estadoLista, setEstadoLista] = useState<"carregando" | "ok" | "erro">("carregando");
+  const carregouRef = useRef(false);
+  const [pendenteEditar, setPendenteEditar] = useState<OportunidadeBanco | null>(null);
+  const ultimoSucesso = useRef("");
   const [confirmandoApagar, setConfirmandoApagar] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
 
@@ -110,15 +118,19 @@ export default function PipelinePage() {
     try {
       const { status, corpo } = await pedirApi<ListaItens<OportunidadeBanco>>("/api/oportunidades");
       if (status !== 200) {
+        if (!carregouRef.current) setEstadoLista("erro");
         if (avisarFalha) setNotice(corpo.erro ?? AVISO_API_FORA);
         return false;
       }
+      carregouRef.current = true;
+      setEstadoLista("ok");
       setOpportunities(corpo.itens);
       setApagadas(corpo.apagados ?? []);
       setPermissoes(corpo.permissoes);
       setEuId(corpo.euId);
       return true;
     } catch {
+      if (!carregouRef.current) setEstadoLista("erro");
       if (avisarFalha) setNotice(AVISO_API_FORA);
       return false;
     }
@@ -175,6 +187,7 @@ export default function PipelinePage() {
     if (!submitGuard.current.tryAcquire()) return;
     try {
       if (!title.trim()) {
+        if (!edicao && notice && notice === ultimoSucesso.current) return;
         setNotice("Informe o título da oportunidade.");
         return;
       }
@@ -192,8 +205,21 @@ export default function PipelinePage() {
             ...montado.corpo,
             chaveEnvio: chaveEnvio.current,
           });
-      if (resposta.status === 409 && resposta.corpo.atual) {
-        setConflito(resposta.corpo.atual as OportunidadeBanco);
+      if (resposta.corpo.repetidoDiferente && resposta.corpo.atual) {
+        const atual = resposta.corpo.atual as OportunidadeBanco;
+        setEdicao({ id: atual.id, versao: atual.versao, original: camposDe(atual) });
+        setConflito(null);
+        setNotice(resposta.corpo.erro ?? "O primeiro envio já tinha sido gravado.");
+        void carregar();
+        return;
+      }
+      if (resposta.status === 409 && resposta.corpo.atual && edicao) {
+        setConflito({
+          atual: resposta.corpo.atual as OportunidadeBanco,
+          original: edicao.original,
+          meus: camposAtuais(),
+          reaplicado: false,
+        });
         setNotice(resposta.corpo.erro ?? "Outra pessoa alterou esta oportunidade.");
         void carregar();
         return;
@@ -203,7 +229,8 @@ export default function PipelinePage() {
         void carregar();
         return;
       }
-      setNotice("Oportunidade salva e compartilhada com a equipe.");
+      ultimoSucesso.current = "Oportunidade salva e compartilhada com a equipe.";
+      setNotice(ultimoSucesso.current);
       limparFormulario();
       await carregar();
     } catch {
@@ -214,7 +241,30 @@ export default function PipelinePage() {
     }
   }
 
+  function formularioSujo(): boolean {
+    const atuais = camposAtuais();
+    if (edicao) {
+      return (Object.keys(atuais) as (keyof CamposOportunidade)[]).some(
+        (campo) => atuais[campo] !== edicao.original[campo],
+      );
+    }
+    return Boolean(
+      atuais.conta || atuais.titulo || atuais.valor || atuais.probabilidade ||
+      atuais.exclusiva || atuais.proximaAcao || atuais.followUp ||
+      atuais.estagio !== PIPELINE_STAGES[0],
+    );
+  }
+
+  function pedirEditar(opp: OportunidadeBanco) {
+    if (formularioSujo()) {
+      setPendenteEditar(opp);
+      return;
+    }
+    editar(opp);
+  }
+
   function editar(opp: OportunidadeBanco) {
+    setPendenteEditar(null);
     const campos = camposDe(opp);
     preencher(campos);
     setEdicao({ id: opp.id, versao: opp.versao, original: campos });
@@ -226,25 +276,44 @@ export default function PipelinePage() {
   function reaplicar() {
     if (!conflito || !edicao) return;
     const atuais = camposAtuais();
-    const base = camposDe(conflito);
+    const base = camposDe(conflito.atual);
     const mesclado = { ...base };
     (Object.keys(base) as (keyof CamposOportunidade)[]).forEach((campo) => {
-      if (atuais[campo] !== edicao.original[campo]) {
+      if (atuais[campo] !== conflito.original[campo]) {
         (mesclado[campo] as CamposOportunidade[typeof campo]) = atuais[campo];
       }
     });
     preencher(mesclado);
-    setEdicao({ id: conflito.id, versao: conflito.versao, original: base });
-    setConflito(null);
+    setEdicao({ id: conflito.atual.id, versao: conflito.atual.versao, original: base });
+    setConflito({ ...conflito, meus: atuais, reaplicado: true });
     setNotice("Suas mudanças foram reaplicadas sobre a versão atual. Confira e salve.");
   }
 
+  const camposConflito: CampoConflito[] = conflito
+    ? ([
+        ["Conta", "conta"], ["Título", "titulo"], ["Estágio", "estagio"],
+        ["Valor", "valor"], ["Probabilidade", "probabilidade"],
+        ["Exclusiva", "exclusiva"], ["Próxima ação", "proximaAcao"],
+        ["Follow-up", "followUp"],
+      ] as [string, keyof CamposOportunidade][])
+        .filter(([, campo]) => camposDe(conflito.atual)[campo] !== conflito.original[campo])
+        .map(([rotulo, campo]) => ({
+          rotulo,
+          atual: campo === "estagio"
+            ? (STAGE_LABELS[camposDe(conflito.atual).estagio] ?? camposDe(conflito.atual).estagio)
+            : String(camposDe(conflito.atual)[campo]),
+          meu: conflito.meus[campo] !== conflito.original[campo]
+            ? String(conflito.meus[campo])
+            : null,
+        }))
+    : [];
+
   async function mudarEstagio(opp: OportunidadeBanco, novoEstagio: string) {
-    const montado = corpoDe({ ...camposDe(opp), estagio: novoEstagio });
-    if (!montado.corpo) return;
+    // Só o estágio vai no pedido: valor e probabilidade não são relidos
+    // do formulário nem arredondados na troca.
     try {
       const { status, corpo } = await pedirApi(`/api/oportunidades/${opp.id}`, "PATCH", {
-        ...montado.corpo,
+        estagio: novoEstagio,
         versao: opp.versao,
       });
       if (status !== 200) setNotice(corpo.erro ?? AVISO_API_FORA);
@@ -293,9 +362,9 @@ export default function PipelinePage() {
       </header>
 
       <section className="grid">
-        <article className="card kpi"><div className="value">{opportunities.length}</div><div className="label">Oportunidades</div></article>
-        <article className="card kpi"><div className="value">{brl(totals.grossBrl)}</div><div className="label">Forecast bruto</div><div className="detail">{totals.counted} com valor informado</div></article>
-        <article className="card kpi"><div className="value">{brl(totals.weightedBrl)}</div><div className="label">Forecast ponderado</div></article>
+        <article className="card kpi"><div className="value">{estadoLista === "ok" ? opportunities.length : "—"}</div><div className="label">Oportunidades</div></article>
+        <article className="card kpi"><div className="value">{estadoLista === "ok" ? brl(totals.grossBrl) : "—"}</div><div className="label">Forecast bruto</div><div className="detail">{estadoLista === "ok" ? `${totals.counted} com valor informado` : "aguardando a lista"}</div></article>
+        <article className="card kpi"><div className="value">{estadoLista === "ok" ? brl(totals.weightedBrl) : "—"}</div><div className="label">Forecast ponderado</div></article>
       </section>
 
       <h2>{edicao ? "Editar oportunidade" : "Nova oportunidade"}</h2>
@@ -318,15 +387,26 @@ export default function PipelinePage() {
         <label>Data de follow-up<input type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} /></label>
         {duplicate && <p className="warn">Já existe uma oportunidade com esta conta e este título.</p>}
         {conflito && (
+          <ConflitoItem
+            resumo={`${conflito.atual.accountName} · ${conflito.atual.title} · ${STAGE_LABELS[conflito.atual.stage] ?? conflito.atual.stage} · alterada por ${conflito.atual.atualizadoPorNome} em ${quando(conflito.atual.atualizadoEm)}.`}
+            campos={camposConflito}
+            reaplicado={conflito.reaplicado}
+            onReaplicar={reaplicar}
+          />
+        )}
+        {pendenteEditar && (
           <div>
             <p className="warn">
-              Versão atual no servidor: {conflito.accountName} · {conflito.title} ·{" "}
-              {STAGE_LABELS[conflito.stage] ?? conflito.stage} · alterada por{" "}
-              {conflito.atualizadoPorNome} em {quando(conflito.atualizadoEm)}.
+              Editar “{pendenteEditar.title}” vai descartar o que está no formulário. Continuar?
             </p>
-            <button type="button" className="btn" onClick={reaplicar}>
-              Reaplicar minhas mudanças
-            </button>
+            <div className="row-actions">
+              <button type="button" className="btn" onClick={() => editar(pendenteEditar)}>
+                Descartar e editar
+              </button>
+              <button type="button" className="btn" onClick={() => setPendenteEditar(null)}>
+                Manter o que digitei
+              </button>
+            </div>
           </div>
         )}
         <div className="row-actions">
@@ -366,7 +446,7 @@ export default function PipelinePage() {
               >
                 {PIPELINE_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}
               </select>
-              <button type="button" className="btn" onClick={() => editar(opp)}>Editar</button>
+              <button type="button" className="btn" onClick={() => pedirEditar(opp)}>Editar</button>
               {podeApagar(opp) && confirmandoApagar !== opp.id && (
                 <button type="button" className="btn" onClick={() => setConfirmandoApagar(opp.id)}>
                   Apagar
@@ -386,7 +466,13 @@ export default function PipelinePage() {
             </div>
           </article>
         ))}
-        {opportunities.length === 0 && <p className="muted">Pipeline compartilhado vazio. Nenhum valor de exemplo é tratado como real.</p>}
+        {estadoLista === "carregando" && <p className="muted">Carregando oportunidades…</p>}
+        {estadoLista === "erro" && (
+          <p className="muted">Não foi possível carregar as oportunidades. Confira a conexão e toque em Atualizar.</p>
+        )}
+        {estadoLista === "ok" && opportunities.length === 0 && (
+          <p className="muted">Pipeline compartilhado vazio. Nenhum valor de exemplo é tratado como real.</p>
+        )}
       </section>
 
       {permissoes?.restaurar && apagadas.length > 0 && (

@@ -668,8 +668,19 @@ function validarOportunidade(
   if ("exclusivaFrictape" in corpo && typeof corpo.exclusivaFrictape !== "boolean") {
     return erro("Exclusiva deve ser verdadeiro ou falso.", 400);
   }
-  if (followUp && !/^\d{4}-\d{2}-\d{2}$/.test(followUp)) {
-    return erro("Data de follow-up inválida.", 400);
+  if (followUp) {
+    const partes = followUp.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const data = partes
+      ? new Date(Date.UTC(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3])))
+      : null;
+    if (
+      !partes || !data ||
+      data.getUTCFullYear() !== Number(partes[1]) ||
+      data.getUTCMonth() !== Number(partes[2]) - 1 ||
+      data.getUTCDate() !== Number(partes[3])
+    ) {
+      return erro("Data de follow-up inválida.", 400);
+    }
   }
   return {
     conta: conta.trim() || UNCONFIRMED_ACCOUNT,
@@ -735,10 +746,17 @@ async function criarItem(
   const id = crypto.randomUUID();
   let aviso: string | null = null;
   let resultado: D1Result;
+  let mesmoConteudo: (linha: LinhaItem) => boolean;
   try {
     if (tipo === "rfqs") {
       const dados = validarRfq(corpo);
       if (dados instanceof Response) return dados;
+      mesmoConteudo = (linha) =>
+        linha.conta === dados.conta && linha.titulo === dados.titulo &&
+        (linha.referencia ?? "") === dados.referencia &&
+        (linha.prazo ?? "") === dados.prazo &&
+        (linha.texto ?? "") === dados.texto &&
+        (linha.exclusiva === 1) === dados.exclusiva;
       aviso = dados.aviso;
       resultado = await env.DB.prepare(
         `INSERT INTO rfqs (id, chave_envio, conta, titulo, referencia, prazo, texto,
@@ -755,6 +773,14 @@ async function criarItem(
     } else {
       const dados = validarOportunidade(corpo);
       if (dados instanceof Response) return dados;
+      mesmoConteudo = (linha) =>
+        linha.conta === dados.conta && linha.titulo === dados.titulo &&
+        linha.estagio === dados.estagio &&
+        (linha.valor_brl ?? null) === dados.valorBrl &&
+        (linha.probabilidade ?? null) === dados.probabilidade &&
+        (linha.exclusiva_frictape === 1) === dados.exclusivaFrictape &&
+        (linha.proxima_acao ?? "") === dados.proximaAcao &&
+        (linha.follow_up ?? "") === dados.followUp;
       resultado = await env.DB.prepare(
         `INSERT INTO oportunidades (id, chave_envio, conta, titulo, estagio, valor_brl,
            probabilidade, exclusiva_frictape, proxima_acao, follow_up, versao,
@@ -772,25 +798,44 @@ async function criarItem(
   } catch (problema) {
     return erroDoBanco(problema);
   }
-  // Repetir o envio depois de queda de conexão devolve o item já criado,
-  // sem duplicar: a chave de envio é única no banco.
-  const linha = await env.DB.prepare(`${SELECT_ITEM(tipo, false)} WHERE i.chave_envio = ?`)
+  if (resultado.meta.changes > 0) {
+    const linha = await buscarItem(env, tipo, id, false);
+    if (!linha) return erroDoBanco(new Error("item não encontrado após gravar"));
+    return json({ item: itemPublico(tipo, linha), aviso, repetido: false }, 201);
+  }
+  // A chave já existia: só é repetição do mesmo envio se o autor e o
+  // conteúdo forem os mesmos. Conteúdo mudado não confirma o item antigo
+  // como se fosse o novo; chave de outra pessoa não devolve item nenhum.
+  const linha = await env.DB.prepare(`${SELECT_ITEM(tipo, true)} WHERE i.chave_envio = ?`)
     .bind(chave)
     .first<LinhaItem>();
   if (!linha) return erroDoBanco(new Error("item não encontrado após gravar"));
-  return json(
-    { item: itemPublico(tipo, linha), aviso, repetido: resultado.meta.changes === 0 },
-    resultado.meta.changes === 0 ? 200 : 201,
-  );
+  if (linha.criado_por !== ator.id) {
+    return erro("Este envio já foi usado por outra pessoa. Recarregue a tela e tente de novo.", 409);
+  }
+  if (linha.apagado_em) return respostaApagado(tipo, linha, ator);
+  if (!mesmoConteudo(linha)) {
+    return json(
+      {
+        erro: "O primeiro envio já tinha sido gravado, mas com conteúdo diferente do que você mudou depois. Confira o item aberto em edição, revise o que digitou e salve.",
+        repetidoDiferente: true,
+        atual: itemPublico(tipo, linha, true),
+      },
+      409,
+    );
+  }
+  return json({ item: itemPublico(tipo, linha), aviso, repetido: true }, 200);
 }
 
-function respostaApagado(tipo: TipoItem, linha: LinhaItem): Response {
+function respostaApagado(tipo: TipoItem, linha: LinhaItem, ator: Pessoa): Response {
   const nome = tipo === "rfqs" ? "Esta RFQ" : "Esta oportunidade";
+  // Conteúdo apagado só volta para quem pode recuperar; para os demais
+  // vai só o aviso, sem texto nem campos do item.
   return json(
     {
       erro: `${nome} foi apagada por ${linha.apagado_nome ?? "outra pessoa"}. O que você digitou foi mantido.`,
       apagado: true,
-      atual: itemPublico(tipo, linha, true),
+      ...(PERMISSOES[ator.papel].restaurar ? { atual: itemPublico(tipo, linha, true) } : {}),
     },
     410,
   );
@@ -814,7 +859,23 @@ async function alterarItem(
   let aviso: string | null = null;
   let resultado: D1Result;
   try {
-    if (tipo === "rfqs") {
+    if (
+      tipo === "oportunidades" &&
+      Object.keys(corpo).every((campo) => campo === "estagio" || campo === "versao")
+    ) {
+      // Trocar o estágio pela lista grava só o estágio: valor e
+      // probabilidade ficam exatamente como estão no banco.
+      if (!(PIPELINE_STAGES as readonly string[]).includes(corpo.estagio as string)) {
+        return erro("Escolha um estágio válido.", 400);
+      }
+      resultado = await env.DB.prepare(
+        `UPDATE oportunidades SET estagio = ?, versao = versao + 1,
+           atualizado_por = ?, atualizado_em = ?
+         WHERE id = ? AND versao = ? AND apagado_em IS NULL`,
+      )
+        .bind(corpo.estagio, ator.id, agora, id, versao)
+        .run();
+    } else if (tipo === "rfqs") {
       const dados = validarRfq(corpo);
       if (dados instanceof Response) return dados;
       aviso = dados.aviso;
@@ -852,7 +913,7 @@ async function alterarItem(
   const linha = await buscarItem(env, tipo, id);
   if (!linha) return erro("Item não encontrado.", 404);
   if (resultado.meta.changes === 0) {
-    if (linha.apagado_em) return respostaApagado(tipo, linha);
+    if (linha.apagado_em) return respostaApagado(tipo, linha, ator);
     // Outra pessoa salvou antes: nada é sobrescrito em silêncio e a tela
     // recebe a versão atual para mostrar e reaplicar o que foi digitado.
     return json(
@@ -882,9 +943,9 @@ async function apagarItem(
   if (typeof versao !== "number" || !Number.isInteger(versao) || versao < 1) {
     return erro("Exclusão sem a versão conferida. Atualize a tela e tente de novo.", 400);
   }
-  const atual = await buscarItem(env, tipo, id, false);
+  const atual = await buscarItem(env, tipo, id);
   if (!atual) return erro("Item não encontrado.", 404);
-  if (atual.apagado_em) return respostaApagado(tipo, atual);
+  if (atual.apagado_em) return respostaApagado(tipo, atual, ator);
   if (permissoes.apagar === "proprio" && atual.criado_por !== ator.id) {
     return erro("Você só apaga o que criou.", 403);
   }
@@ -901,10 +962,10 @@ async function apagarItem(
   } catch (problema) {
     return erroDoBanco(problema);
   }
-  const linha = await buscarItem(env, tipo, id, false);
+  const linha = await buscarItem(env, tipo, id);
   if (!linha) return erro("Item não encontrado.", 404);
   if (resultado.meta.changes === 0) {
-    if (linha.apagado_em) return respostaApagado(tipo, linha);
+    if (linha.apagado_em) return respostaApagado(tipo, linha, ator);
     return json(
       {
         erro: `Outra pessoa alterou este item (${linha.atualizado_nome ?? "equipe"}). Confira a versão atual antes de apagar.`,
@@ -950,6 +1011,14 @@ async function restaurarItem(
   return json({ item: itemPublico(tipo, linha) });
 }
 
+function decodificarId(bruto: string): string | null {
+  try {
+    return decodeURIComponent(bruto);
+  } catch {
+    return null;
+  }
+}
+
 async function atenderItens(
   request: Request,
   env: Env,
@@ -965,16 +1034,19 @@ async function atenderItens(
   const restaurar = resto.match(/^\/([^/]+)\/restaurar$/);
   if (restaurar) {
     if (request.method !== "POST") return erro("Método não permitido.", 405);
-    return restaurarItem(request, env, ator, tipo, decodeURIComponent(restaurar[1]));
+    const idRestaurar = decodificarId(restaurar[1]);
+    if (idRestaurar === null) return erro("Endereço inválido.", 400);
+    return restaurarItem(request, env, ator, tipo, idRestaurar);
   }
   const item = resto.match(/^\/([^/]+)$/);
   if (item) {
-    const id = decodeURIComponent(item[1]);
+    const id = decodificarId(item[1]);
+    if (id === null) return erro("Endereço inválido.", 400);
     if (request.method === "GET") {
       const linha = await buscarItem(env, tipo, id);
       if (!linha) return erro("Item não encontrado.", 404);
       if (linha.apagado_em && !PERMISSOES[ator.papel].restaurar) {
-        return respostaApagado(tipo, linha);
+        return respostaApagado(tipo, linha, ator);
       }
       return json({ item: itemPublico(tipo, linha, true) });
     }
@@ -1060,7 +1132,9 @@ async function atender(request: Request, env: Env): Promise<Response> {
       return erro("Só o administrador gerencia pessoas e papéis.", 403);
     }
     if (request.method !== "PATCH") return erro("Método não permitido.", 405);
-    return alterarPessoa(request, env, ator, decodeURIComponent(pessoaMatch[1]));
+    const idPessoa = decodificarId(pessoaMatch[1]);
+    if (idPessoa === null) return erro("Endereço inválido.", 400);
+    return alterarPessoa(request, env, ator, idPessoa);
   }
 
   const itens = url.pathname.match(/^\/api\/(rfqs|oportunidades)(\/.*)?$/);

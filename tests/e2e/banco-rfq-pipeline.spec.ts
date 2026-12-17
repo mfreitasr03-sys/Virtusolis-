@@ -41,21 +41,31 @@ for (const width of WIDTHS) {
         `Iluminação compartilhada ${width}`,
       );
       await paginaDiretora.getByLabel("Título da RFQ").fill(`Iluminação revisada pela diretora ${width}`);
+      await paginaDiretora.getByLabel(/Texto da RFQ/).fill("texto revisado pela diretora com luminária");
       await paginaDiretora.getByRole("button", { name: "Salvar alterações" }).click();
       await expect(paginaDiretora.getByText(/RFQ salva e compartilhada/)).toBeVisible();
 
       // Comercial muda só a referência e salva: conflito, nada sobrescrito.
       await page.getByLabel("Referência do processo").fill("7004/2027");
+      await page.getByLabel(/Texto da RFQ/).fill("meu texto com luminária");
       await page.getByRole("button", { name: "Salvar alterações" }).click();
       await expect(page.getByText(/Outra pessoa alterou este item/)).toBeVisible();
       await expect(
         page.locator("p.warn", { hasText: "Versão atual no servidor" }),
       ).toContainText(`Iluminação revisada pela diretora ${width}`);
+      const painelConflito = page.locator("div", { hasText: "Campos alterados pela outra pessoa" }).last();
+      await expect(painelConflito).toContainText("Título");
+      await expect(painelConflito).toContainText("Texto da RFQ");
+      await expect(painelConflito).toContainText("texto revisado pela diretora");
+      await expect(painelConflito).toContainText("meu texto com luminária");
+      await expect(painelConflito).toContainText("você também mudou este campo");
       await expect(page.getByLabel("Referência do processo")).toHaveValue("7004/2027");
 
       await page.getByRole("button", { name: "Reaplicar minhas mudanças" }).click();
       await expect(page.getByLabel("Título da RFQ")).toHaveValue(`Iluminação revisada pela diretora ${width}`);
       await expect(page.getByLabel("Referência do processo")).toHaveValue("7004/2027");
+      await expect(page.getByLabel(/Texto da RFQ/)).toHaveValue("meu texto com luminária");
+      await expect(page.getByText(/você também mudou este campo/)).toBeVisible();
       await page.getByRole("button", { name: "Salvar alterações" }).click();
       await expect(page.getByText(/RFQ salva e compartilhada/)).toBeVisible();
       const final = page.locator("article.card", { hasText: `Iluminação revisada pela diretora ${width}` });
@@ -144,6 +154,171 @@ for (const width of WIDTHS) {
       await expect(page.getByText(/API fora do ar.*Nada foi salvo neste navegador/)).toBeVisible();
       await expect(page.getByLabel("Título", { exact: true })).toHaveValue("Digitando sem perder");
       await expect(page.locator("article.card strong", { hasText: "Digitando sem perder" })).toHaveCount(0);
+    });
+
+    test("resposta perdida e valor mudado: avisa e abre o item gravado em edição", async ({ page }) => {
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/pipeline", { waitUntil: "networkidle" });
+      await page.getByLabel("Conta", { exact: true }).fill("PRIO");
+      await page.getByLabel("Título", { exact: true }).fill(`Envio perdido ${width}`);
+      await page.getByLabel(/Valor/).fill("100000");
+      let primeira = true;
+      await page.route("**/api/oportunidades", async (route) => {
+        if (route.request().method() === "POST" && primeira) {
+          primeira = false;
+          await route.fetch();
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      });
+      await page.getByRole("button", { name: "Adicionar ao Pipeline" }).click();
+      await expect(page.getByText(/API fora do ar/)).toBeVisible();
+      await page.getByLabel(/Valor/).fill("150000");
+      await page.getByRole("button", { name: "Adicionar ao Pipeline" }).click();
+      await expect(page.getByText(/primeiro envio já tinha sido gravado/)).toBeVisible();
+      await expect(page.getByLabel(/Valor/)).toHaveValue("150000");
+      await expect(page.getByRole("button", { name: "Salvar alterações" })).toBeVisible();
+      await page.getByRole("button", { name: "Salvar alterações" }).click();
+      await expect(page.getByText(/Oportunidade salva e compartilhada/)).toBeVisible();
+      const card = page.locator("article.card", { hasText: `Envio perdido ${width}` });
+      await expect(card).toHaveCount(1);
+      await expect(card).toContainText("150.000");
+    });
+
+    test("conflito no Pipeline mostra todos os campos mudados e destaca o mesmo campo", async ({ page, browser }) => {
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/pipeline", { waitUntil: "networkidle" });
+      await page.getByLabel("Conta", { exact: true }).fill("PRIO");
+      await page.getByLabel("Título", { exact: true }).fill(`Conflito completo ${width}`);
+      await page.getByLabel(/Valor/).fill("100000");
+      await page.getByLabel(/Probabilidade/).fill("50");
+      await page.getByLabel("Próxima ação").fill("ligar");
+      await page.getByLabel("Data de follow-up").fill("2027-01-10");
+      await page.getByRole("button", { name: "Adicionar ao Pipeline" }).click();
+      await expect(page.getByText(/Oportunidade salva e compartilhada/)).toBeVisible();
+      await page.locator("article.card", { hasText: `Conflito completo ${width}` })
+        .getByRole("button", { name: "Editar" }).click();
+      await expect(page.getByLabel(/Valor/)).toHaveValue("100000");
+
+      const outro = await browser.newContext();
+      const paginaDiretora = await outro.newPage();
+      await paginaDiretora.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await entrarComo(paginaDiretora, tokens().diretora);
+      await paginaDiretora.goto("/pipeline", { waitUntil: "networkidle" });
+      await paginaDiretora.locator("article.card", { hasText: `Conflito completo ${width}` })
+        .getByRole("button", { name: "Editar" }).click();
+      await expect(paginaDiretora.getByLabel(/Valor/)).toHaveValue("100000");
+      await paginaDiretora.getByLabel(/Valor/).fill("200000");
+      await paginaDiretora.getByLabel(/Probabilidade/).fill("80");
+      await paginaDiretora.getByLabel("Próxima ação").fill("enviar proposta");
+      await paginaDiretora.getByLabel("Data de follow-up").fill("2027-02-15");
+      await paginaDiretora.getByLabel(/Proposta exclusiva/).check();
+      await paginaDiretora.getByRole("button", { name: "Salvar alterações" }).click();
+      await expect(paginaDiretora.getByText(/Oportunidade salva e compartilhada/)).toBeVisible();
+      await outro.close();
+
+      await page.getByLabel(/Valor/).fill("150000");
+      await page.getByRole("button", { name: "Salvar alterações" }).click();
+      const painel = page.locator("div", { hasText: "Campos alterados pela outra pessoa" }).last();
+      await expect(painel).toContainText("Valor");
+      await expect(painel).toContainText("200000");
+      await expect(painel).toContainText("150000");
+      await expect(painel).toContainText("você também mudou este campo");
+      await expect(painel).toContainText("Probabilidade");
+      await expect(painel).toContainText("80");
+      await expect(painel).toContainText("Próxima ação");
+      await expect(painel).toContainText("enviar proposta");
+      await expect(painel).toContainText("Follow-up");
+      await expect(painel).toContainText("2027-02-15");
+      await expect(painel).toContainText("Exclusiva");
+      await page.getByRole("button", { name: "Reaplicar minhas mudanças" }).click();
+      await expect(page.getByLabel(/Valor/)).toHaveValue("150000");
+      await expect(page.getByLabel(/Probabilidade/)).toHaveValue("80");
+      await expect(page.getByLabel("Próxima ação")).toHaveValue("enviar proposta");
+      await expect(page.getByText(/você também mudou este campo/)).toBeVisible();
+    });
+
+    test("editar com rascunho pede confirmação antes de substituir", async ({ page }) => {
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/pipeline", { waitUntil: "networkidle" });
+      await page.getByLabel("Título", { exact: true }).fill(`Item para editar ${width}`);
+      await page.getByRole("button", { name: "Adicionar ao Pipeline" }).click();
+      await expect(page.getByText(/Oportunidade salva e compartilhada/)).toBeVisible();
+      await page.getByLabel("Título", { exact: true }).fill("Rascunho não salvo");
+      const card = page.locator("article.card", { hasText: `Item para editar ${width}` });
+      await card.getByRole("button", { name: "Editar" }).click();
+      await expect(page.getByText(/descartar o que está no formulário/)).toBeVisible();
+      await page.getByRole("button", { name: "Manter o que digitei" }).click();
+      await expect(page.getByLabel("Título", { exact: true })).toHaveValue("Rascunho não salvo");
+      await card.getByRole("button", { name: "Editar" }).click();
+      await page.getByRole("button", { name: "Descartar e editar" }).click();
+      await expect(page.getByLabel("Título", { exact: true })).toHaveValue(`Item para editar ${width}`);
+    });
+
+    test("lista carregando ou com API fora não diz que está vazia", async ({ page }) => {
+      await entrarComo(page, tokens().comercial);
+      await page.route("**/api/oportunidades", async (route) => {
+        if (route.request().method() === "GET") {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      });
+      await page.goto("/pipeline");
+      await expect(page.getByText(/Carregando oportunidades/)).toBeVisible();
+      await expect(page.getByText(/Pipeline compartilhado vazio/)).toHaveCount(0);
+      await expect(page.getByText(/Não foi possível carregar as oportunidades/)).toBeVisible();
+      await expect(page.getByText(/Pipeline compartilhado vazio/)).toHaveCount(0);
+      await page.unroute("**/api/oportunidades");
+      await page.route("**/api/rfqs", (route) =>
+        route.request().method() === "GET" ? route.abort() : route.continue(),
+      );
+      await page.goto("/rfq");
+      await expect(page.getByText(/Não foi possível carregar as RFQs/)).toBeVisible();
+      await expect(page.getByText(/Nenhuma RFQ compartilhada ainda/)).toHaveCount(0);
+    });
+
+    test("segundo clique em salvar mantém a mensagem de sucesso", async ({ page }) => {
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/pipeline", { waitUntil: "networkidle" });
+      await page.getByLabel("Título", { exact: true }).fill(`Clique duplo ${width}`);
+      await page.getByRole("button", { name: "Adicionar ao Pipeline" }).click();
+      await expect(page.getByText(/Oportunidade salva e compartilhada/)).toBeVisible();
+      await page.getByRole("button", { name: "Adicionar ao Pipeline" }).click();
+      await expect(page.getByText(/Oportunidade salva e compartilhada/)).toBeVisible();
+      await expect(page.getByText(/Informe o título/)).toHaveCount(0);
+    });
+
+    test("trocar estágio pela lista mantém a probabilidade exata", async ({ page, request }) => {
+      const criada = await request.post("/api/oportunidades", {
+        headers: {
+          "cf-access-jwt-assertion": tokens().comercial,
+          origin: "http://127.0.0.1:3100",
+        },
+        data: {
+          chaveEnvio: `estagio-${width}-${Date.now()}`,
+          conta: "PRIO", titulo: `Estágio exato ${width}`, estagio: "qualificacao",
+          valorBrl: 100000, probabilidade: 0.33333, exclusivaFrictape: false,
+          proximaAcao: "", followUpDate: "",
+        },
+      });
+      expect(criada.ok()).toBeTruthy();
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/pipeline", { waitUntil: "networkidle" });
+      const card = page.locator("article.card", { hasText: `Estágio exato ${width}` });
+      await card.getByLabel(`Estágio de Estágio exato ${width}`).selectOption("proposta");
+      await expect.poll(async () => {
+        const lista = await request.get("/api/oportunidades", {
+          headers: { "cf-access-jwt-assertion": tokens().comercial },
+        });
+        const corpo = (await lista.json()) as {
+          itens: { title: string; probability: number; stage: string }[];
+        };
+        const item = corpo.itens.find((i) => i.title === `Estágio exato ${width}`);
+        return item ? `${item.stage}:${item.probability}` : "ausente";
+      }).toBe("proposta:0.33333");
     });
   });
 }

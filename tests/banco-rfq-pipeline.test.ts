@@ -423,4 +423,125 @@ describe("RFQs e Pipeline compartilhados no banco", () => {
     const negado = await pedir("/api/rfqs", { token: como("comercial") });
     expect(negado.status).toBe(403);
   });
+
+  it("repetir envio com conteúdo diferente não confirma o item antigo", async () => {
+    const chaveEnvio = randomUUID();
+    const primeira = await criarOportunidade("comercial", { chaveEnvio, valorBrl: 100000 });
+    const mudada = await pedir("/api/oportunidades", {
+      metodo: "POST", token: como("comercial"),
+      corpo: {
+        chaveEnvio, conta: "PRIO", titulo: "Oportunidade de exemplo",
+        estagio: "qualificacao", valorBrl: 150000, probabilidade: 0.5,
+        exclusivaFrictape: false, proximaAcao: "ligar", followUpDate: "2027-01-10",
+      },
+    });
+    expect(mudada.status).toBe(409);
+    expect(mudada.corpo).toMatchObject({
+      repetidoDiferente: true, atual: { id: primeira.id, valueBrl: 100000 },
+    });
+    expect(JSON.stringify(mudada.corpo)).toContain("primeiro envio já tinha sido gravado");
+    const lista = await pedir("/api/oportunidades", { token: como("comercial") });
+    const itens = (lista.corpo as unknown as { itens: Record<string, never>[] }).itens;
+    expect(itens).toHaveLength(1);
+    expect(itens[0]).toMatchObject({ valueBrl: 100000 });
+    // Chave de outra pessoa: recusa sem devolver o item.
+    const outra = await pedir("/api/oportunidades", {
+      metodo: "POST", token: como("comercial2"),
+      corpo: {
+        chaveEnvio, conta: "PRIO", titulo: "Oportunidade de exemplo",
+        estagio: "qualificacao", valorBrl: 100000, probabilidade: 0.5,
+        exclusivaFrictape: false, proximaAcao: "ligar", followUpDate: "2027-01-10",
+      },
+    });
+    expect(outra.status).toBe(409);
+    expect(outra.corpo).not.toHaveProperty("atual");
+    expect(outra.corpo).not.toHaveProperty("item");
+    expect(JSON.stringify(outra.corpo)).not.toContain("Oportunidade de exemplo");
+  });
+
+  it("repetir envio de item já apagado não confirma como salvo", async () => {
+    const chaveEnvio = randomUUID();
+    const opp = await criarOportunidade("comercial", { chaveEnvio });
+    await pedir(`/api/oportunidades/${opp.id}`, {
+      metodo: "DELETE", token: como("comercial"), corpo: { versao: opp.versao },
+    });
+    const repetida = await pedir("/api/oportunidades", {
+      metodo: "POST", token: como("comercial"),
+      corpo: {
+        chaveEnvio, conta: "PRIO", titulo: "Oportunidade de exemplo",
+        estagio: "qualificacao", valorBrl: 100000, probabilidade: 0.5,
+        exclusivaFrictape: false, proximaAcao: "ligar", followUpDate: "2027-01-10",
+      },
+    });
+    expect(repetida.status).toBe(410);
+    expect(repetida.corpo).not.toHaveProperty("item");
+    expect(repetida.corpo).not.toHaveProperty("atual");
+  });
+
+  it("conteúdo de item apagado só volta para quem pode recuperar", async () => {
+    const rfq = await criarRfq("comercial", { texto: "TEXTO-APAGADO-EXEMPLO" });
+    await pedir(`/api/rfqs/${rfq.id}`, {
+      metodo: "DELETE", token: como("diretora"), corpo: { versao: rfq.versao },
+    });
+    for (const metodo of ["GET", "PATCH", "DELETE"]) {
+      const resposta = await pedir(`/api/rfqs/${rfq.id}`, {
+        metodo, token: como("comercial"),
+        corpo: metodo === "GET" ? undefined : {
+          conta: "PRIO", titulo: "Editada", referencia: "", prazo: "",
+          texto: "novo", exclusiva: false, versao: 2,
+        },
+      });
+      expect(resposta.status).toBe(410);
+      expect(resposta.corpo).not.toHaveProperty("atual");
+      expect(JSON.stringify(resposta.corpo)).not.toContain("TEXTO-APAGADO-EXEMPLO");
+    }
+    const diretora = await pedir(`/api/rfqs/${rfq.id}`, { token: como("diretora") });
+    expect(diretora.status).toBe(200);
+    expect(JSON.stringify(diretora.corpo)).toContain("TEXTO-APAGADO-EXEMPLO");
+    const edicaoDiretora = await pedir(`/api/rfqs/${rfq.id}`, {
+      metodo: "PATCH", token: como("diretora"),
+      corpo: {
+        conta: "PRIO", titulo: "Editada", referencia: "", prazo: "",
+        texto: "novo", exclusiva: false, versao: 2,
+      },
+    });
+    expect(edicaoDiretora.status).toBe(410);
+    expect(JSON.stringify(edicaoDiretora.corpo)).toContain("TEXTO-APAGADO-EXEMPLO");
+  });
+
+  it("trocar só o estágio não altera probabilidade nem valor", async () => {
+    const opp = await criarOportunidade("comercial", {
+      probabilidade: 0.33333, valorBrl: 123456.78,
+    });
+    const troca = await pedir(`/api/oportunidades/${opp.id}`, {
+      metodo: "PATCH", token: como("comercial"),
+      corpo: { estagio: "proposta", versao: opp.versao },
+    });
+    expect(troca.status).toBe(200);
+    expect(troca.corpo).toMatchObject({
+      item: { stage: "proposta", probability: 0.33333, valueBrl: 123456.78 },
+    });
+    const conflito = await pedir(`/api/oportunidades/${opp.id}`, {
+      metodo: "PATCH", token: como("comercial"),
+      corpo: { estagio: "negociacao", versao: opp.versao },
+    });
+    expect(conflito.status).toBe(409);
+    expect(conflito.corpo).toMatchObject({ conflito: true, atual: { stage: "proposta" } });
+  });
+
+  it("follow-up precisa ser data real e endereço malformado não vira erro interno", async () => {
+    for (const followUpDate of ["2026-99-99", "2026-02-30", "2026-13-01"]) {
+      const resposta = await pedir("/api/oportunidades", {
+        metodo: "POST", token: como("comercial"),
+        corpo: {
+          chaveEnvio: randomUUID(), conta: "PRIO", titulo: "Data inválida",
+          estagio: "qualificacao", valorBrl: null, probabilidade: null,
+          exclusivaFrictape: false, proximaAcao: "", followUpDate,
+        },
+      });
+      expect(resposta.status).toBe(400);
+    }
+    const malformado = await pedir("/api/rfqs/%zz", { token: como("comercial") });
+    expect([400, 404]).toContain(malformado.status);
+  });
 });
