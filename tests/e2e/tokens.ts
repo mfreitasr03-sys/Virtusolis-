@@ -49,3 +49,29 @@ export async function limparItens(request: APIRequestContext) {
     }
   }
 }
+
+/** Apaga (soft) mensagens e cards ativos para cada teste começar vazio. */
+export async function limparWorkspace(request: APIRequestContext) {
+  for (const canal of ["#geral-virtusolis", "#cotacoes-rfq", "#comex-importacao", "#bd-operadoras"]) {
+    for (;;) {
+      const resposta = await request.get(`/api/workspace?canal=${encodeURIComponent(canal)}`, {
+        headers: { "cf-access-jwt-assertion": tokens().admin },
+      });
+      if (!resposta.ok()) throw new Error(`limpar workspace: listar ${resposta.status}`);
+      const corpo = (await resposta.json()) as { itens: { id: string; versao: number }[] };
+      if (corpo.itens.length === 0) break;
+      for (const item of corpo.itens) {
+        const apagado = await request.delete(`/api/workspace/${item.id}`, {
+          headers: {
+            "cf-access-jwt-assertion": tokens().admin,
+            origin: "http://127.0.0.1:3100",
+          },
+          data: { versao: item.versao },
+        });
+        if (!apagado.ok()) {
+          throw new Error(`limpar workspace: apagar ${apagado.status} ${await apagado.text()}`);
+        }
+      }
+    }
+  }
+}

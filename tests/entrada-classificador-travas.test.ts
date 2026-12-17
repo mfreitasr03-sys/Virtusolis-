@@ -6,7 +6,7 @@ import {
   parseValueInput,
 } from "../src/domain/rules";
 import { hasMarginLeak } from "../src/domain/translator";
-import { LOCAL_KEYS, loadLocal, saveLocal } from "../src/components/localStore";
+import { LOCAL_KEYS, readLocalDataRaw } from "../src/components/localStore";
 import { createSubmitGuard } from "../src/components/submitGuard";
 
 describe("probabilidade e valor digitados", () => {
@@ -105,19 +105,18 @@ describe("exclusividade da RFQ manual", () => {
   });
 });
 
-describe("persistência retorna sucesso ou falha", () => {
-  it("saveLocal retorna true/false e loadLocal tolera getItem que lança", () => {
-    const okStorage = {
-      getItem: () => null,
-      setItem: () => undefined,
-    };
+describe("leitura de dado antigo distingue bloqueado de vazio", () => {
+  it("acesso bloqueado não parece ausência de dado", () => {
     const brokenStorage = {
       getItem: () => { throw new Error("denied"); },
-      setItem: () => { throw new Error("quota"); },
+      setItem: () => undefined,
     };
-    expect(saveLocal(LOCAL_KEYS.pipeline, { a: 1 }, okStorage)).toBe(true);
-    expect(saveLocal(LOCAL_KEYS.pipeline, { a: 1 }, brokenStorage)).toBe(false);
-    expect(loadLocal(LOCAL_KEYS.pipeline, "fallback", brokenStorage)).toBe("fallback");
+    expect(readLocalDataRaw(LOCAL_KEYS.messages, brokenStorage)).toEqual({ blocked: true });
+    const emptyStorage = { getItem: () => null, setItem: () => undefined };
+    expect(readLocalDataRaw(LOCAL_KEYS.messages, emptyStorage)).toEqual({
+      blocked: false,
+      raw: null,
+    });
   });
 });
 
@@ -131,8 +130,8 @@ describe("dois cliques não duplicam", () => {
   });
 });
 
-describe("getter de window.localStorage lançando não quebra leitura/gravação", () => {
-  it("loadLocal/saveLocal sem storage não lançam quando o acesso ao localStorage lança SecurityError", () => {
+describe("getter de window.localStorage lançando não quebra leitura", () => {
+  it("readLocalDataRaw sem storage não lança quando o acesso lança SecurityError", () => {
     const original = Object.getOwnPropertyDescriptor(globalThis, "window");
     Object.defineProperty(globalThis, "window", {
       configurable: true,
@@ -141,17 +140,13 @@ describe("getter de window.localStorage lançando não quebra leitura/gravação
       }),
     });
     try {
-      expect(loadLocal(LOCAL_KEYS.pipeline, "fallback")).toBe("fallback");
-      expect(saveLocal(LOCAL_KEYS.pipeline, { a: 1 })).toBe(false);
+      expect(readLocalDataRaw(LOCAL_KEYS.messages)).toEqual({ blocked: true });
     } finally {
       if (original) Object.defineProperty(globalThis, "window", original);
       else delete (globalThis as Record<string, unknown>).window;
     }
   });
 });
-
-// A falha de gravação sem atualizar cache/evento é testada pelo
-// comportamento de useLocalState em tests/limpeza-rfq-destaque-importador.test.ts.
 
 describe("Frictape com outros fora de conta single-source salva tudo", () => {
   it("conta comum (Petrobras): todos os produtos, sem aviso", () => {

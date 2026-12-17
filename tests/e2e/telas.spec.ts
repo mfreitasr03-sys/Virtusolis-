@@ -1,11 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { cadastrarEquipe, entrarComo, limparItens, tokens } from "./tokens";
+import { cadastrarEquipe, entrarComo, limparItens, limparWorkspace, tokens } from "./tokens";
 
 // RFQs e Pipeline moram no banco: entra como administrador fictício e cada
 // teste começa com as listas vazias.
 test.beforeEach(async ({ page, request }) => {
   await cadastrarEquipe(request);
   await limparItens(request);
+  await limparWorkspace(request);
   await entrarComo(page, tokens().admin);
 });
 
@@ -347,24 +348,23 @@ for (const width of WIDTHS) {
     expect(errors, `atalho radar workspace em ${width}px sem erro`).toEqual([]);
   });
 
-  test(`compartilhar conta sem gravar não confirma em ${width}px`, async ({ page }) => {
+  test(`compartilhar conta com API fora não confirma em ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-    await page.addInitScript(() => {
-      Storage.prototype.setItem = () => {
-        throw new DOMException("quota", "QuotaExceededError");
-      };
-    });
+    await page.route("**/api/workspace", (route) =>
+      route.request().method() === "POST" ? route.abort() : route.continue(),
+    );
     await page.goto("/radar", { waitUntil: "networkidle" });
     await page.locator(".account-list article.card a").first().click();
     await page.getByRole("button", { name: "Compartilhar em #bd-operadoras" }).click();
-    await expect(page.getByText("Não foi possível gravar neste navegador. Nada foi compartilhado.")).toBeVisible();
+    await expect(page.getByText(/API fora do ar.*Nada foi salvo neste navegador/)).toBeVisible();
     await expect(page.getByText("Compartilhado em #bd-operadoras.")).toHaveCount(0);
+    await page.unroute("**/api/workspace");
     await page.goto("/workspace", { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "#bd-operadoras" }).click();
     await expect(page.getByText(/Compartilhe a partir de Radar, RFQ, Translator ou Dicas da tela/)).toBeVisible();
   });
 
-  test(`compartilhar conta com localStorage bloqueado não confirma em ${width}px`, async ({ page }) => {
+  test(`compartilhar conta com localStorage bloqueado grava no banco em ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await page.addInitScript(() => {
       Object.defineProperty(window, "localStorage", {
@@ -376,7 +376,6 @@ for (const width of WIDTHS) {
     await page.goto("/radar", { waitUntil: "networkidle" });
     await page.locator(".account-list article.card a").first().click();
     await page.getByRole("button", { name: "Compartilhar em #bd-operadoras" }).click();
-    await expect(page.getByText("Não foi possível gravar neste navegador. Nada foi compartilhado.")).toBeVisible();
-    await expect(page.getByText("Compartilhado em #bd-operadoras.")).toHaveCount(0);
+    await expect(page.getByText("Compartilhado em #bd-operadoras.")).toBeVisible();
   });
 }

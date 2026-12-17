@@ -1,35 +1,38 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { shareToWorkspace } from "./localStore";
+import { compartilharCard } from "./apiItens";
 import { createSubmitGuard } from "./submitGuard";
+import type { AccountCardFields } from "../domain/radarCard";
 
 /**
- * Botão do detalhe da conta: recebe só os dados do card e confirma apenas
- * se gravou de verdade. A chave por conta no pai apaga a confirmação ao
- * trocar de conta.
+ * Botão do detalhe da conta: recebe só os campos fechados do card, grava
+ * no banco e confirma apenas depois da resposta do servidor. A chave por
+ * conta no pai apaga a confirmação ao trocar de conta.
  */
-export function ShareAccountButton({ title, body }: { title: string; body: string }) {
+export function ShareAccountButton({ campos }: { campos: AccountCardFields }) {
   const submitGuard = useRef(createSubmitGuard());
+  const tentativa = useRef({ chave: crypto.randomUUID() });
   const [notice, setNotice] = useState("");
 
-  function share() {
+  async function share() {
     if (!submitGuard.current.tryAcquire()) return;
     try {
-      const shared = shareToWorkspace("#bd-operadoras", title, body);
-      setNotice(
-        shared
-          ? "Compartilhado em #bd-operadoras."
-          : "Não foi possível gravar neste navegador. Nada foi compartilhado.",
+      const resultado = await compartilharCard(
+        tentativa.current,
+        "radar",
+        "#bd-operadoras",
+        { ...campos },
       );
+      setNotice(resultado.aviso);
     } finally {
-      window.setTimeout(() => submitGuard.current.release(), 300);
+      submitGuard.current.release();
     }
   }
 
   return (
     <>
-      <button type="button" className="btn" onClick={share}>
+      <button type="button" className="btn" onClick={() => void share()}>
         Compartilhar em #bd-operadoras
       </button>
       {notice && <span className="muted">{notice}</span>}

@@ -11,7 +11,9 @@
  *
  * E-mails e tokens nunca vão para log: este arquivo não registra nada.
  *
- * RFQs e Pipeline (etapa 2) moram no D1 e são da equipe ativa inteira.
+ * RFQs, Pipeline (etapa 2) e Workspace (etapa 3) moram no D1 e são da
+ * equipe ativa inteira. Card automático é montado aqui a partir de tipo e
+ * lista fechada de campos, sem contato nem margem gravados.
  * Produtos e exclusividade são calculados aqui com as mesmas funções de
  * src/domain que a tela usa; autoria e datas vêm sempre do servidor.
  */
@@ -22,6 +24,7 @@ import {
 } from "../src/domain/rules";
 import { PIPELINE_STAGES } from "../src/domain/types";
 import { UNCONFIRMED_ACCOUNT } from "../src/domain/pipelineLink";
+import { CHANNELS, montarCardWorkspace } from "../src/domain/workspace";
 
 interface D1Result {
   meta: { changes: number };
@@ -1057,6 +1060,336 @@ async function atenderItens(
   return erro("Rota de API não encontrada.", 404);
 }
 
+
+// --- Workspace compartilhado -------------------------------------------------
+
+const LIMITE_MENSAGEM = 5_000;
+const LIMITE_CORPO_WORKSPACE = 200_000;
+const TAMANHO_PAGINA_WORKSPACE = 50;
+
+interface LinhaWorkspace {
+  seq: number;
+  id: string;
+  canal: string;
+  tipo: "mensagem" | "card";
+  origem: string | null;
+  titulo: string;
+  texto: string;
+  versao: number;
+  criado_por: string;
+  criado_em: string;
+  atualizado_por: string;
+  atualizado_em: string;
+  apagado_por: string | null;
+  apagado_em: string | null;
+  criado_nome: string | null;
+  atualizado_nome: string | null;
+  apagado_nome: string | null;
+}
+
+const SELECT_WORKSPACE = `
+  SELECT i.seq, i.id, i.canal, i.tipo, i.origem, i.titulo, i.texto, i.versao,
+    i.criado_por, i.criado_em, i.atualizado_por, i.atualizado_em,
+    i.apagado_por, i.apagado_em,
+    pc.nome AS criado_nome, pa.nome AS atualizado_nome, px.nome AS apagado_nome
+  FROM workspace_itens i
+  LEFT JOIN pessoas pc ON pc.id = i.criado_por
+  LEFT JOIN pessoas pa ON pa.id = i.atualizado_por
+  LEFT JOIN pessoas px ON px.id = i.apagado_por`;
+
+async function buscarWorkspace(env: Env, id: string): Promise<LinhaWorkspace | null> {
+  return env.DB.prepare(`${SELECT_WORKSPACE} WHERE i.id = ?`)
+    .bind(id)
+    .first<LinhaWorkspace>();
+}
+
+function workspacePublico(linha: LinhaWorkspace) {
+  return {
+    seq: linha.seq,
+    id: linha.id,
+    canal: linha.canal,
+    tipo: linha.tipo,
+    origem: linha.origem,
+    titulo: linha.titulo,
+    texto: linha.texto,
+    versao: linha.versao,
+    criadoPorId: linha.criado_por,
+    criadoPorNome: linha.criado_nome ?? "pessoa removida",
+    criadoEm: linha.criado_em,
+    atualizadoPorNome: linha.atualizado_nome ?? "pessoa removida",
+    atualizadoEm: linha.atualizado_em,
+    apagadoPorNome: linha.apagado_nome,
+    apagadoEm: linha.apagado_em,
+  };
+}
+
+function respostaWorkspaceApagado(linha: LinhaWorkspace, ator: Pessoa): Response {
+  const nome = linha.tipo === "card" ? "Este card" : "Esta mensagem";
+  // Conteúdo apagado só volta para quem pode recuperar; para os demais
+  // vai só o aviso, sem título nem texto.
+  return json(
+    {
+      erro: `${nome} foi apagado por ${linha.apagado_nome ?? "outra pessoa"}.`,
+      apagado: true,
+      ...(PERMISSOES[ator.papel].restaurar ? { atual: workspacePublico(linha) } : {}),
+    },
+    410,
+  );
+}
+
+async function listarWorkspace(request: Request, env: Env, ator: Pessoa): Promise<Response> {
+  const url = new URL(request.url);
+  const canal = url.searchParams.get("canal") ?? "";
+  if (!(CHANNELS as readonly string[]).includes(canal)) {
+    return erro("Canal inválido.", 400);
+  }
+  const antesBruto = url.searchParams.get("antes");
+  const antes = antesBruto === null ? null : Number(antesBruto);
+  if (antes !== null && (!Number.isInteger(antes) || antes < 1)) {
+    return erro("Página do histórico inválida.", 400);
+  }
+  // Cursor por seq: item novo ou apagado entre páginas não repete nem pula.
+  const { results } = await env.DB.prepare(
+    `${SELECT_WORKSPACE}
+     WHERE i.canal = ? AND i.apagado_em IS NULL ${antes === null ? "" : "AND i.seq < ?"}
+     ORDER BY i.seq DESC LIMIT ?`,
+  )
+    .bind(...(antes === null ? [canal] : [canal, antes]), TAMANHO_PAGINA_WORKSPACE + 1)
+    .all<LinhaWorkspace>();
+  const temMais = results.length > TAMANHO_PAGINA_WORKSPACE;
+  const pagina = results.slice(0, TAMANHO_PAGINA_WORKSPACE);
+  const permissoes = PERMISSOES[ator.papel];
+  const corpo: Record<string, unknown> = {
+    itens: pagina.map(workspacePublico),
+    temMais,
+    proximoCursor: temMais ? pagina[pagina.length - 1].seq : null,
+    permissoes: { apagar: permissoes.apagar, restaurar: permissoes.restaurar },
+    euId: ator.id,
+  };
+  if (permissoes.restaurar && antes === null) {
+    const apagados = await env.DB.prepare(
+      `${SELECT_WORKSPACE}
+       WHERE i.canal = ? AND i.apagado_em IS NOT NULL
+       ORDER BY i.apagado_em DESC, i.seq DESC LIMIT ?`,
+    )
+      .bind(canal, TAMANHO_PAGINA_WORKSPACE)
+      .all<LinhaWorkspace>();
+    corpo.apagados = apagados.results.map(workspacePublico);
+  }
+  return json(corpo);
+}
+
+async function criarWorkspace(request: Request, env: Env, ator: Pessoa): Promise<Response> {
+  if (!PERMISSOES[ator.papel].criar) return erro("Seu papel não envia no Workspace.", 403);
+  const corpo = await lerCorpo(request, LIMITE_CORPO_WORKSPACE);
+  if (corpo instanceof Response) return corpo;
+  const chave = chaveEnvio(corpo);
+  if (!chave) return erro("Envio sem chave de conferência. Recarregue a tela e tente de novo.", 400);
+  const tipo = corpo.tipo;
+  if (tipo !== "mensagem" && tipo !== "card") {
+    return erro("Tipo de item do Workspace inválido. Nada foi enviado.", 400);
+  }
+  // Lista fechada também no topo: autor forjado ou campo extra recusa tudo.
+  const permitidos = tipo === "mensagem"
+    ? ["chaveEnvio", "canal", "tipo", "texto"]
+    : ["chaveEnvio", "canal", "tipo", "origem", "campos"];
+  const desconhecido = Object.keys(corpo).find((campo) => !permitidos.includes(campo));
+  if (desconhecido) {
+    return erro(`Campo não permitido neste envio: ${desconhecido}. Nada foi enviado.`, 400);
+  }
+  if (!(CHANNELS as readonly string[]).includes(corpo.canal as string)) {
+    return erro("Canal inválido. Nada foi enviado.", 400);
+  }
+
+  let canal = corpo.canal as string;
+  let origem: string | null = null;
+  let titulo = "";
+  let texto = "";
+  let aviso: string | null = null;
+  if (tipo === "mensagem") {
+    if (typeof corpo.texto !== "string" || !corpo.texto.trim()) {
+      return erro("Escreva a mensagem antes de enviar.", 400);
+    }
+    if (Array.from(corpo.texto).length > LIMITE_MENSAGEM) {
+      return erro(
+        `Mensagem longa demais: o limite é ${LIMITE_MENSAGEM} caracteres e nada foi cortado nem enviado. Encurte a mensagem e tente de novo.`,
+        413,
+      );
+    }
+    texto = corpo.texto;
+  } else {
+    const card = montarCardWorkspace(corpo.origem, corpo.canal, corpo.campos);
+    if ("erro" in card) return erro(card.erro, card.status);
+    canal = card.canal;
+    origem = corpo.origem as string;
+    titulo = card.titulo;
+    texto = card.texto;
+    aviso = card.aviso;
+  }
+
+  const agora = new Date().toISOString();
+  const id = crypto.randomUUID();
+  let resultado: D1Result;
+  try {
+    resultado = await env.DB.prepare(
+      `INSERT INTO workspace_itens (id, chave_envio, canal, tipo, origem, titulo, texto,
+         versao, criado_por, criado_em, atualizado_por, atualizado_em)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+       ON CONFLICT(chave_envio) DO NOTHING`,
+    )
+      .bind(id, chave, canal, tipo, origem, titulo, texto, ator.id, agora, ator.id, agora)
+      .run();
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  if (resultado.meta.changes > 0) {
+    const linha = await buscarWorkspace(env, id);
+    if (!linha) return erroDoBanco(new Error("item não encontrado após gravar"));
+    return json({ item: workspacePublico(linha), aviso, repetido: false }, 201);
+  }
+  // Mesma chave: só é repetição com mesmo autor e mesmo conteúdo montado.
+  const linha = await env.DB.prepare(`${SELECT_WORKSPACE} WHERE i.chave_envio = ?`)
+    .bind(chave)
+    .first<LinhaWorkspace>();
+  if (!linha) return erroDoBanco(new Error("item não encontrado após gravar"));
+  if (linha.criado_por !== ator.id) {
+    return erro("Este envio já foi usado por outra pessoa. Recarregue a tela e tente de novo.", 409);
+  }
+  if (linha.apagado_em) return respostaWorkspaceApagado(linha, ator);
+  const mesmoConteudo =
+    linha.canal === canal && linha.tipo === tipo && linha.origem === origem &&
+    linha.titulo === titulo && linha.texto === texto;
+  if (!mesmoConteudo) {
+    return json(
+      {
+        erro: tipo === "mensagem"
+          ? "O primeiro envio já tinha sido gravado no canal, com o texto anterior. O texto novo ficou no formulário: envie como outra mensagem se quiser."
+          : "O primeiro envio já tinha sido gravado, mas com conteúdo diferente do que você mudou depois. Nada novo foi compartilhado.",
+        repetidoDiferente: true,
+        atual: workspacePublico(linha),
+      },
+      409,
+    );
+  }
+  return json({ item: workspacePublico(linha), aviso, repetido: true }, 200);
+}
+
+async function apagarWorkspace(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  id: string,
+): Promise<Response> {
+  const permissoes = PERMISSOES[ator.papel];
+  if (permissoes.apagar === "nada") return erro("Seu papel não apaga itens.", 403);
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const versao = corpo.versao;
+  if (typeof versao !== "number" || !Number.isInteger(versao) || versao < 1) {
+    return erro("Exclusão sem a versão conferida. Atualize a tela e tente de novo.", 400);
+  }
+  const atual = await buscarWorkspace(env, id);
+  if (!atual) return erro("Item não encontrado.", 404);
+  if (atual.apagado_em) return respostaWorkspaceApagado(atual, ator);
+  if (permissoes.apagar === "proprio" && atual.criado_por !== ator.id) {
+    return erro("Você só apaga o que criou.", 403);
+  }
+  const agora = new Date().toISOString();
+  let resultado: D1Result;
+  try {
+    resultado = await env.DB.prepare(
+      `UPDATE workspace_itens SET apagado_por = ?, apagado_em = ?, versao = versao + 1,
+         atualizado_por = ?, atualizado_em = ?
+       WHERE id = ? AND versao = ? AND apagado_em IS NULL`,
+    )
+      .bind(ator.id, agora, ator.id, agora, id, versao)
+      .run();
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  const linha = await buscarWorkspace(env, id);
+  if (!linha) return erro("Item não encontrado.", 404);
+  if (resultado.meta.changes === 0) {
+    if (linha.apagado_em) return respostaWorkspaceApagado(linha, ator);
+    return json(
+      {
+        erro: `Outra pessoa alterou este item (${linha.atualizado_nome ?? "equipe"}). Atualize o canal antes de apagar.`,
+        conflito: true,
+        atual: workspacePublico(linha),
+      },
+      409,
+    );
+  }
+  return json({ item: workspacePublico(linha) });
+}
+
+async function restaurarWorkspace(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  id: string,
+): Promise<Response> {
+  if (!PERMISSOES[ator.papel].restaurar) {
+    return erro("Só administrador ou diretora recupera item apagado.", 403);
+  }
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const agora = new Date().toISOString();
+  let resultado: D1Result;
+  try {
+    resultado = await env.DB.prepare(
+      `UPDATE workspace_itens SET apagado_por = NULL, apagado_em = NULL, versao = versao + 1,
+         atualizado_por = ?, atualizado_em = ?
+       WHERE id = ? AND apagado_em IS NOT NULL`,
+    )
+      .bind(ator.id, agora, id)
+      .run();
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  const linha = await buscarWorkspace(env, id);
+  if (!linha) return erro("Item não encontrado.", 404);
+  if (resultado.meta.changes === 0) return erro("Este item não está apagado.", 409);
+  return json({ item: workspacePublico(linha) });
+}
+
+async function atenderWorkspace(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  resto: string,
+): Promise<Response> {
+  if (resto === "") {
+    if (request.method === "GET") return listarWorkspace(request, env, ator);
+    if (request.method === "POST") return criarWorkspace(request, env, ator);
+    return erro("Método não permitido.", 405);
+  }
+  const restaurar = resto.match(/^\/([^/]+)\/restaurar$/);
+  if (restaurar) {
+    if (request.method !== "POST") return erro("Método não permitido.", 405);
+    const idRestaurar = decodificarId(restaurar[1]);
+    if (idRestaurar === null) return erro("Endereço inválido.", 400);
+    return restaurarWorkspace(request, env, ator, idRestaurar);
+  }
+  const item = resto.match(/^\/([^/]+)$/);
+  if (item) {
+    const id = decodificarId(item[1]);
+    if (id === null) return erro("Endereço inválido.", 400);
+    if (request.method === "GET") {
+      const linha = await buscarWorkspace(env, id);
+      if (!linha) return erro("Item não encontrado.", 404);
+      if (linha.apagado_em && !PERMISSOES[ator.papel].restaurar) {
+        return respostaWorkspaceApagado(linha, ator);
+      }
+      return json({ item: workspacePublico(linha) });
+    }
+    if (request.method === "DELETE") return apagarWorkspace(request, env, ator, id);
+    // Mensagem e card não são editáveis: apagar e recuperar é o caminho.
+    return erro("Método não permitido.", 405);
+  }
+  return erro("Rota de API não encontrada.", 404);
+}
+
 // --- Rotas -----------------------------------------------------------------
 
 const worker = {
@@ -1135,6 +1468,11 @@ async function atender(request: Request, env: Env): Promise<Response> {
     const idPessoa = decodificarId(pessoaMatch[1]);
     if (idPessoa === null) return erro("Endereço inválido.", 400);
     return alterarPessoa(request, env, ator, idPessoa);
+  }
+
+  const workspace = url.pathname.match(/^\/api\/workspace(\/.*)?$/);
+  if (workspace) {
+    return atenderWorkspace(request, env, ator, workspace[1] ?? "");
   }
 
   const itens = url.pathname.match(/^\/api\/(rfqs|oportunidades)(\/.*)?$/);
