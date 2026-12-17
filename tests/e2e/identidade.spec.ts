@@ -31,18 +31,19 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole("heading", { name: /Pessoas/ })).toBeVisible();
 
     const email = `comercial-${width}@exemplo.test`;
-    await page.getByLabel("Nome", { exact: true }).fill("Comercial Exemplo");
+    const nome = `Comercial Exemplo ${width}`;
+    await page.getByLabel("Nome", { exact: true }).fill(nome);
     await page.getByLabel("E-mail do login").fill(email);
     await page.getByRole("button", { name: "Cadastrar" }).click();
     await expect(page.getByText("Pessoa cadastrada.")).toBeVisible();
-    await expect(page.getByLabel("E-mail de Comercial Exemplo")).toHaveValue(email);
+    await expect(page.getByLabel(`E-mail de ${nome}`)).toHaveValue(email);
 
-    await page.getByLabel("Papel de Comercial Exemplo").selectOption("estagiaria");
-    await page.getByRole("button", { name: "Salvar Comercial Exemplo" }).click();
+    await page.getByLabel(`Papel de ${nome}`).selectOption("estagiaria");
+    await page.getByRole("button", { name: `Salvar ${nome}` }).click();
     await expect(page.getByText("Alteração salva.")).toBeVisible();
 
-    await page.getByRole("button", { name: "Desativar Comercial Exemplo" }).click();
-    await expect(page.getByText("Comercial Exemplo (desativada)")).toBeVisible();
+    await page.getByRole("button", { name: `Desativar ${nome}` }).click();
+    await expect(page.getByText(`${nome} (desativada)`)).toBeVisible();
     await contexto.close();
   });
 
