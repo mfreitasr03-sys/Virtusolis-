@@ -47,15 +47,15 @@ function savedStorage() {
 }
 
 describe("exportar backup", () => {
-  it("leva os quatro tipos salvos, com versão, sem a base de contas", () => {
+  it("leva só mensagens e cards, com versão, sem RFQs, Pipeline nem a base de contas", () => {
     const { storage } = savedStorage();
     const result = collectBackup(new Date("2026-12-16T22:00:00-03:00"), storage);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.file.versao).toBe(1);
     expect(result.file.ausentes).toEqual([]);
-    expect(result.file.dados["rfqs-manuais"]).toEqual([RFQ]);
-    expect(result.file.dados.pipeline).toEqual([OPP]);
+    expect(result.file.dados).not.toHaveProperty("rfqs-manuais");
+    expect(result.file.dados).not.toHaveProperty("pipeline");
     expect(result.file.dados["workspace-messages"]).toEqual([MSG]);
     expect(result.file.dados["workspace-cards"]).toEqual([CARD]);
     expect(JSON.stringify(result.file)).not.toContain("accounts");
@@ -92,28 +92,29 @@ describe("exportar backup", () => {
 
   it("sem nenhum registro legível e com tipo corrompido, não gera arquivo e diz quais", () => {
     const { storage } = fakeStorage({
+      "virtusolis:workspace-messages": "{quebrado",
+      "virtusolis:workspace-cards": "[]",
+      // Dado antigo de RFQ corrompido não entra nem bloqueia o backup.
       "virtusolis:rfqs-manuais": "{quebrado",
-      "virtusolis:pipeline": "[]",
     });
     expect(collectBackup(new Date(), storage)).toEqual({
       ok: false,
       reason: "only-corrupted",
-      ausentes: ["rfqs-manuais"],
+      ausentes: ["workspace-messages"],
     });
   });
 
   it("tipo corrompido fica fora, registrado nos ausentes, e o resto exporta", () => {
     const { storage } = fakeStorage({
-      "virtusolis:rfqs-manuais": "{quebrado",
-      "virtusolis:pipeline": JSON.stringify([OPP]),
+      "virtusolis:workspace-messages": "{quebrado",
+      "virtusolis:workspace-cards": JSON.stringify([CARD]),
     });
     const result = collectBackup(new Date(), storage);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.file.ausentes).toEqual(["rfqs-manuais"]);
-    expect(result.file.dados["rfqs-manuais"]).toBeUndefined();
-    expect(result.file.dados.pipeline).toEqual([OPP]);
-    expect(result.file.dados["workspace-messages"]).toEqual([]);
+    expect(result.file.ausentes).toEqual(["workspace-messages"]);
+    expect(result.file.dados["workspace-messages"]).toBeUndefined();
+    expect(result.file.dados["workspace-cards"]).toEqual([CARD]);
   });
 });
 
@@ -134,9 +135,14 @@ describe("validar arquivo de backup", () => {
     });
   }
 
-  it("arquivo válido passa inteiro", () => {
+  it("arquivo antigo com RFQs e Pipeline restaura só mensagens e cards e avisa o ignorado", () => {
     const parsed = parseBackupFile(fileText());
     expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.ignorados).toEqual(["rfqs-manuais", "pipeline"]);
+    expect(parsed.dados["workspace-messages"]).toEqual([MSG]);
+    expect(parsed.dados["workspace-cards"]).toEqual([CARD]);
+    expect(parsed.dados).not.toHaveProperty("rfqs-manuais");
   });
 
   it("JSON quebrado, outro sistema e versão desconhecida são recusados", () => {
@@ -146,54 +152,37 @@ describe("validar arquivo de backup", () => {
   });
 
   it("registro inválido recusa o arquivo inteiro dizendo tipo e posição", () => {
-    const badStage = parseBackupFile(fileText({
-      dados: {
-        "rfqs-manuais": [], "workspace-messages": [], "workspace-cards": [],
-        pipeline: [OPP, { ...OPP, id: "opp-2", stage: "etapa-inventada" }],
-      },
-    }));
-    expect(badStage).toMatchObject({ ok: false });
-    if (!badStage.ok) {
-      expect(badStage.error).toContain("Oportunidades do Pipeline");
-      expect(badStage.error).toContain("posição 2");
-    }
-    const badProbability = parseBackupFile(fileText({
-      dados: {
-        "rfqs-manuais": [], "workspace-messages": [], "workspace-cards": [],
-        pipeline: [{ ...OPP, probability: 1.5 }],
-      },
-    }));
-    expect(badProbability).toMatchObject({ ok: false });
     const badChannel = parseBackupFile(fileText({
       dados: {
-        "rfqs-manuais": [], pipeline: [], "workspace-cards": [],
-        "workspace-messages": [{ ...MSG, channel: "#canal-inventado" }],
+        "workspace-cards": [],
+        "workspace-messages": [MSG, { ...MSG, id: "msg-2", channel: "#canal-inventado" }],
       },
     }));
     expect(badChannel).toMatchObject({ ok: false });
+    if (!badChannel.ok) {
+      expect(badChannel.error).toContain("Mensagens do Workspace");
+      expect(badChannel.error).toContain("posição 2");
+    }
     const duplicated = parseBackupFile(fileText({
-      dados: {
-        "rfqs-manuais": [RFQ, RFQ], pipeline: [],
-        "workspace-messages": [], "workspace-cards": [],
-      },
+      dados: { "workspace-messages": [MSG, MSG], "workspace-cards": [] },
     }));
     expect(duplicated).toMatchObject({ ok: false });
     const missingField = parseBackupFile(fileText({
-      dados: {
-        "rfqs-manuais": [{ id: "rfq-9" }], pipeline: [],
-        "workspace-messages": [], "workspace-cards": [],
-      },
+      dados: { "workspace-messages": [{ id: "msg-9" }], "workspace-cards": [] },
     }));
     expect(missingField).toMatchObject({ ok: false });
   });
 
   it("tipo ausente registrado passa e não entra nos dados", () => {
     const parsed = parseBackupFile(fileText({
-      dados: { pipeline: [OPP], "workspace-messages": [], "workspace-cards": [] },
-      ausentes: ["rfqs-manuais"],
+      dados: { "workspace-cards": [CARD] },
+      ausentes: ["workspace-messages", "rfqs-manuais"],
     }));
     expect(parsed.ok).toBe(true);
-    if (parsed.ok) expect(parsed.dados["rfqs-manuais"]).toBeUndefined();
+    if (parsed.ok) {
+      expect(parsed.dados["workspace-messages"]).toBeUndefined();
+      expect(parsed.ignorados).toEqual(["rfqs-manuais"]);
+    }
   });
 });
 
@@ -201,28 +190,30 @@ describe("restaurar backup", () => {
   it("substitui os dados atuais sem misturar e não toca tipo ausente", () => {
     const { map, storage } = savedStorage();
     const result = applyRestore(
-      { pipeline: [], "workspace-messages": [], "workspace-cards": [] },
+      { "workspace-messages": [], "workspace-cards": [] },
       storage,
     );
     expect(result).toEqual({ ok: true });
-    expect(map.get("virtusolis:pipeline")).toBe("[]");
+    expect(map.get("virtusolis:workspace-messages")).toBe("[]");
+    // Dados antigos de RFQ/Pipeline do navegador não são apagados.
     expect(map.get("virtusolis:rfqs-manuais")).toBe(JSON.stringify([RFQ]));
+    expect(map.get("virtusolis:pipeline")).toBe(JSON.stringify([OPP]));
   });
 
   it("funciona com dado atual corrompido e a prévia mostra ilegível", () => {
-    const { map, storage } = fakeStorage({ "virtusolis:pipeline": "{quebrado" });
-    const preview = restorePreview({ pipeline: [OPP] }, [], storage);
+    const { map, storage } = fakeStorage({ "virtusolis:workspace-messages": "{quebrado" });
+    const preview = restorePreview({ "workspace-messages": [MSG] }, [], storage);
     expect(preview.ok).toBe(true);
     if (preview.ok) {
-      expect(preview.lines.find((line) => line.key === "pipeline")?.current).toBe("ilegível");
+      expect(preview.lines.find((line) => line.key === "workspace-messages")?.current).toBe("ilegível");
     }
-    expect(applyRestore({ pipeline: [OPP] }, storage)).toEqual({ ok: true });
-    expect(map.get("virtusolis:pipeline")).toBe(JSON.stringify([OPP]));
+    expect(applyRestore({ "workspace-messages": [MSG] }, storage)).toEqual({ ok: true });
+    expect(map.get("virtusolis:workspace-messages")).toBe(JSON.stringify([MSG]));
   });
 
   it("falha na segunda gravação volta ao estado anterior, inclusive o que não existia", () => {
     const { map, storage } = fakeStorage({
-      "virtusolis:rfqs-manuais": JSON.stringify([RFQ]),
+      "virtusolis:workspace-messages": JSON.stringify([MSG]),
     });
     let writes = 0;
     const failing: LocalStorageLike = {
@@ -235,12 +226,12 @@ describe("restaurar backup", () => {
       },
     };
     const result = applyRestore(
-      { "rfqs-manuais": [], pipeline: [OPP], "workspace-messages": [], "workspace-cards": [] },
+      { "workspace-messages": [], "workspace-cards": [CARD] },
       failing,
     );
     expect(result).toEqual({ ok: false, reason: "write-failed" });
-    expect(map.get("virtusolis:rfqs-manuais")).toBe(JSON.stringify([RFQ]));
-    expect(map.has("virtusolis:pipeline")).toBe(false);
+    expect(map.get("virtusolis:workspace-messages")).toBe(JSON.stringify([MSG]));
+    expect(map.has("virtusolis:workspace-cards")).toBe(false);
   });
 
   it("se até desfazer falhar, o resultado avisa", () => {
@@ -256,7 +247,7 @@ describe("restaurar backup", () => {
       },
     };
     const result = applyRestore(
-      { "rfqs-manuais": [], pipeline: [], "workspace-messages": [], "workspace-cards": [] },
+      { "workspace-messages": [], "workspace-cards": [] },
       failing,
     );
     expect(result).toEqual({ ok: false, reason: "rollback-failed" });
@@ -264,18 +255,18 @@ describe("restaurar backup", () => {
 
   it("dado alterado entre a prévia e a confirmação não é sobrescrito", () => {
     const { map, storage } = savedStorage();
-    const dados: BackupData = { pipeline: [], "workspace-messages": [], "workspace-cards": [] };
-    const preview = restorePreview(dados, ["rfqs-manuais"], storage);
+    const dados: BackupData = { "workspace-messages": [], "workspace-cards": [] };
+    const preview = restorePreview(dados, [], storage);
     expect(preview.ok).toBe(true);
     if (!preview.ok) return;
-    const newer = JSON.stringify([{ ...OPP, id: "opp-nova", title: "Editada em outra aba" }]);
-    map.set("virtusolis:pipeline", newer);
+    const newer = JSON.stringify([{ ...MSG, id: "msg-nova", text: "Editada em outra aba" }]);
+    map.set("virtusolis:workspace-messages", newer);
     expect(applyRestore(dados, storage, preview.snapshot)).toEqual({
       ok: false,
       reason: "changed",
     });
-    expect(map.get("virtusolis:pipeline")).toBe(newer);
-    expect(map.get("virtusolis:workspace-messages")).toBe(JSON.stringify([MSG]));
+    expect(map.get("virtusolis:workspace-messages")).toBe(newer);
+    expect(map.get("virtusolis:workspace-cards")).toBe(JSON.stringify([CARD]));
   });
 
   it("leitura bloqueada não grava nada", () => {
@@ -283,6 +274,6 @@ describe("restaurar backup", () => {
       getItem: () => { throw new Error("denied"); },
       setItem: () => { throw new Error("não deveria gravar"); },
     };
-    expect(applyRestore({ pipeline: [] }, blocked)).toEqual({ ok: false, reason: "blocked" });
+    expect(applyRestore({ "workspace-messages": [] }, blocked)).toEqual({ ok: false, reason: "blocked" });
   });
 });

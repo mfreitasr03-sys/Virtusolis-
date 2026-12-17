@@ -163,7 +163,7 @@ for (const width of [1280, 390]) {
     });
     const page = await contexto.newPage();
     await page.goto("/pessoas");
-    await expect(page.getByText(/Só o administrador/)).toBeVisible();
+    await expect(page.getByText(/Só o administrador gerencia pessoas/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Cadastrar" })).toHaveCount(0);
     await expect(page.getByText("Equipe cadastrada")).toHaveCount(0);
     await expect(page.getByLabel("E-mail do login")).toHaveCount(0);

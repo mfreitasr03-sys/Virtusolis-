@@ -183,18 +183,28 @@ Bravante Offshore, 1 contato).
 
 1. **Dashboard** → KPIs reais, RFQ real 7004707427, contas A, atalhos.
    Backup dos dados **existe hoje**: exportar/restaurar em arquivo JSON
-   (versão do formato, data local no nome) tudo o que está salvo no
-   navegador — RFQs, Pipeline, mensagens e cards do Workspace — sem a
-   base de contas/contatos, sem envio e sem nuvem. Restaurar valida cada
-   registro, mostra contagens, só grava após confirmação e é tudo ou
-   nada; tipo ilegível na exportação fica registrado no arquivo e não é
-   alterado na restauração.
+   (versão do formato, data local no nome) o que ainda está no navegador
+   — mensagens e cards do Workspace; RFQs e Pipeline estão no banco e
+   fora do backup até a etapa (4), e a tela diz isso. Arquivo antigo com
+   RFQs/Pipeline restaura só mensagens e cards, avisa o ignorado e não
+   apaga os dados antigos do navegador. Sem a base de contas/contatos,
+   sem envio e sem nuvem. Restaurar valida cada registro, mostra
+   contagens, só grava após confirmação e é tudo ou nada; tipo ilegível
+   na exportação fica registrado no arquivo e não é alterado na
+   restauração.
 2. **BD Radar** → busca/filtro → detalhe da conta → oferta, modalidade,
    margem, portal e contatos. Atalho Radar → Workspace **existe hoje**:
    card da conta em `#bd-operadoras` sem contatos e sem estratégia de
    margem.
 3. **RFQ Intelligence** → humano cola a RFQ → estrutura + classificação
    assistiva por portfólio → análise com checklist e próximas ações.
+   RFQs **compartilhadas no D1** (etapa 2): equipe ativa vê as mesmas,
+   com quem criou/alterou e quando; editar todos os campos; produtos e
+   exclusividade calculados no servidor pelas mesmas funções de
+   `src/domain`; texto até 100 mil caracteres, lista sem o texto
+   completo; conflito de edição avisa com a versão atual e oferece
+   reaplicar as mudanças; apagar confirma e administrador/diretora
+   recupera; API fora avisa e não grava no navegador.
    Atalhos RFQ → Pipeline (conta e título pré-preenchidos, exclusiva
    bloqueada chega marcada) e RFQ → Translator (conta, título, referência
    e prazo pré-preenchidos; produto único selecionado, vários/nenhum sem
@@ -203,7 +213,13 @@ Bravante Offshore, 1 contato).
    minuta PT para cliente → copiar/compartilhar em `#comex-importacao`.
    Sem preço/prazo/disponibilidade inventados; sem estratégia de margem.
 5. **Pipeline** → estágios e forecast → follow-up estratégico → exclusiva
-   Frictape só aqui.
+   Frictape só aqui. Oportunidades **compartilhadas no D1** (etapa 2),
+   nas mesmas regras de autoria, permissão, conflito, apagar/recuperar e
+   atualização ao abrir, voltar e no botão Atualizar; valor e
+   probabilidade validados também no servidor. Quem não vê margem não vê
+   a estratégia de margem nas telas de RFQ/Pipeline conforme a permissão
+   do servidor (as regras estão em código público: é apresentação por
+   papel, não sigilo).
 6. **Guia rápido do portfólio** → perguntas assistivas + cross-sell, com
    aviso fixo de dependência de manual oficial.
 7. **Workspace/Dicas da tela** → compartilhamento de cards e sugestões
@@ -375,9 +391,12 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 - **Base real do Radar só entra depois da etapa (5)**: hoje os arquivos
   do Radar chegam a qualquer pessoa que passe pelo login, inclusive quem
   não pode ver contatos, então a trava da publicação (só base sintética,
-  geração falha com base real presente) continua valendo até lá. RFQ,
-  Pipeline, Workspace, backup e Radar seguem como hoje, com dados no
-  navegador; se a API estiver fora do ar, a tela avisa e mantém as telas.
+  geração falha com base real presente) continua valendo até lá.
+  Workspace, backup e Radar seguem como hoje; RFQs e Pipeline já estão
+  no banco (etapa 2, `migrations/0002_rfqs_pipeline.sql`), com chave de
+  envio contra duplicidade em queda de conexão, versão contra edição
+  simultânea e exclusão recuperável. Se a API estiver fora do ar, RFQ e
+  Pipeline avisam e não gravam no navegador como alternativa.
 - **Publicação sem terminal** (painel da Cloudflare ligado ao GitHub):
   comando único `npm run deploy`, que aplica as migrations no D1 real
   pelo binding `DB` (`wrangler d1 migrations apply DB --remote`) e só
@@ -407,17 +426,17 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 
 - **Existe hoje**: Dashboard, BD Radar, RFQ Intelligence manual, Technical
   Translator, Pipeline, guia rápido do portfólio, Workspace e Dicas da
-  tela, com persistência local no navegador e backup em arquivo JSON
-  no Dashboard; base real só local e seed
-  sintética no repositório; RFQ Petrobras 7004707427 de fonte pública.
-  Sistema inteiro gerado como site estático e configuração da Cloudflare
-  pronta (Worker de arquivos estáticos + API `/api/*` de identidade,
-  papéis e pessoas no D1, endereços públicos desligados); nada publicado
-  ainda e nenhum dado compartilhado ainda fora de pessoas/papéis.
+  tela; RFQs e Pipeline compartilhados no D1 (etapa 2), Workspace ainda
+  no navegador e backup em arquivo JSON só do que está no navegador;
+  base real só local e seed sintética no repositório; RFQ Petrobras
+  7004707427 de fonte pública. Sistema inteiro gerado como site estático
+  e configuração da Cloudflare pronta (Worker de arquivos estáticos +
+  API `/api/*` de identidade, papéis, pessoas, RFQs e Pipeline no D1,
+  endereços públicos desligados); nada publicado ainda.
 - **DEMO/assistivo**: análise determinística de RFQ e do guia, personas do
   Workspace. Pipeline nasce vazio, sem valor de exemplo tratado como real.
 - **Planejado, não existe**: IA embarcada e `LlmProvider`, `Clock`,
   `AuditLog`/log de auditoria, casos de uso em `src/modules`, playbooks
-  versionados, dados compartilhados de RFQ/Pipeline/Workspace/backup/Radar
-  (etapas 2 a 5), Caçador de portal, envio real,
+  versionados, dados compartilhados de Workspace/backup/Radar
+  (etapas 3 a 5), Caçador de portal, envio real,
   abordagem de pessoas, deploy e cobrança.

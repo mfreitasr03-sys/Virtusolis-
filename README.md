@@ -38,9 +38,14 @@ envio. `npm run start` serve essa prévia de publicação localmente;
 uso local com a base real é pelo `npm run dev`. Nada foi publicado ainda: conta, login (Cloudflare Access) e
 publicação dependem de decisão de Marlon.
 
-Identidade, papéis e banco (etapa 1 de 5 dos dados compartilhados): um
-Worker pequeno atende `/api/*`, valida o token do Cloudflare Access e
-guarda pessoas e papéis no D1 (`migrations/`). Localmente, o teste de
+Identidade, papéis e banco (etapas 1 e 2 de 5 dos dados compartilhados):
+um Worker pequeno atende `/api/*`, valida o token do Cloudflare Access e
+guarda pessoas, papéis, RFQs e Pipeline no D1 (`migrations/`). RFQs e
+oportunidades são da equipe ativa inteira, com autoria, conflito de
+edição avisado e apagar recuperável por administrador ou diretora. Até a
+etapa (4), o backup cobre só mensagens e cards do Workspace, que ainda
+estão no navegador; arquivo antigo com RFQs/Pipeline restaura só esses e
+avisa o que foi ignorado. Localmente, o teste de
 navegador sobe D1 local e token assinado por chave gerada na hora
 (`scripts/servidor-e2e.mjs`), sem conta. Nenhum e-mail ou nome da equipe
 entra no repositório: o primeiro administrador e a configuração do Access

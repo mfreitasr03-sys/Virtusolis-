@@ -10,7 +10,18 @@
  * de teste — o código publicado é o mesmo que foi testado.
  *
  * E-mails e tokens nunca vão para log: este arquivo não registra nada.
+ *
+ * RFQs e Pipeline (etapa 2) moram no D1 e são da equipe ativa inteira.
+ * Produtos e exclusividade são calculados aqui com as mesmas funções de
+ * src/domain que a tela usa; autoria e datas vêm sempre do servidor.
  */
+import {
+  classifyRfqText,
+  evaluateRfqExclusivity,
+  modalityForAccount,
+} from "../src/domain/rules";
+import { PIPELINE_STAGES } from "../src/domain/types";
+import { UNCONFIRMED_ACCOUNT } from "../src/domain/pipelineLink";
 
 interface D1Result {
   meta: { changes: number };
@@ -299,7 +310,10 @@ const AVISOS: Record<string, string> = {
 
 // --- Alterações ------------------------------------------------------------
 
-async function lerCorpo(request: Request): Promise<Record<string, unknown> | Response> {
+async function lerCorpo(
+  request: Request,
+  limite = LIMITE_CORPO,
+): Promise<Record<string, unknown> | Response> {
   const origem = request.headers.get("origin");
   let mesmaOrigem = false;
   try {
@@ -311,7 +325,7 @@ async function lerCorpo(request: Request): Promise<Record<string, unknown> | Res
   const tipo = request.headers.get("content-type") ?? "";
   if (!tipo.includes("application/json")) return erro("Envie os dados em JSON.", 415);
   const texto = await request.text();
-  if (new TextEncoder().encode(texto).length > LIMITE_CORPO) {
+  if (new TextEncoder().encode(texto).length > limite) {
     return erro("Pedido grande demais.", 413);
   }
   try {
@@ -424,6 +438,625 @@ async function alterarPessoa(
   return json(pessoaPublica(pessoa as Pessoa));
 }
 
+// --- RFQs e Pipeline compartilhados -----------------------------------------
+
+const LIMITE_TEXTO_RFQ = 100_000;
+// Corpo maior que o texto máximo em bytes, para o aviso de texto longo
+// demais ser o específico, e não o genérico de pedido grande.
+const LIMITE_CORPO_RFQ = 2_000_000;
+
+type TipoItem = "rfqs" | "oportunidades";
+
+interface LinhaItem {
+  id: string;
+  conta: string;
+  titulo: string;
+  versao: number;
+  criado_por: string;
+  criado_em: string;
+  atualizado_por: string;
+  atualizado_em: string;
+  apagado_por: string | null;
+  apagado_em: string | null;
+  criado_nome: string | null;
+  atualizado_nome: string | null;
+  apagado_nome: string | null;
+  // RFQ
+  referencia?: string;
+  prazo?: string;
+  texto?: string;
+  exclusiva?: number;
+  produtos?: string;
+  // Oportunidade
+  estagio?: string;
+  valor_brl?: number | null;
+  probabilidade?: number | null;
+  exclusiva_frictape?: number;
+  proxima_acao?: string;
+  follow_up?: string;
+}
+
+const SELECT_ITEM = (tabela: TipoItem, comTexto: boolean) => `
+  SELECT i.id, i.conta, i.titulo, i.versao,
+    i.criado_por, i.criado_em, i.atualizado_por, i.atualizado_em,
+    i.apagado_por, i.apagado_em,
+    pc.nome AS criado_nome, pa.nome AS atualizado_nome, px.nome AS apagado_nome
+    ${tabela === "rfqs"
+      ? `, i.referencia, i.prazo, i.exclusiva, i.produtos ${comTexto ? ", i.texto" : ""}`
+      : ", i.estagio, i.valor_brl, i.probabilidade, i.exclusiva_frictape, i.proxima_acao, i.follow_up"}
+  FROM ${tabela} i
+  LEFT JOIN pessoas pc ON pc.id = i.criado_por
+  LEFT JOIN pessoas pa ON pa.id = i.atualizado_por
+  LEFT JOIN pessoas px ON px.id = i.apagado_por`;
+
+async function buscarItem(
+  env: Env,
+  tipo: TipoItem,
+  id: string,
+  comTexto = true,
+): Promise<LinhaItem | null> {
+  return env.DB.prepare(`${SELECT_ITEM(tipo, comTexto)} WHERE i.id = ?`)
+    .bind(id)
+    .first<LinhaItem>();
+}
+
+function autoria(linha: LinhaItem) {
+  return {
+    versao: linha.versao,
+    criadoPorId: linha.criado_por,
+    criadoPorNome: linha.criado_nome ?? "pessoa removida",
+    criadoEm: linha.criado_em,
+    atualizadoPorNome: linha.atualizado_nome ?? "pessoa removida",
+    atualizadoEm: linha.atualizado_em,
+    apagadoPorNome: linha.apagado_nome,
+    apagadoEm: linha.apagado_em,
+  };
+}
+
+/** A lista não traz o texto completo da RFQ, só a tela de edição. */
+function rfqPublica(linha: LinhaItem, comTexto = false) {
+  let produtos: string[] = [];
+  try {
+    const parsed = JSON.parse(linha.produtos ?? "[]") as unknown;
+    if (Array.isArray(parsed)) produtos = parsed.filter((p) => typeof p === "string");
+  } catch {
+    produtos = [];
+  }
+  return {
+    id: linha.id,
+    accountName: linha.conta,
+    title: linha.titulo,
+    processRef: linha.referencia ?? "",
+    deadline: linha.prazo ?? "",
+    exclusive: linha.exclusiva === 1,
+    products: produtos,
+    ...(comTexto ? { text: linha.texto ?? "" } : {}),
+    ...autoria(linha),
+  };
+}
+
+function oportunidadePublica(linha: LinhaItem) {
+  return {
+    id: linha.id,
+    accountName: linha.conta,
+    title: linha.titulo,
+    stage: linha.estagio ?? PIPELINE_STAGES[0],
+    valueBrl: linha.valor_brl ?? null,
+    probability: linha.probabilidade ?? null,
+    exclusiveFrictape: linha.exclusiva_frictape === 1,
+    nextAction: linha.proxima_acao || undefined,
+    followUpDate: linha.follow_up || undefined,
+    ...autoria(linha),
+  };
+}
+
+function itemPublico(tipo: TipoItem, linha: LinhaItem, comTexto = false) {
+  return tipo === "rfqs" ? rfqPublica(linha, comTexto) : oportunidadePublica(linha);
+}
+
+function textoDoCorpo(
+  corpo: Record<string, unknown>,
+  campo: string,
+  limite: number,
+): string | null {
+  const valor = corpo[campo];
+  if (valor === undefined || valor === null) return "";
+  if (typeof valor !== "string" || valor.length > limite) return null;
+  return valor;
+}
+
+interface DadosRfq {
+  conta: string;
+  titulo: string;
+  referencia: string;
+  prazo: string;
+  texto: string;
+  exclusiva: boolean;
+  produtos: string[];
+  aviso: string | null;
+}
+
+/**
+ * Valida a RFQ e calcula produtos/exclusividade no servidor, com as
+ * mesmas funções da tela. Produto vindo do navegador é ignorado.
+ */
+function validarRfq(corpo: Record<string, unknown>): DadosRfq | Response {
+  const conta = textoDoCorpo(corpo, "conta", 300);
+  const titulo = textoDoCorpo(corpo, "titulo", 500);
+  const referencia = textoDoCorpo(corpo, "referencia", 200);
+  const prazo = textoDoCorpo(corpo, "prazo", 100);
+  const texto = textoDoCorpo(corpo, "texto", Number.MAX_SAFE_INTEGER);
+  if (conta === null || titulo === null || referencia === null || prazo === null || texto === null) {
+    return erro("Dados inválidos: confira os campos da RFQ.", 400);
+  }
+  if (!titulo.trim()) return erro("Informe ao menos o título da RFQ.", 400);
+  if (Array.from(texto).length > LIMITE_TEXTO_RFQ) {
+    return erro(
+      `Texto da RFQ longo demais: o limite é ${LIMITE_TEXTO_RFQ} caracteres e nada foi cortado nem salvo. Encurte o texto e tente de novo.`,
+      413,
+    );
+  }
+  if ("exclusiva" in corpo && typeof corpo.exclusiva !== "boolean") {
+    return erro("Exclusiva deve ser verdadeiro ou falso.", 400);
+  }
+  const contaFinal = conta.trim() || UNCONFIRMED_ACCOUNT;
+  const produtos = classifyRfqText(`${titulo} ${texto}`);
+  const exclusividade = evaluateRfqExclusivity({
+    exclusiveChecked: corpo.exclusiva === true,
+    singleSourceAccount:
+      modalityForAccount(contaFinal).modality === "single-source-exclusividade",
+    products: produtos,
+  });
+  if (exclusividade.blocked) {
+    return erro(
+      "Exclusiva Frictape não se caça: registre no Pipeline/propostas, não como RFQ caçada.",
+      422,
+    );
+  }
+  return {
+    conta: contaFinal,
+    titulo: titulo.trim(),
+    referencia: referencia.trim(),
+    prazo: prazo.trim(),
+    texto,
+    exclusiva: corpo.exclusiva === true,
+    produtos: exclusividade.productsToSave,
+    aviso: exclusividade.warning,
+  };
+}
+
+interface DadosOportunidade {
+  conta: string;
+  titulo: string;
+  estagio: string;
+  valorBrl: number | null;
+  probabilidade: number | null;
+  exclusivaFrictape: boolean;
+  proximaAcao: string;
+  followUp: string;
+}
+
+/** Valor e probabilidade valem também no servidor, não só na tela. */
+function validarOportunidade(
+  corpo: Record<string, unknown>,
+): DadosOportunidade | Response {
+  const conta = textoDoCorpo(corpo, "conta", 300);
+  const titulo = textoDoCorpo(corpo, "titulo", 500);
+  const proximaAcao = textoDoCorpo(corpo, "proximaAcao", 500);
+  const followUp = textoDoCorpo(corpo, "followUpDate", 20);
+  if (conta === null || titulo === null || proximaAcao === null || followUp === null) {
+    return erro("Dados inválidos: confira os campos da oportunidade.", 400);
+  }
+  if (!titulo.trim()) return erro("Informe o título da oportunidade.", 400);
+  if (!(PIPELINE_STAGES as readonly string[]).includes(corpo.estagio as string)) {
+    return erro("Escolha um estágio válido.", 400);
+  }
+  const valor = corpo.valorBrl ?? null;
+  if (valor !== null && (typeof valor !== "number" || !Number.isFinite(valor) || valor < 0)) {
+    return erro("Valor inválido: informe um número maior ou igual a zero, ou deixe vazio.", 400);
+  }
+  const probabilidade = corpo.probabilidade ?? null;
+  if (
+    probabilidade !== null &&
+    (typeof probabilidade !== "number" ||
+      !Number.isFinite(probabilidade) ||
+      probabilidade < 0 ||
+      probabilidade > 1)
+  ) {
+    return erro("Probabilidade inválida: informe de 0 a 100%, ou deixe vazio.", 400);
+  }
+  if ("exclusivaFrictape" in corpo && typeof corpo.exclusivaFrictape !== "boolean") {
+    return erro("Exclusiva deve ser verdadeiro ou falso.", 400);
+  }
+  if (followUp) {
+    const partes = followUp.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const data = partes
+      ? new Date(Date.UTC(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3])))
+      : null;
+    if (
+      !partes || !data ||
+      data.getUTCFullYear() !== Number(partes[1]) ||
+      data.getUTCMonth() !== Number(partes[2]) - 1 ||
+      data.getUTCDate() !== Number(partes[3])
+    ) {
+      return erro("Data de follow-up inválida.", 400);
+    }
+  }
+  return {
+    conta: conta.trim() || UNCONFIRMED_ACCOUNT,
+    titulo: titulo.trim(),
+    estagio: corpo.estagio as string,
+    valorBrl: valor,
+    probabilidade,
+    exclusivaFrictape: corpo.exclusivaFrictape === true,
+    proximaAcao: proximaAcao.trim(),
+    followUp,
+  };
+}
+
+function chaveEnvio(corpo: Record<string, unknown>): string | null {
+  const chave = corpo.chaveEnvio;
+  return typeof chave === "string" && chave.length >= 8 && chave.length <= 100
+    ? chave
+    : null;
+}
+
+async function listarItens(env: Env, ator: Pessoa, tipo: TipoItem): Promise<Response> {
+  const permissoes = PERMISSOES[ator.papel];
+  const { results } = await env.DB.prepare(
+    `${SELECT_ITEM(tipo, false)} WHERE i.apagado_em IS NULL ORDER BY i.criado_em DESC, i.rowid DESC`,
+  )
+    .bind()
+    .all<LinhaItem>();
+  const corpo: Record<string, unknown> = {
+    itens: results.map((linha) => itemPublico(tipo, linha)),
+    // A permissão de margem vem do servidor; a estratégia em si nunca vai
+    // na resposta (as regras estão em código público, então esconder na
+    // tela é apresentação por papel, não sigilo).
+    permissoes: {
+      verMargem: permissoes.verMargem,
+      apagar: permissoes.apagar,
+      restaurar: permissoes.restaurar,
+    },
+    euId: ator.id,
+  };
+  if (permissoes.restaurar) {
+    const apagados = await env.DB.prepare(
+      `${SELECT_ITEM(tipo, false)} WHERE i.apagado_em IS NOT NULL ORDER BY i.apagado_em DESC, i.rowid DESC`,
+    )
+      .bind()
+      .all<LinhaItem>();
+    corpo.apagados = apagados.results.map((linha) => itemPublico(tipo, linha));
+  }
+  return json(corpo);
+}
+
+async function criarItem(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  tipo: TipoItem,
+): Promise<Response> {
+  if (!PERMISSOES[ator.papel].criar) return erro("Seu papel não cria itens.", 403);
+  const corpo = await lerCorpo(request, tipo === "rfqs" ? LIMITE_CORPO_RFQ : LIMITE_CORPO);
+  if (corpo instanceof Response) return corpo;
+  const chave = chaveEnvio(corpo);
+  if (!chave) return erro("Envio sem chave de conferência. Recarregue a tela e tente de novo.", 400);
+  const agora = new Date().toISOString();
+  const id = crypto.randomUUID();
+  let aviso: string | null = null;
+  let resultado: D1Result;
+  let mesmoConteudo: (linha: LinhaItem) => boolean;
+  try {
+    if (tipo === "rfqs") {
+      const dados = validarRfq(corpo);
+      if (dados instanceof Response) return dados;
+      mesmoConteudo = (linha) =>
+        linha.conta === dados.conta && linha.titulo === dados.titulo &&
+        (linha.referencia ?? "") === dados.referencia &&
+        (linha.prazo ?? "") === dados.prazo &&
+        (linha.texto ?? "") === dados.texto &&
+        (linha.exclusiva === 1) === dados.exclusiva;
+      aviso = dados.aviso;
+      resultado = await env.DB.prepare(
+        `INSERT INTO rfqs (id, chave_envio, conta, titulo, referencia, prazo, texto,
+           exclusiva, produtos, versao, criado_por, criado_em, atualizado_por, atualizado_em)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+         ON CONFLICT(chave_envio) DO NOTHING`,
+      )
+        .bind(
+          id, chave, dados.conta, dados.titulo, dados.referencia, dados.prazo,
+          dados.texto, dados.exclusiva ? 1 : 0, JSON.stringify(dados.produtos),
+          ator.id, agora, ator.id, agora,
+        )
+        .run();
+    } else {
+      const dados = validarOportunidade(corpo);
+      if (dados instanceof Response) return dados;
+      mesmoConteudo = (linha) =>
+        linha.conta === dados.conta && linha.titulo === dados.titulo &&
+        linha.estagio === dados.estagio &&
+        (linha.valor_brl ?? null) === dados.valorBrl &&
+        (linha.probabilidade ?? null) === dados.probabilidade &&
+        (linha.exclusiva_frictape === 1) === dados.exclusivaFrictape &&
+        (linha.proxima_acao ?? "") === dados.proximaAcao &&
+        (linha.follow_up ?? "") === dados.followUp;
+      resultado = await env.DB.prepare(
+        `INSERT INTO oportunidades (id, chave_envio, conta, titulo, estagio, valor_brl,
+           probabilidade, exclusiva_frictape, proxima_acao, follow_up, versao,
+           criado_por, criado_em, atualizado_por, atualizado_em)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+         ON CONFLICT(chave_envio) DO NOTHING`,
+      )
+        .bind(
+          id, chave, dados.conta, dados.titulo, dados.estagio, dados.valorBrl,
+          dados.probabilidade, dados.exclusivaFrictape ? 1 : 0, dados.proximaAcao,
+          dados.followUp, ator.id, agora, ator.id, agora,
+        )
+        .run();
+    }
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  if (resultado.meta.changes > 0) {
+    const linha = await buscarItem(env, tipo, id, false);
+    if (!linha) return erroDoBanco(new Error("item não encontrado após gravar"));
+    return json({ item: itemPublico(tipo, linha), aviso, repetido: false }, 201);
+  }
+  // A chave já existia: só é repetição do mesmo envio se o autor e o
+  // conteúdo forem os mesmos. Conteúdo mudado não confirma o item antigo
+  // como se fosse o novo; chave de outra pessoa não devolve item nenhum.
+  const linha = await env.DB.prepare(`${SELECT_ITEM(tipo, true)} WHERE i.chave_envio = ?`)
+    .bind(chave)
+    .first<LinhaItem>();
+  if (!linha) return erroDoBanco(new Error("item não encontrado após gravar"));
+  if (linha.criado_por !== ator.id) {
+    return erro("Este envio já foi usado por outra pessoa. Recarregue a tela e tente de novo.", 409);
+  }
+  if (linha.apagado_em) return respostaApagado(tipo, linha, ator);
+  if (!mesmoConteudo(linha)) {
+    return json(
+      {
+        erro: "O primeiro envio já tinha sido gravado, mas com conteúdo diferente do que você mudou depois. Confira o item aberto em edição, revise o que digitou e salve.",
+        repetidoDiferente: true,
+        atual: itemPublico(tipo, linha, true),
+      },
+      409,
+    );
+  }
+  return json({ item: itemPublico(tipo, linha), aviso, repetido: true }, 200);
+}
+
+function respostaApagado(tipo: TipoItem, linha: LinhaItem, ator: Pessoa): Response {
+  const nome = tipo === "rfqs" ? "Esta RFQ" : "Esta oportunidade";
+  // Conteúdo apagado só volta para quem pode recuperar; para os demais
+  // vai só o aviso, sem texto nem campos do item.
+  return json(
+    {
+      erro: `${nome} foi apagada por ${linha.apagado_nome ?? "outra pessoa"}. O que você digitou foi mantido.`,
+      apagado: true,
+      ...(PERMISSOES[ator.papel].restaurar ? { atual: itemPublico(tipo, linha, true) } : {}),
+    },
+    410,
+  );
+}
+
+async function alterarItem(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  tipo: TipoItem,
+  id: string,
+): Promise<Response> {
+  if (!PERMISSOES[ator.papel].editar) return erro("Seu papel não edita itens.", 403);
+  const corpo = await lerCorpo(request, tipo === "rfqs" ? LIMITE_CORPO_RFQ : LIMITE_CORPO);
+  if (corpo instanceof Response) return corpo;
+  const versao = corpo.versao;
+  if (typeof versao !== "number" || !Number.isInteger(versao) || versao < 1) {
+    return erro("Edição sem a versão conferida. Atualize a tela e tente de novo.", 400);
+  }
+  const agora = new Date().toISOString();
+  let aviso: string | null = null;
+  let resultado: D1Result;
+  try {
+    if (
+      tipo === "oportunidades" &&
+      Object.keys(corpo).every((campo) => campo === "estagio" || campo === "versao")
+    ) {
+      // Trocar o estágio pela lista grava só o estágio: valor e
+      // probabilidade ficam exatamente como estão no banco.
+      if (!(PIPELINE_STAGES as readonly string[]).includes(corpo.estagio as string)) {
+        return erro("Escolha um estágio válido.", 400);
+      }
+      resultado = await env.DB.prepare(
+        `UPDATE oportunidades SET estagio = ?, versao = versao + 1,
+           atualizado_por = ?, atualizado_em = ?
+         WHERE id = ? AND versao = ? AND apagado_em IS NULL`,
+      )
+        .bind(corpo.estagio, ator.id, agora, id, versao)
+        .run();
+    } else if (tipo === "rfqs") {
+      const dados = validarRfq(corpo);
+      if (dados instanceof Response) return dados;
+      aviso = dados.aviso;
+      resultado = await env.DB.prepare(
+        `UPDATE rfqs SET conta = ?, titulo = ?, referencia = ?, prazo = ?, texto = ?,
+           exclusiva = ?, produtos = ?, versao = versao + 1,
+           atualizado_por = ?, atualizado_em = ?
+         WHERE id = ? AND versao = ? AND apagado_em IS NULL`,
+      )
+        .bind(
+          dados.conta, dados.titulo, dados.referencia, dados.prazo, dados.texto,
+          dados.exclusiva ? 1 : 0, JSON.stringify(dados.produtos),
+          ator.id, agora, id, versao,
+        )
+        .run();
+    } else {
+      const dados = validarOportunidade(corpo);
+      if (dados instanceof Response) return dados;
+      resultado = await env.DB.prepare(
+        `UPDATE oportunidades SET conta = ?, titulo = ?, estagio = ?, valor_brl = ?,
+           probabilidade = ?, exclusiva_frictape = ?, proxima_acao = ?, follow_up = ?,
+           versao = versao + 1, atualizado_por = ?, atualizado_em = ?
+         WHERE id = ? AND versao = ? AND apagado_em IS NULL`,
+      )
+        .bind(
+          dados.conta, dados.titulo, dados.estagio, dados.valorBrl, dados.probabilidade,
+          dados.exclusivaFrictape ? 1 : 0, dados.proximaAcao, dados.followUp,
+          ator.id, agora, id, versao,
+        )
+        .run();
+    }
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  const linha = await buscarItem(env, tipo, id);
+  if (!linha) return erro("Item não encontrado.", 404);
+  if (resultado.meta.changes === 0) {
+    if (linha.apagado_em) return respostaApagado(tipo, linha, ator);
+    // Outra pessoa salvou antes: nada é sobrescrito em silêncio e a tela
+    // recebe a versão atual para mostrar e reaplicar o que foi digitado.
+    return json(
+      {
+        erro: `Outra pessoa alterou este item (${linha.atualizado_nome ?? "equipe"}). Confira a versão atual antes de salvar.`,
+        conflito: true,
+        atual: itemPublico(tipo, linha, true),
+      },
+      409,
+    );
+  }
+  return json({ item: itemPublico(tipo, linha, true), aviso });
+}
+
+async function apagarItem(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  tipo: TipoItem,
+  id: string,
+): Promise<Response> {
+  const permissoes = PERMISSOES[ator.papel];
+  if (permissoes.apagar === "nada") return erro("Seu papel não apaga itens.", 403);
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const versao = corpo.versao;
+  if (typeof versao !== "number" || !Number.isInteger(versao) || versao < 1) {
+    return erro("Exclusão sem a versão conferida. Atualize a tela e tente de novo.", 400);
+  }
+  const atual = await buscarItem(env, tipo, id);
+  if (!atual) return erro("Item não encontrado.", 404);
+  if (atual.apagado_em) return respostaApagado(tipo, atual, ator);
+  if (permissoes.apagar === "proprio" && atual.criado_por !== ator.id) {
+    return erro("Você só apaga o que criou.", 403);
+  }
+  const agora = new Date().toISOString();
+  let resultado: D1Result;
+  try {
+    resultado = await env.DB.prepare(
+      `UPDATE ${tipo} SET apagado_por = ?, apagado_em = ?, versao = versao + 1,
+         atualizado_por = ?, atualizado_em = ?
+       WHERE id = ? AND versao = ? AND apagado_em IS NULL`,
+    )
+      .bind(ator.id, agora, ator.id, agora, id, versao)
+      .run();
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  const linha = await buscarItem(env, tipo, id);
+  if (!linha) return erro("Item não encontrado.", 404);
+  if (resultado.meta.changes === 0) {
+    if (linha.apagado_em) return respostaApagado(tipo, linha, ator);
+    return json(
+      {
+        erro: `Outra pessoa alterou este item (${linha.atualizado_nome ?? "equipe"}). Confira a versão atual antes de apagar.`,
+        conflito: true,
+        atual: itemPublico(tipo, linha, true),
+      },
+      409,
+    );
+  }
+  return json({ item: itemPublico(tipo, linha) });
+}
+
+async function restaurarItem(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  tipo: TipoItem,
+  id: string,
+): Promise<Response> {
+  if (!PERMISSOES[ator.papel].restaurar) {
+    return erro("Só administrador ou diretora recupera item apagado.", 403);
+  }
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const agora = new Date().toISOString();
+  let resultado: D1Result;
+  try {
+    resultado = await env.DB.prepare(
+      `UPDATE ${tipo} SET apagado_por = NULL, apagado_em = NULL, versao = versao + 1,
+         atualizado_por = ?, atualizado_em = ?
+       WHERE id = ? AND apagado_em IS NOT NULL`,
+    )
+      .bind(ator.id, agora, id)
+      .run();
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  const linha = await buscarItem(env, tipo, id, false);
+  if (!linha) return erro("Item não encontrado.", 404);
+  if (resultado.meta.changes === 0) {
+    return erro("Este item não está apagado.", 409);
+  }
+  return json({ item: itemPublico(tipo, linha) });
+}
+
+function decodificarId(bruto: string): string | null {
+  try {
+    return decodeURIComponent(bruto);
+  } catch {
+    return null;
+  }
+}
+
+async function atenderItens(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  tipo: TipoItem,
+  resto: string,
+): Promise<Response> {
+  if (resto === "") {
+    if (request.method === "GET") return listarItens(env, ator, tipo);
+    if (request.method === "POST") return criarItem(request, env, ator, tipo);
+    return erro("Método não permitido.", 405);
+  }
+  const restaurar = resto.match(/^\/([^/]+)\/restaurar$/);
+  if (restaurar) {
+    if (request.method !== "POST") return erro("Método não permitido.", 405);
+    const idRestaurar = decodificarId(restaurar[1]);
+    if (idRestaurar === null) return erro("Endereço inválido.", 400);
+    return restaurarItem(request, env, ator, tipo, idRestaurar);
+  }
+  const item = resto.match(/^\/([^/]+)$/);
+  if (item) {
+    const id = decodificarId(item[1]);
+    if (id === null) return erro("Endereço inválido.", 400);
+    if (request.method === "GET") {
+      const linha = await buscarItem(env, tipo, id);
+      if (!linha) return erro("Item não encontrado.", 404);
+      if (linha.apagado_em && !PERMISSOES[ator.papel].restaurar) {
+        return respostaApagado(tipo, linha, ator);
+      }
+      return json({ item: itemPublico(tipo, linha, true) });
+    }
+    if (request.method === "PATCH") return alterarItem(request, env, ator, tipo, id);
+    if (request.method === "DELETE") return apagarItem(request, env, ator, tipo, id);
+    return erro("Método não permitido.", 405);
+  }
+  return erro("Rota de API não encontrada.", 404);
+}
+
 // --- Rotas -----------------------------------------------------------------
 
 const worker = {
@@ -499,7 +1132,14 @@ async function atender(request: Request, env: Env): Promise<Response> {
       return erro("Só o administrador gerencia pessoas e papéis.", 403);
     }
     if (request.method !== "PATCH") return erro("Método não permitido.", 405);
-    return alterarPessoa(request, env, ator, decodeURIComponent(pessoaMatch[1]));
+    const idPessoa = decodificarId(pessoaMatch[1]);
+    if (idPessoa === null) return erro("Endereço inválido.", 400);
+    return alterarPessoa(request, env, ator, idPessoa);
+  }
+
+  const itens = url.pathname.match(/^\/api\/(rfqs|oportunidades)(\/.*)?$/);
+  if (itens) {
+    return atenderItens(request, env, ator, itens[1] as TipoItem, itens[2] ?? "");
   }
 
   return erro("Rota de API não encontrada.", 404);

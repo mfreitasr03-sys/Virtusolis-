@@ -1,4 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
+import { entrarComo, tokens } from "./tokens";
+
+// RFQ e Pipeline consultam a API ao abrir: entra como administrador fictício.
+test.beforeEach(async ({ page }) => {
+  await entrarComo(page, tokens().admin);
+});
 
 // Arquivos de publicação servidos pelo wrangler (ver playwright.config.ts):
 // endereços atuais valem abrindo direto, recarregando e voltando/avançando.
