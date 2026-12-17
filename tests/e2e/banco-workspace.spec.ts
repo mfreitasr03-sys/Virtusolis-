@@ -699,5 +699,125 @@ for (const width of WIDTHS) {
       await expect(secaoApagados.filter({ hasText: `${prefixo}-60-fim` })).toHaveCount(0);
       await expect(page.locator("article.msg", { hasText: `${prefixo}-60-fim` })).toHaveCount(1);
     });
+
+    // Colega apaga no navegador dele; quem está com o canal aberto confere
+    // ao voltar à tela e pelo botão Atualizar, igual ao servidor.
+    async function cenarioApagarRecentes(
+      page: Page,
+      browser: import("@playwright/test").Browser,
+      request: APIRequestContext,
+      prefixo: string,
+      total: number,
+      apagar: number[],
+    ) {
+      for (let i = 1; i <= total; i++) await semearMensagem(request, "comercial", prefixo, i);
+      await entrarComo(page, tokens().estagiaria);
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      await expect(page.locator("article.msg")).toHaveCount(total);
+      const outro = await browser.newContext();
+      const paginaComercial = await outro.newPage();
+      await paginaComercial.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await entrarComo(paginaComercial, tokens().comercial);
+      await paginaComercial.goto("/workspace", { waitUntil: "networkidle" });
+      for (const i of apagar) {
+        const alvo = paginaComercial.locator("article.msg", { hasText: `${prefixo}-${i}-fim` });
+        await alvo.getByRole("button", { name: "Apagar" }).click();
+        await alvo.getByRole("button", { name: "Confirmar apagar" }).click();
+        await expect(alvo).toHaveCount(0);
+      }
+      const esperado = await marcadoresServidor(request, prefixo);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect.poll(() => marcadoresTela(page, prefixo)).toEqual(esperado);
+      await page.getByRole("button", { name: "Atualizar" }).click();
+      await expect.poll(() => marcadoresTela(page, prefixo)).toEqual(esperado);
+      await outro.close();
+      return esperado;
+    }
+
+    test("colega apaga a mensagem mais recente e ela some ao voltar e ao atualizar", async ({ page, browser, request }) => {
+      await cenarioApagarRecentes(page, browser, request, `recente-${width}`, 3, [3]);
+    });
+
+    test("colega apaga a única mensagem e o canal fica vazio ao voltar e ao atualizar", async ({ page, browser, request }) => {
+      const esperado = await cenarioApagarRecentes(page, browser, request, `unica-${width}`, 1, [1]);
+      expect(esperado).toEqual([]);
+      await expect(page.getByText(/Nenhuma mensagem ou card/)).toBeVisible();
+    });
+
+    test("colega apaga as três mais recentes e elas somem ao voltar e ao atualizar", async ({ page, browser, request }) => {
+      await cenarioApagarRecentes(page, browser, request, `tresrecentes-${width}`, 5, [5, 4, 3]);
+    });
+
+    test("colega apaga o card mais recente e ele some ao voltar e ao atualizar", async ({ page, browser, request }) => {
+      const prefixo = `cardrecente-${width}`;
+      await semearMensagem(request, "comercial", prefixo, 1);
+      const card = await request.post("/api/workspace", {
+        headers: {
+          "cf-access-jwt-assertion": tokens().comercial,
+          origin: "http://127.0.0.1:3100",
+        },
+        data: {
+          chaveEnvio: `${prefixo}-card-${Date.now()}`,
+          canal: "#geral-virtusolis", tipo: "card", origem: "dicas",
+          campos: { tela: "/", dicas: ["dashboard-contas-a-sem-portal"] },
+        },
+      });
+      expect(card.ok()).toBeTruthy();
+      await entrarComo(page, tokens().estagiaria);
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      await expect(page.locator("article.card", { hasText: "Dicas da tela" })).toHaveCount(1);
+      const outro = await browser.newContext();
+      const paginaComercial = await outro.newPage();
+      await paginaComercial.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await entrarComo(paginaComercial, tokens().comercial);
+      await paginaComercial.goto("/workspace", { waitUntil: "networkidle" });
+      const alvo = paginaComercial.locator("article.card", { hasText: "Dicas da tela" });
+      await alvo.getByRole("button", { name: "Apagar" }).click();
+      await alvo.getByRole("button", { name: "Confirmar apagar" }).click();
+      await expect(alvo).toHaveCount(0);
+      const esperado = await marcadoresServidor(request, prefixo);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(page.locator("article.card", { hasText: "Dicas da tela" })).toHaveCount(0);
+      await expect.poll(() => marcadoresTela(page, prefixo)).toEqual(esperado);
+      await page.getByRole("button", { name: "Atualizar" }).click();
+      await expect(page.locator("article.card", { hasText: "Dicas da tela" })).toHaveCount(0);
+      await expect.poll(() => marcadoresTela(page, prefixo)).toEqual(esperado);
+      await outro.close();
+    });
+
+    test("envio meu com atualização antiga em andamento não some nem pisca", async ({ page, request }) => {
+      const prefixo = `envioantiga-${width}`;
+      await semearMensagem(request, "diretora", prefixo, 1);
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      await expect(page.locator("article.msg")).toHaveCount(1);
+      let liberar!: () => void;
+      const espera = new Promise<void>((resolve) => { liberar = resolve; });
+      let segurar = true;
+      await page.route("**/api/workspace?*", async (route) => {
+        if (segurar) {
+          segurar = false;
+          const resposta = await route.fetch();
+          await espera;
+          await route.fulfill({ response: resposta });
+          return;
+        }
+        await route.continue();
+      });
+      await page.getByRole("button", { name: "Atualizar" }).click();
+      await page.getByLabel(/Mensagem em/).fill(`${prefixo}-2-fim`);
+      await page.getByRole("button", { name: "Enviar no canal" }).click();
+      await expect(page.getByText(/Mensagem gravada/)).toBeVisible();
+      const minha = page.locator("article.msg", { hasText: `${prefixo}-2-fim` });
+      await expect(minha).toHaveCount(1);
+      liberar();
+      // A resposta antiga chega depois: a mensagem fica, sem piscar.
+      for (let i = 0; i < 10; i++) {
+        await page.waitForTimeout(100);
+        await expect(minha).toHaveCount(1);
+      }
+      expect(await marcadoresTela(page, prefixo))
+        .toEqual(await marcadoresServidor(request, prefixo));
+    });
   });
 }

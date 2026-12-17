@@ -99,17 +99,13 @@ export default function WorkspacePage() {
         const temMais = corpo.temMais;
         const proximoCursor = corpo.proximoCursor;
         const recebidos = new Set(corpo.itens.map((item) => item.id));
-        const maiorRecebido = corpo.itens.reduce(
-          (maior, item) => Math.max(maior, item.seq),
-          0,
-        );
-        // Mantém o que a resposta não cobre: trecho antigo já carregado e
-        // item incluído localmente depois que a busca saiu (seq maior que
-        // tudo o que ela viu). O resto que sumiu foi apagado.
+        // Mantém só o trecho antigo já carregado, abaixo do que a resposta
+        // cobre. Item que o servidor não devolveu dentro do trecho foi
+        // apagado, inclusive o mais recente. Item incluído localmente não
+        // precisa de proteção aqui: enviar e recuperar chamam carregar
+        // logo depois, e a geração descarta a resposta antiga.
         const mantidos = (atual?.itens ?? []).filter(
-          (item) =>
-            !recebidos.has(item.id) &&
-            ((desde !== null && item.seq < desde) || item.seq > maiorRecebido),
+          (item) => !recebidos.has(item.id) && desde !== null && item.seq < desde,
         );
         const itens = ordenarItens([...corpo.itens, ...mantidos]);
         // Limite novo só da resposta: sem mais antigos, cobre o canal todo;
