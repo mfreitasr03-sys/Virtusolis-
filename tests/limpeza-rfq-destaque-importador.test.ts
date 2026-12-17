@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { useLocalState } from "../src/components/localStore";
+import { LOCAL_KEYS, useLocalState, type LocalDataKey } from "../src/components/localStore";
 import { useFeaturedRfqOpen } from "../src/components/useFeaturedRfqOpen";
 import {
   FEATURED_RFQ,
@@ -35,7 +35,7 @@ describe("remoção de acentos unificada", () => {
 });
 
 describe("useLocalState grava antes de confirmar", () => {
-  function captureSetter(key: string) {
+  function captureSetter(key: LocalDataKey) {
     let setter: ((next: string[]) => boolean) | null = null;
     function Probe() {
       const [, setValue] = useLocalState<string[]>(key, []);
@@ -73,7 +73,7 @@ describe("useLocalState grava antes de confirmar", () => {
   }
 
   it("gravação que falha retorna false e não dispara evento", () => {
-    const setter = captureSetter("gravacao-falha");
+    const setter = captureSetter(LOCAL_KEYS.rfqs);
     const fake = withWindow({
       getItem: () => null,
       setItem: () => { throw new Error("quota"); },
@@ -87,7 +87,7 @@ describe("useLocalState grava antes de confirmar", () => {
   });
 
   it("gravação que funciona retorna true, grava e dispara evento", () => {
-    const setter = captureSetter("gravacao-ok");
+    const setter = captureSetter(LOCAL_KEYS.pipeline);
     const stored = new Map<string, string>();
     const fake = withWindow({
       getItem: () => null,
@@ -95,8 +95,8 @@ describe("useLocalState grava antes de confirmar", () => {
     });
     try {
       expect(setter(["x"])).toBe(true);
-      expect(stored.get("virtusolis:gravacao-ok")).toBe('["x"]');
-      expect(fake.events).toEqual(["virtusolis:gravacao-ok"]);
+      expect(stored.get("virtusolis:pipeline")).toBe('["x"]');
+      expect(fake.events).toEqual(["virtusolis:pipeline"]);
     } finally {
       fake.restore();
     }

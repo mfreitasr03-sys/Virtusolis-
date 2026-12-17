@@ -6,7 +6,7 @@ import {
   parseValueInput,
 } from "../src/domain/rules";
 import { hasMarginLeak } from "../src/domain/translator";
-import { loadLocal, saveLocal } from "../src/components/localStore";
+import { LOCAL_KEYS, loadLocal, saveLocal } from "../src/components/localStore";
 import { createSubmitGuard } from "../src/components/submitGuard";
 
 describe("probabilidade e valor digitados", () => {
@@ -115,9 +115,9 @@ describe("persistência retorna sucesso ou falha", () => {
       getItem: () => { throw new Error("denied"); },
       setItem: () => { throw new Error("quota"); },
     };
-    expect(saveLocal("k", { a: 1 }, okStorage)).toBe(true);
-    expect(saveLocal("k", { a: 1 }, brokenStorage)).toBe(false);
-    expect(loadLocal("k", "fallback", brokenStorage)).toBe("fallback");
+    expect(saveLocal(LOCAL_KEYS.pipeline, { a: 1 }, okStorage)).toBe(true);
+    expect(saveLocal(LOCAL_KEYS.pipeline, { a: 1 }, brokenStorage)).toBe(false);
+    expect(loadLocal(LOCAL_KEYS.pipeline, "fallback", brokenStorage)).toBe("fallback");
   });
 });
 
@@ -141,8 +141,8 @@ describe("getter de window.localStorage lançando não quebra leitura/gravação
       }),
     });
     try {
-      expect(loadLocal("k", "fallback")).toBe("fallback");
-      expect(saveLocal("k", { a: 1 })).toBe(false);
+      expect(loadLocal(LOCAL_KEYS.pipeline, "fallback")).toBe("fallback");
+      expect(saveLocal(LOCAL_KEYS.pipeline, { a: 1 })).toBe(false);
     } finally {
       if (original) Object.defineProperty(globalThis, "window", original);
       else delete (globalThis as Record<string, unknown>).window;
