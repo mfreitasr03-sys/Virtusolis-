@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: "tests/e2e",
   timeout: 120_000,
   workers: 1,
-  reporter: "list",
+  reporter: process.env.CI ? "github" : "list",
   use: {
     baseURL: "http://127.0.0.1:3100",
     launchOptions: {
