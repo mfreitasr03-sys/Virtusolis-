@@ -37,6 +37,9 @@ for (const width of WIDTHS) {
         .locator("article.card", { hasText: `Iluminação compartilhada ${width}` })
         .getByRole("button", { name: "Editar" })
         .click();
+      await expect(paginaDiretora.getByLabel("Título da RFQ")).toHaveValue(
+        `Iluminação compartilhada ${width}`,
+      );
       await paginaDiretora.getByLabel("Título da RFQ").fill(`Iluminação revisada pela diretora ${width}`);
       await paginaDiretora.getByRole("button", { name: "Salvar alterações" }).click();
       await expect(paginaDiretora.getByText(/RFQ salva e compartilhada/)).toBeVisible();
