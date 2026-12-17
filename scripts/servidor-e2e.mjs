@@ -44,6 +44,8 @@ writeFileSync(
   JSON.stringify({
     admin: token("admin@exemplo.test"),
     semCadastro: token("sem-cadastro@exemplo.test"),
+    naoAdmin1280: token("nao-admin-1280@exemplo.test"),
+    naoAdmin390: token("nao-admin-390@exemplo.test"),
   }),
 );
 

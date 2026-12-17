@@ -378,6 +378,18 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   geração falha com base real presente) continua valendo até lá. RFQ,
   Pipeline, Workspace, backup e Radar seguem como hoje, com dados no
   navegador; se a API estiver fora do ar, a tela avisa e mantém as telas.
+- **Publicação sem terminal** (painel da Cloudflare ligado ao GitHub):
+  comando único `npm run deploy`, que aplica as migrations no D1 real
+  pelo binding `DB` (`wrangler d1 migrations apply DB --remote`) e só
+  depois publica (`wrangler deploy`, que roda a geração segura); se a
+  migration falhar, nada é publicado. No painel, o comando de build fica
+  vazio. Conferido na documentação oficial (2026-12-17): o token de
+  build que a Cloudflare gera para o Workers Builds **não inclui D1**
+  (Account Settings read, Workers Scripts/KV/R2 edit, Workers Routes
+  edit, User Details/Memberships read), então Marlon adiciona
+  **Account > D1 > Edit** a esse token em My Profile > API Tokens antes
+  da primeira publicação; sem isso a migration falha e a publicação não
+  acontece.
 
 ## 15. Decisões pendentes de Marlon (não travam o scaffold)
 

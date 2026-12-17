@@ -44,7 +44,13 @@ guarda pessoas e papéis no D1 (`migrations/`). Localmente, o teste de
 navegador sobe D1 local e token assinado por chave gerada na hora
 (`scripts/servidor-e2e.mjs`), sem conta. Nenhum e-mail ou nome da equipe
 entra no repositório: o primeiro administrador e a configuração do Access
-são secrets preenchidos na Cloudflare.
+são secrets preenchidos na Cloudflare. Publicação pelo painel da
+Cloudflare ligado ao GitHub, sem terminal: comando de publicação
+`npm run deploy` (aplica as migrations no D1 real pelo binding `DB` e só
+depois publica; se a migration falhar, não publica) e comando de build
+vazio, porque a geração segura roda na publicação. O token de build que
+a Cloudflare gera não inclui D1: em My Profile > API Tokens, adicionar
+Account > D1 > Edit a esse token antes da primeira publicação.
 
 Verificação: `npm run check` e `npm run test:e2e` (o teste de navegador
 roda sobre os arquivos de publicação servidos pelo wrangler).

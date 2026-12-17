@@ -13,7 +13,7 @@ import worker from "../worker/index";
 
 const EQUIPE = "equipe-exemplo.cloudflareaccess.com";
 const AUD = "aud-exemplo";
-const URL_CHAVES = "https://chaves.exemplo.test/certs";
+const URL_CHAVES = "http://127.0.0.1:3101/certs";
 
 function gerarChave(kid: string) {
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -49,9 +49,9 @@ function tokenPara(chave: Chave, email: string, extra: Record<string, unknown> =
 }
 
 /** Adaptador mínimo da interface D1 sobre SQLite local, para teste. */
-function bancoLocal() {
+function bancoLocal(comMigration = true) {
   const banco = new DatabaseSync(":memory:");
-  banco.exec(readFileSync("migrations/0001_pessoas.sql", "utf8"));
+  if (comMigration) banco.exec(readFileSync("migrations/0001_pessoas.sql", "utf8"));
   return {
     banco,
     prepare(sql: string) {
@@ -357,6 +357,99 @@ describe("identidade, papéis e banco", () => {
     const resposta = await pedir(`/api/nao-existe-${randomUUID()}`, { token: tokenAdmin() });
     expect(resposta.status).toBe(404);
     expect(resposta.corpo).toHaveProperty("erro");
+  });
+
+  it("e-mail repetido é o único erro de banco com esse aviso", async () => {
+    await cadastrar("repetido@exemplo.test", "comercial");
+    const criar = await pedir("/api/pessoas", {
+      metodo: "POST",
+      token: tokenAdmin(),
+      corpo: { nome: "Outra", email: "REPETIDO@exemplo.test", papel: "processos" },
+    });
+    expect(criar.status).toBe(409);
+    expect(criar.corpo).toMatchObject({ erro: "Já existe uma pessoa com esse e-mail." });
+    const outra = await cadastrar("outra@exemplo.test", "processos");
+    const alterar = await pedir(`/api/pessoas/${outra.id}`, {
+      metodo: "PATCH",
+      token: tokenAdmin(),
+      corpo: { email: "repetido@exemplo.test" },
+    });
+    expect(alterar.status).toBe(409);
+    expect(alterar.corpo).toMatchObject({ erro: "Já existe uma pessoa com esse e-mail." });
+  });
+
+  it("falha do banco que não é e-mail repetido responde genérico, sem detalhe interno", async () => {
+    await pedir("/api/eu", { token: tokenAdmin() });
+    banco.banco.exec(
+      `CREATE TRIGGER falha_exemplo BEFORE INSERT ON pessoas
+       WHEN NEW.nome = 'Falha Exemplo'
+       BEGIN SELECT RAISE(ABORT, 'limite diario secreto@exemplo.test'); END;
+       CREATE TRIGGER falha_exemplo_update BEFORE UPDATE ON pessoas
+       WHEN NEW.nome = 'Falha Exemplo'
+       BEGIN SELECT RAISE(ABORT, 'limite diario secreto@exemplo.test'); END;`,
+    );
+    const criar = await pedir("/api/pessoas", {
+      metodo: "POST",
+      token: tokenAdmin(),
+      corpo: { nome: "Falha Exemplo", email: "falha@exemplo.test", papel: "comercial" },
+    });
+    expect(criar.status).toBe(500);
+    expect(JSON.stringify(criar.corpo)).not.toContain("limite");
+    expect(JSON.stringify(criar.corpo)).not.toContain("secreto@exemplo.test");
+    expect(criar.corpo).not.toMatchObject({ erro: "Já existe uma pessoa com esse e-mail." });
+    const pessoa = await cadastrar("alvo@exemplo.test", "comercial");
+    const alterar = await pedir(`/api/pessoas/${pessoa.id}`, {
+      metodo: "PATCH",
+      token: tokenAdmin(),
+      corpo: { nome: "Falha Exemplo" },
+    });
+    expect(alterar.status).toBe(500);
+    expect(JSON.stringify(alterar.corpo)).not.toContain("limite");
+    expect(JSON.stringify(alterar.corpo)).not.toContain("secreto@exemplo.test");
+  });
+
+  it("tabela inexistente e endereço malformado respondem erro em JSON, sem detalhe interno", async () => {
+    const semTabela = { ...env, DB: bancoLocal(false) };
+    const pessoas = await pedir("/api/pessoas", { token: tokenAdmin() }, semTabela);
+    expect(pessoas.status).toBe(500);
+    expect(pessoas.corpo).toHaveProperty("erro");
+    expect(JSON.stringify(pessoas.corpo)).not.toContain("no such table");
+    const eu = await pedir("/api/eu", { token: tokenAdmin() }, semTabela);
+    expect(eu.status).toBe(500);
+    expect(eu.corpo).toHaveProperty("erro");
+
+    const malformado = await pedir("/api/pessoas/%E0%A4%A", {
+      metodo: "PATCH",
+      token: tokenAdmin(),
+      corpo: { ativo: false },
+    });
+    expect(malformado.status).toBeGreaterThanOrEqual(400);
+    expect(malformado.corpo).toHaveProperty("erro");
+    expect(JSON.stringify(malformado.corpo)).not.toContain("URI");
+  });
+
+  it("ACCESS_CERTS_URL fora do endereço local nega tudo como configuração inválida", async () => {
+    for (const url of [
+      "https://chaves.exemplo.test/certs",
+      "http://192.168.0.10:3101/certs",
+      "http://localhost.exemplo.test/certs",
+      "nao-e-endereco",
+    ]) {
+      const ambiente = { ...env, ACCESS_CERTS_URL: url };
+      const eu = await pedir("/api/eu", { token: tokenAdmin() }, ambiente);
+      expect(JSON.stringify(eu.corpo)).toContain("Configuração inválida");
+      const pessoas = await pedir("/api/pessoas", { token: tokenAdmin() }, ambiente);
+      expect(pessoas.status).toBe(503);
+      expect(JSON.stringify(pessoas.corpo)).toContain("Configuração inválida");
+    }
+    for (const url of ["http://localhost:3101/certs", "http://127.0.0.1:3101/certs"]) {
+      const eu = await pedir(
+        "/api/eu",
+        { token: tokenAdmin() },
+        { ...env, ACCESS_CERTS_URL: `${url}?caso=${randomUUID()}` },
+      );
+      expect(eu.corpo).toMatchObject({ estado: "ok" });
+    }
   });
 
   it("alteração guarda quem alterou e quando", async () => {

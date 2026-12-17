@@ -15,7 +15,9 @@
     "prepare-data": "node --no-warnings scripts/prepare-data.mjs local",
     "predev": "npm run prepare-data",
     "prebuild": "npm run prepare-data",
-    "build:publicacao": "node scripts/build-publicacao.mjs"
+    "build:publicacao": "node scripts/build-publicacao.mjs",
+    "db:migrations:apply": "wrangler d1 migrations apply DB --remote",
+    "deploy": "npm run db:migrations:apply && wrangler deploy"
   },
   "dependencies": {
     "next": "^16.5.2",

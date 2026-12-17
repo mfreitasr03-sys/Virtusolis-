@@ -101,6 +101,39 @@ function configFaltando(env: Env): string[] {
   return faltando;
 }
 
+/**
+ * ACCESS_CERTS_URL só existe para o teste local apontar a chave gerada na
+ * hora. Fora do endereço local é configuração inválida e nega tudo: na
+ * versão publicada as chaves vêm sempre do endereço da equipe no Access.
+ */
+function certsUrlInvalida(env: Env): boolean {
+  if (!env.ACCESS_CERTS_URL) return false;
+  try {
+    const host = new URL(env.ACCESS_CERTS_URL).hostname;
+    return host !== "127.0.0.1" && host !== "localhost";
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Só e-mail repetido tem aviso próprio. Qualquer outra falha (limite do
+ * banco, tabela inexistente, exceção) responde genérico em JSON, sem
+ * detalhe interno, e-mail ou token.
+ */
+function erroDoBanco(problema: unknown): Response {
+  let mensagem = "";
+  let atual: unknown = problema;
+  while (atual instanceof Error) {
+    mensagem += ` ${atual.message}`;
+    atual = atual.cause;
+  }
+  if (/unique constraint failed: pessoas\.email/i.test(mensagem)) {
+    return erro("Já existe uma pessoa com esse e-mail.", 409);
+  }
+  return erro("Não foi possível concluir por uma falha no servidor. Nada foi alterado.", 500);
+}
+
 // --- Token do Access -------------------------------------------------------
 
 interface ChavePublica {
@@ -338,8 +371,8 @@ async function criarPessoa(request: Request, env: Env, ator: Pessoa): Promise<Re
     )
       .bind(pessoa.id, pessoa.email, pessoa.nome, pessoa.papel, agora, agora, ator.id)
       .run();
-  } catch {
-    return erro("Já existe uma pessoa com esse e-mail.", 409);
+  } catch (problema) {
+    return erroDoBanco(problema);
   }
   return json(pessoaPublica(pessoa), 201);
 }
@@ -379,8 +412,8 @@ async function alterarPessoa(
     )
       .bind(nome, email, papel, ativo, agora, ator.id, id, papel, ativo)
       .run();
-  } catch {
-    return erro("Já existe uma pessoa com esse e-mail.", 409);
+  } catch (problema) {
+    return erroDoBanco(problema);
   }
   if (resultado.meta.changes === 0) {
     return erro("Não é possível ficar sem administrador ativo.", 409);
@@ -395,66 +428,81 @@ async function alterarPessoa(
 
 const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    if (!url.pathname.startsWith("/api/")) {
-      return erro("Rota não encontrada.", 404);
+    try {
+      return await atender(request, env);
+    } catch {
+      // Qualquer exceção vira aviso claro em JSON, sem detalhe interno.
+      return erro("Não foi possível concluir por uma falha no servidor. Nada foi alterado.", 500);
     }
-    const faltando = configFaltando(env);
-    if (faltando.length > 0) {
-      const aviso = `Configuração incompleta no servidor (falta: ${faltando.join(", ")}). Acesso negado.`;
-      // /api/eu é a pergunta "quem sou eu" da tela: responde o estado para
-      // a tela avisar sem quebrar; nenhuma outra rota libera nada.
-      if (url.pathname === "/api/eu" && request.method === "GET") {
-        return json({ estado: "configuracao-faltando", aviso });
-      }
-      return erro(aviso, 503);
-    }
-
-    if (url.pathname === "/api/eu") {
-      if (request.method !== "GET") return erro("Método não permitido.", 405);
-      const resultado = await acesso(request, env);
-      if (resultado.estado !== "ok") {
-        return json({
-          estado: resultado.estado,
-          aviso: AVISOS[resultado.estado],
-          ...("email" in resultado ? { email: resultado.email } : {}),
-        });
-      }
-      return json({ estado: "ok", pessoa: pessoaPublica(resultado.pessoa) });
-    }
-
-    const resultado = await acesso(request, env);
-    if (resultado.estado === "sem-identidade") return erro(AVISOS["sem-identidade"], 401);
-    if (resultado.estado !== "ok") return erro(AVISOS[resultado.estado], 403);
-    const ator = resultado.pessoa;
-
-    if (url.pathname === "/api/pessoas") {
-      if (!PERMISSOES[ator.papel].gerenciarPessoas) {
-        return erro("Só o administrador gerencia pessoas e papéis.", 403);
-      }
-      if (request.method === "GET") {
-        const { results } = await env.DB.prepare(
-          "SELECT * FROM pessoas ORDER BY nome COLLATE NOCASE",
-        )
-          .bind()
-          .all<Pessoa>();
-        return json({ pessoas: results.map(pessoaPublica) });
-      }
-      if (request.method === "POST") return criarPessoa(request, env, ator);
-      return erro("Método não permitido.", 405);
-    }
-
-    const pessoaMatch = url.pathname.match(/^\/api\/pessoas\/([^/]+)$/);
-    if (pessoaMatch) {
-      if (!PERMISSOES[ator.papel].gerenciarPessoas) {
-        return erro("Só o administrador gerencia pessoas e papéis.", 403);
-      }
-      if (request.method !== "PATCH") return erro("Método não permitido.", 405);
-      return alterarPessoa(request, env, ator, decodeURIComponent(pessoaMatch[1]));
-    }
-
-    return erro("Rota de API não encontrada.", 404);
   },
 };
+
+async function atender(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith("/api/")) {
+    return erro("Rota não encontrada.", 404);
+  }
+  const faltando = configFaltando(env);
+  if (faltando.length > 0 || certsUrlInvalida(env)) {
+    const aviso =
+      faltando.length > 0
+        ? `Configuração incompleta no servidor (falta: ${faltando.join(", ")}). Acesso negado.`
+        : "Configuração inválida no servidor (ACCESS_CERTS_URL só pode apontar para endereço local). Acesso negado.";
+    // /api/eu é a pergunta "quem sou eu" da tela: responde o estado para
+    // a tela avisar sem quebrar; nenhuma outra rota libera nada.
+    if (url.pathname === "/api/eu" && request.method === "GET") {
+      return json({
+        estado: faltando.length > 0 ? "configuracao-faltando" : "configuracao-invalida",
+        aviso,
+      });
+    }
+    return erro(aviso, 503);
+  }
+
+  if (url.pathname === "/api/eu") {
+    if (request.method !== "GET") return erro("Método não permitido.", 405);
+    const resultado = await acesso(request, env);
+    if (resultado.estado !== "ok") {
+      return json({
+        estado: resultado.estado,
+        aviso: AVISOS[resultado.estado],
+        ...("email" in resultado ? { email: resultado.email } : {}),
+      });
+    }
+    return json({ estado: "ok", pessoa: pessoaPublica(resultado.pessoa) });
+  }
+
+  const resultado = await acesso(request, env);
+  if (resultado.estado === "sem-identidade") return erro(AVISOS["sem-identidade"], 401);
+  if (resultado.estado !== "ok") return erro(AVISOS[resultado.estado], 403);
+  const ator = resultado.pessoa;
+
+  if (url.pathname === "/api/pessoas") {
+    if (!PERMISSOES[ator.papel].gerenciarPessoas) {
+      return erro("Só o administrador gerencia pessoas e papéis.", 403);
+    }
+    if (request.method === "GET") {
+      const { results } = await env.DB.prepare(
+        "SELECT * FROM pessoas ORDER BY nome COLLATE NOCASE",
+      )
+        .bind()
+        .all<Pessoa>();
+      return json({ pessoas: results.map(pessoaPublica) });
+    }
+    if (request.method === "POST") return criarPessoa(request, env, ator);
+    return erro("Método não permitido.", 405);
+  }
+
+  const pessoaMatch = url.pathname.match(/^\/api\/pessoas\/([^/]+)$/);
+  if (pessoaMatch) {
+    if (!PERMISSOES[ator.papel].gerenciarPessoas) {
+      return erro("Só o administrador gerencia pessoas e papéis.", 403);
+    }
+    if (request.method !== "PATCH") return erro("Método não permitido.", 405);
+    return alterarPessoa(request, env, ator, decodeURIComponent(pessoaMatch[1]));
+  }
+
+  return erro("Rota de API não encontrada.", 404);
+}
 
 export default worker;
