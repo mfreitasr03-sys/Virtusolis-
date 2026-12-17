@@ -3,6 +3,9 @@ node_modules/
 out-local/
 out-publicacao/
 .wrangler/
+.dev.vars
+.dev.vars.*
+tests/e2e/.identidade-e2e.json
 .env
 .env.*
 !.env.example
@@ -32,3 +35,6 @@ virtusolis-backup-*.json
 # Artefatos do Playwright
 test-results/
 playwright-report/
+
+# Migrations do D1 são código, não dado.
+!/migrations/*.sql

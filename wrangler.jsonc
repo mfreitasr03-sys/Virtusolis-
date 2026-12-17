@@ -1,7 +1,9 @@
 {
-  // Worker só de arquivos estáticos (sem código de Worker nesta etapa).
-  // Nenhum token, conta ou segredo neste arquivo.
+  // Worker pequeno de API (/api/*) + arquivos estáticos das telas.
+  // Nenhum token, conta ou segredo neste arquivo: ACCESS_TEAM_DOMAIN,
+  // ACCESS_AUD e PRIMEIRO_ADMIN_EMAIL são secrets na Cloudflare.
   "name": "virtusolis-ai-hub",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-12-17",
   // Endereços públicos desligados até o login (Cloudflare Access) existir.
   "workers_dev": false,
@@ -12,8 +14,20 @@
     // /radar/ redireciona para /radar mantendo a query; /radar serve
     // radar.html. Endereço inexistente mostra a página de erro (404.html).
     "html_handling": "drop-trailing-slash",
-    "not_found_handling": "404-page"
+    "not_found_handling": "404-page",
+    // Só /api/* passa pelo Worker; o resto é arquivo pronto.
+    "run_worker_first": ["/api/*"]
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "virtusolis",
+      // Preencher com o id real ao criar o D1 na Cloudflare. Localmente o
+      // wrangler usa um banco local e este valor não é usado.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
   "build": {
     // Antes de qualquer envio, a geração segura roda de novo: apaga a
     // pasta antiga, falha se a base real existir e confere o resultado.

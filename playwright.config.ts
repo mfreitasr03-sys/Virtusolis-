@@ -4,18 +4,25 @@ export default defineConfig({
   testDir: "tests/e2e",
   timeout: 120_000,
   workers: 1,
-  reporter: "list",
+  reporter: process.env.CI ? "github" : "list",
   use: {
     baseURL: "http://127.0.0.1:3100",
-    launchOptions: process.env.PLAYWRIGHT_EXECUTABLE_PATH
-      ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
-      : {},
+    launchOptions: {
+      // O servidor de teste é local: nunca passar por proxy do ambiente.
+      args: ["--no-proxy-server"],
+      ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
+        ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
+        : {}),
+    },
   },
   webServer: {
     // O teste de navegador roda sobre os arquivos de publicação servidos
-    // pelo wrangler, os mesmos que serão publicados.
-    command: "npx wrangler dev --port 3100 --ip 127.0.0.1",
-    url: "http://127.0.0.1:3100",
+    // pelo wrangler, os mesmos que serão publicados, com D1 local e
+    // token assinado por chave gerada na hora (servidor-e2e.mjs).
+    command: "node scripts/servidor-e2e.mjs",
+    // Porta, não URL: a conferência por URL pode ser respondida por um
+    // proxy do ambiente antes de o servidor subir.
+    port: 3100,
     reuseExistingServer: !process.env.CI,
     timeout: 240_000,
   },

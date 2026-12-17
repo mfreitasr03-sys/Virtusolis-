@@ -111,7 +111,7 @@ primeira.
 | App | **Next.js + TypeScript** (App Router), site inteiro estático (`output: "export"`) | Arquivos prontos servidos pela Cloudflare (plano gratuito, decisão de Marlon 2026-12-17); mobile-first | Sem página montada no servidor: o que depende de data ou endereço é calculado no navegador |
 | UI | CSS próprio com tokens da identidade | Controle total, sem dependência de design system | Componentes construídos à mão |
 | Dados (agora) | Seed local validada, preparada na geração em dois arquivos: números do Dashboard e base do Radar | Roda sem conta, sem gasto, sem credencial; nome de contato só nos arquivos do Radar | Sem multiusuário real nem escrita compartilhada |
-| Dados (depois) | **PostgreSQL/Supabase** atrás da mesma porta de repositório | Padrão de Marlon; RLS, migrations, backup | Só com provisionamento aprovado (gate de gasto/conta) |
+| Dados compartilhados | **Cloudflare D1** (plano gratuito, decisão de Marlon 2026-12-17) atrás do Worker de API | 6 pessoas, mesmo endereço, sem servidor próprio | Migração em etapas: (1) identidade/papéis/banco, (2) RFQs e Pipeline, (3) Workspace, (4) backup, (5) base do Radar |
 | IA (Etapa 2, planejado) | Porta `LlmProvider` a criar; hoje análise determinística sem IA | Troca de provedor sem reescrever módulo | Qualidade depende de provedor/chave aprovados |
 | Testes | Vitest (regras/domínio) + typecheck + build | Rápido, roda local e em CI futura | E2E de navegador entra quando houver fluxo crítico |
 | Qualidade | ESLint + TypeScript estrito | Pega erro antes da tela | Configuração inicial |
@@ -343,11 +343,59 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   de RFQ com IA, quando vier, será um Worker pequeno separado, não uma
   rota do Next.
 
+### Identidade, papéis e banco (etapa 1 de 5, ainda não publicado)
+
+- Decisão de Marlon (2026-12-17): o sistema será usado por **6 pessoas**,
+  os dados passam a ser compartilhados no **Cloudflare D1** (gratuito) e
+  não há dado real para migrar. Ordem, uma PR por vez: (1) identidade,
+  papéis e banco; (2) RFQs e Pipeline; (3) Workspace; (4) backup;
+  (5) base do Radar pelo banco.
+- Um **Worker pequeno atende só `/api/*`** no mesmo endereço
+  (`run_worker_first`); as telas continuam arquivos prontos. A identidade
+  vem do **Cloudflare Access**: o Worker valida assinatura (só RS256),
+  emissor, destino e validade do token, com troca periódica das chaves
+  públicas; e-mail enviado pelo navegador nunca é identidade e não há
+  atalho de identidade no código (teste local gera chave, assina o token
+  e aponta a configuração local para ela).
+- O D1 guarda **pessoas e papéis** (`migrations/0001_pessoas.sql`): id
+  interno fixo para autoria futura, e-mail de login único sem diferenciar
+  maiúsculas (administrador corrige sem trocar o id), papel, ativo e
+  quem alterou/quando. Papéis: administrador (tudo, inclusive pessoas e
+  papéis, só ele), diretora (margem e contatos, apaga/restaura tudo),
+  comercial (margem e contatos, apaga só o seu), procurement (contatos,
+  sem margem), processos (sem contatos nem margem) e estagiária (sem
+  contatos, margem nem apagar). Permissão é verificada no servidor.
+- Quem entra no login sem cadastro, ou desativado, vê só o aviso;
+  desativar corta na próxima ação. Nunca ficar sem administrador ativo é
+  regra da própria gravação no banco. O primeiro administrador só nasce
+  da configuração (`PRIMEIRO_ADMIN_EMAIL`) se não houver administrador
+  ativo; `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` e esse e-mail são **secrets
+  na Cloudflare**, nunca no repositório, e faltando algum a API nega tudo
+  com aviso claro. `workers_dev` e prévias continuam desligados.
+- **Base real do Radar só entra depois da etapa (5)**: hoje os arquivos
+  do Radar chegam a qualquer pessoa que passe pelo login, inclusive quem
+  não pode ver contatos, então a trava da publicação (só base sintética,
+  geração falha com base real presente) continua valendo até lá. RFQ,
+  Pipeline, Workspace, backup e Radar seguem como hoje, com dados no
+  navegador; se a API estiver fora do ar, a tela avisa e mantém as telas.
+- **Publicação sem terminal** (painel da Cloudflare ligado ao GitHub):
+  comando único `npm run deploy`, que aplica as migrations no D1 real
+  pelo binding `DB` (`wrangler d1 migrations apply DB --remote`) e só
+  depois publica (`wrangler deploy`, que roda a geração segura); se a
+  migration falhar, nada é publicado. No painel, o comando de build fica
+  vazio. Conferido na documentação oficial (2026-12-17): o token de
+  build que a Cloudflare gera para o Workers Builds **não inclui D1**
+  (Account Settings read, Workers Scripts/KV/R2 edit, Workers Routes
+  edit, User Details/Memberships read), então Marlon adiciona
+  **Account > D1 > Edit** a esse token em My Profile > API Tokens antes
+  da primeira publicação; sem isso a migration falha e a publicação não
+  acontece.
+
 ## 15. Decisões pendentes de Marlon (não travam o scaffold)
 
-1. Banco/autenticação: provisionar Supabase agora ou só após validação?
+1. Banco/autenticação: decidido em 2026-12-17 (Cloudflare D1 + Access); falta criar conta, banco, login e secrets.
 2. Provedor de IA da Etapa 2 e teto de custo mensal aceitável.
-3. Quem além de Marlon usaria o sistema na Virtusolis (papéis/permissões)?
+3. Papéis/permissões: definidos em 2026-12-17 para 6 pessoas (ver identidade, papéis e banco).
 4. Contato órfão Bravante Offshore: criar conta, anexar a outra ou remover?
 5. Portal piloto da Etapa 3, quando chegar a hora.
 6. Domínio e login (Cloudflare Access): hospedagem decidida por Marlon em
@@ -363,11 +411,13 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   no Dashboard; base real só local e seed
   sintética no repositório; RFQ Petrobras 7004707427 de fonte pública.
   Sistema inteiro gerado como site estático e configuração da Cloudflare
-  pronta (Worker de arquivos estáticos, endereços públicos desligados);
-  nada publicado ainda.
+  pronta (Worker de arquivos estáticos + API `/api/*` de identidade,
+  papéis e pessoas no D1, endereços públicos desligados); nada publicado
+  ainda e nenhum dado compartilhado ainda fora de pessoas/papéis.
 - **DEMO/assistivo**: análise determinística de RFQ e do guia, personas do
   Workspace. Pipeline nasce vazio, sem valor de exemplo tratado como real.
 - **Planejado, não existe**: IA embarcada e `LlmProvider`, `Clock`,
   `AuditLog`/log de auditoria, casos de uso em `src/modules`, playbooks
-  versionados, banco/autenticação, Caçador de portal, envio real,
+  versionados, dados compartilhados de RFQ/Pipeline/Workspace/backup/Radar
+  (etapas 2 a 5), Caçador de portal, envio real,
   abordagem de pessoas, deploy e cobrança.
