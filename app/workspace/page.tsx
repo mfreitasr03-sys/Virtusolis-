@@ -15,6 +15,11 @@ import { createSubmitGuard } from "../../src/components/submitGuard";
 interface PaginaCanal {
   itens: WorkspaceBanco[];
   apagados: WorkspaceBanco[];
+  // Menor seq do trecho que o servidor já confirmou inteiro daí para cima
+  // (1 quando cobre o canal todo). Item incluído localmente nunca muda
+  // este limite: só resposta do servidor muda. Null = sem trecho
+  // confirmado (canal vazio ou primeira carga com falha).
+  limiteConfirmado: number | null;
   temMais: boolean;
   proximoCursor: number | null;
   apagadosTemMais: boolean;
@@ -73,6 +78,7 @@ export default function WorkspacePage() {
           [canal]: {
             itens: atuais[canal]?.itens ?? [],
             apagados: atuais[canal]?.apagados ?? [],
+            limiteConfirmado: atuais[canal]?.limiteConfirmado ?? null,
             temMais: atuais[canal]?.temMais ?? false,
             proximoCursor: atuais[canal]?.proximoCursor ?? null,
             apagadosTemMais: atuais[canal]?.apagadosTemMais ?? false,
@@ -88,20 +94,31 @@ export default function WorkspacePage() {
       setEuId(corpo.euId);
       setPaginas((atuais) => {
         const atual = atuais[canal];
-        let itens: WorkspaceBanco[];
-        let temMais = corpo.temMais;
-        let proximoCursor = corpo.proximoCursor;
-        if (desde === null || !atual) {
-          itens = ordenarItens(corpo.itens);
-        } else {
-          const recebidos = new Map(corpo.itens.map((item) => [item.id, item]));
-          const mantidos = atual.itens.filter(
-            (item) => item.seq < desde && !recebidos.has(item.id),
-          );
-          itens = ordenarItens([...corpo.itens, ...mantidos]);
-          temMais = atual.temMais;
-          proximoCursor = atual.proximoCursor;
-        }
+        // A resposta cobre o trecho todo a partir de "desde" (ou a primeira
+        // página, sem "desde"): temMais e cursor dela valem como vieram.
+        const temMais = corpo.temMais;
+        const proximoCursor = corpo.proximoCursor;
+        const recebidos = new Set(corpo.itens.map((item) => item.id));
+        const maiorRecebido = corpo.itens.reduce(
+          (maior, item) => Math.max(maior, item.seq),
+          0,
+        );
+        // Mantém o que a resposta não cobre: trecho antigo já carregado e
+        // item incluído localmente depois que a busca saiu (seq maior que
+        // tudo o que ela viu). O resto que sumiu foi apagado.
+        const mantidos = (atual?.itens ?? []).filter(
+          (item) =>
+            !recebidos.has(item.id) &&
+            ((desde !== null && item.seq < desde) || item.seq > maiorRecebido),
+        );
+        const itens = ordenarItens([...corpo.itens, ...mantidos]);
+        // Limite novo só da resposta: sem mais antigos, cobre o canal todo;
+        // página vazia não confirma trecho nenhum.
+        const limiteConfirmado = !corpo.temMais
+          ? (corpo.itens.length > 0 || desde !== null ? 1 : null)
+          : desde !== null
+            ? desde
+            : Math.min(...corpo.itens.map((item) => item.seq));
         const ativos = new Set(itens.map((item) => item.id));
         const apagadosRecebidos = corpo.apagados ?? [];
         const recebidosIds = new Set(apagadosRecebidos.map((item) => item.id));
@@ -123,6 +140,7 @@ export default function WorkspacePage() {
           [canal]: {
             itens,
             apagados,
+            limiteConfirmado,
             temMais,
             proximoCursor,
             apagadosTemMais: extrasCarregados
@@ -144,10 +162,9 @@ export default function WorkspacePage() {
     async (canal: string, avisarFalha = false) => {
       const geracao = (geracaoAtualizar.current[canal] ?? 0) + 1;
       geracaoAtualizar.current[canal] = geracao;
-      const carregados = paginasRef.current[canal]?.itens ?? [];
-      const desde = carregados.length > 0
-        ? Math.min(...carregados.map((item) => item.seq))
-        : null;
+      // Sem trecho confirmado, busca a primeira página completa; com
+      // trecho, pede do limite confirmado para cima.
+      const desde = paginasRef.current[canal]?.limiteConfirmado ?? null;
       let resultado: { status: number; corpo: ListaWorkspace } | null;
       try {
         resultado = await pedirApi<ListaWorkspace>(
@@ -205,6 +222,9 @@ export default function WorkspacePage() {
           [canal]: {
             ...atual,
             itens: ordenarItens([...atual.itens, ...antigas]),
+            limiteConfirmado: corpo.temMais
+              ? Math.min(...corpo.itens.map((item) => item.seq))
+              : 1,
             temMais: corpo.temMais,
             proximoCursor: corpo.proximoCursor,
           },
@@ -221,11 +241,15 @@ export default function WorkspacePage() {
     const cursor = pagina?.apagadosCursor;
     if (!cursor || carregandoApagados) return;
     const canal = channel;
+    const geracao = geracaoAtualizar.current[canal] ?? 0;
     setCarregandoApagados(true);
     try {
       const { status, corpo } = await pedirApi<ListaWorkspace>(
         `/api/workspace?canal=${encodeURIComponent(canal)}&apagadosAntes=${encodeURIComponent(cursor)}`,
       );
+      // Atualizou ou recuperou no meio: esta página é de antes e pode
+      // trazer de volta item já recuperado; descarta.
+      if ((geracaoAtualizar.current[canal] ?? 0) !== geracao) return;
       if (status !== 200) {
         setAvisoLista(corpo.erro ?? AVISO_API_FORA);
         return;
@@ -234,7 +258,10 @@ export default function WorkspacePage() {
         const atual = atuais[canal];
         if (!atual) return atuais;
         const conhecidos = new Set(atual.apagados.map((item) => item.id));
-        const antigos = (corpo.apagados ?? []).filter((item) => !conhecidos.has(item.id));
+        const ativos = new Set(atual.itens.map((item) => item.id));
+        const antigos = (corpo.apagados ?? []).filter(
+          (item) => !conhecidos.has(item.id) && !ativos.has(item.id),
+        );
         return {
           ...atuais,
           [canal]: {
@@ -344,10 +371,34 @@ export default function WorkspacePage() {
         "POST",
         {},
       );
-      if (status === 200 && corpo.item) aplicarItemLocal(corpo.item, false);
+      // Recuperado anterior ao trecho confirmado não entra na lista:
+      // entraria com um buraco sem indicação entre ele e o carregado.
+      const limite = paginasRef.current[item.canal]?.limiteConfirmado ?? null;
+      const anteriorAoTrecho =
+        status === 200 && corpo.item !== undefined &&
+        (limite === null || corpo.item.seq < limite);
+      if (status === 200 && corpo.item && !anteriorAoTrecho) {
+        aplicarItemLocal(corpo.item, false);
+      }
+      if (status === 200 && anteriorAoTrecho) {
+        setPaginas((atuais) => {
+          const atual = atuais[item.canal];
+          if (!atual) return atuais;
+          return {
+            ...atuais,
+            [item.canal]: {
+              ...atual,
+              apagados: atual.apagados.filter((existente) => existente.id !== item.id),
+            },
+          };
+        });
+      }
       setAvisoLista(
         status === 200
-          ? `${item.tipo === "card" ? "Card recuperado" : "Mensagem recuperada"} em ${item.canal}.`
+          ? anteriorAoTrecho
+            ? `${item.tipo === "card" ? "Card recuperado" : "Mensagem recuperada"} em ${item.canal}. ` +
+              "É anterior ao trecho carregado e aparece ao carregar as mensagens anteriores."
+            : `${item.tipo === "card" ? "Card recuperado" : "Mensagem recuperada"} em ${item.canal}.`
           : (corpo.erro ?? AVISO_API_FORA),
       );
     } catch {

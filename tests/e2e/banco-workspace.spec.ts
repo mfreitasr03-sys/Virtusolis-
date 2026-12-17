@@ -1,5 +1,60 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { cadastrarEquipe, entrarComo, limparWorkspace, tokens } from "./tokens";
+
+/** Marcadores na ordem em que a tela mostra as mensagens. */
+async function marcadoresTela(page: Page, prefixo: string): Promise<string[]> {
+  const textos = await page.locator("article.msg").allTextContents();
+  return textos.flatMap((texto) =>
+    [...texto.matchAll(new RegExp(`${prefixo}-\\d+-fim`, "g"))].map((m) => m[0]),
+  );
+}
+
+/** Marcadores na ordem do servidor, paginando até o fim do canal. */
+async function marcadoresServidor(
+  request: APIRequestContext,
+  prefixo: string,
+): Promise<string[]> {
+  const marcadores: string[] = [];
+  let cursor: number | null = null;
+  for (;;) {
+    const resposta = await request.get(
+      `/api/workspace?canal=${encodeURIComponent("#geral-virtusolis")}` +
+        (cursor === null ? "" : `&antes=${cursor}`),
+      { headers: { "cf-access-jwt-assertion": tokens().admin } },
+    );
+    expect(resposta.ok()).toBeTruthy();
+    const corpo = (await resposta.json()) as {
+      itens: { texto: string }[];
+      temMais: boolean;
+      proximoCursor: number | null;
+    };
+    for (const item of corpo.itens) {
+      if (item.texto.startsWith(`${prefixo}-`)) marcadores.push(item.texto);
+    }
+    if (!corpo.temMais || corpo.proximoCursor === null) return marcadores;
+    cursor = corpo.proximoCursor;
+  }
+}
+
+async function semearMensagem(
+  request: APIRequestContext,
+  papel: string,
+  prefixo: string,
+  i: number,
+): Promise<{ id: string; versao: number }> {
+  const resposta = await request.post("/api/workspace", {
+    headers: {
+      "cf-access-jwt-assertion": tokens()[papel],
+      origin: "http://127.0.0.1:3100",
+    },
+    data: {
+      chaveEnvio: `${prefixo}-${i}-${Date.now()}-${Math.random()}`,
+      canal: "#geral-virtusolis", tipo: "mensagem", texto: `${prefixo}-${i}-fim`,
+    },
+  });
+  expect(resposta.ok()).toBeTruthy();
+  return ((await resposta.json()) as { item: { id: string; versao: number } }).item;
+}
 
 const WIDTHS = [1280, 390];
 
@@ -497,6 +552,152 @@ for (const width of WIDTHS) {
       await page.getByRole("button", { name: "Carregar apagados anteriores" }).click();
       await expect(secaoApagados).toHaveCount(60);
       await expect(secaoApagados.filter({ hasText: `apagados-${width}-1-fim` })).toBeVisible();
+    });
+
+    test("canal vazio, colega posta e GET após meu envio falha: atualizar traz tudo", async ({ page, request }) => {
+      const prefixo = `vazio-${width}`;
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      await expect(page.getByText(/Nenhuma mensagem ou card/)).toBeVisible();
+      for (let i = 1; i <= 3; i++) await semearMensagem(request, "diretora", prefixo, i);
+      let falharGet = true;
+      await page.route("**/api/workspace?*", async (route) => {
+        if (falharGet) {
+          falharGet = false;
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      });
+      await page.getByLabel(/Mensagem em/).fill(`${prefixo}-4-fim`);
+      await page.getByRole("button", { name: "Enviar no canal" }).click();
+      await expect(page.getByText(/Mensagem gravada/)).toBeVisible();
+      await expect(page.locator("article.msg")).toHaveCount(1);
+      await page.getByRole("button", { name: "Atualizar" }).click();
+      await expect(page.locator("article.msg")).toHaveCount(4);
+      expect(await marcadoresTela(page, prefixo))
+        .toEqual(await marcadoresServidor(request, prefixo));
+      // Voltar à tela também não perde nem repete.
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.waitForTimeout(500);
+      expect(await marcadoresTela(page, prefixo))
+        .toEqual(await marcadoresServidor(request, prefixo));
+    });
+
+    test("recuperado mais antigo que o trecho não entra na lista e aparece nas anteriores", async ({ page, request }) => {
+      const prefixo = `recantiga-${width}`;
+      const semeadas: { id: string; versao: number }[] = [];
+      for (let i = 1; i <= 110; i++) {
+        semeadas.push(await semearMensagem(request, "comercial", prefixo, i));
+      }
+      const apagada = await request.delete(`/api/workspace/${semeadas[0].id}`, {
+        headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+        data: { versao: semeadas[0].versao },
+      });
+      expect(apagada.ok()).toBeTruthy();
+      await entrarComo(page, tokens().diretora);
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      await expect(page.locator("article.msg")).toHaveCount(50);
+      const card = page.locator("article.card", { hasText: `${prefixo}-1-fim` });
+      await card.getByRole("button", { name: "Recuperar" }).click();
+      await expect(page.locator(".aviso-lista", { hasText: /anterior ao trecho carregado/ }))
+        .toBeVisible();
+      await expect(page.locator("article.msg")).toHaveCount(50);
+      await expect(page.locator("article.msg", { hasText: `${prefixo}-1-fim` })).toHaveCount(0);
+      await page.getByRole("button", { name: "Carregar mensagens anteriores" }).click();
+      await expect(page.locator("article.msg")).toHaveCount(100);
+      await page.getByRole("button", { name: "Carregar mensagens anteriores" }).click();
+      await expect(page.locator("article.msg")).toHaveCount(110);
+      expect(await marcadoresTela(page, prefixo))
+        .toEqual(await marcadoresServidor(request, prefixo));
+    });
+
+    test("primeira carga falha, envio com GET falhando e atualizar busca a primeira página", async ({ page, request }) => {
+      const prefixo = `primeirafalha-${width}`;
+      for (let i = 1; i <= 60; i++) await semearMensagem(request, "diretora", prefixo, i);
+      let falharGet = true;
+      await page.route("**/api/workspace?*", async (route) => {
+        if (falharGet) {
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      });
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      await expect(page.getByText(/Não foi possível carregar o canal/)).toBeVisible();
+      await page.getByLabel(/Mensagem em/).fill(`${prefixo}-61-fim`);
+      await page.getByRole("button", { name: "Enviar no canal" }).click();
+      await expect(page.getByText(/Mensagem gravada/)).toBeVisible();
+      await expect(page.locator("article.msg")).toHaveCount(1);
+      falharGet = false;
+      await page.getByRole("button", { name: "Atualizar" }).click();
+      await expect(page.locator("article.msg")).toHaveCount(50);
+      await page.getByRole("button", { name: "Carregar mensagens anteriores" }).click();
+      await expect(page.locator("article.msg")).toHaveCount(61);
+      expect(await marcadoresTela(page, prefixo))
+        .toEqual(await marcadoresServidor(request, prefixo));
+    });
+
+    test("colega posta durante meu envio em canal vazio e a tela volta ao foco no meio", async ({ page, request }) => {
+      const prefixo = `focoenvio-${width}`;
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      await expect(page.getByText(/Nenhuma mensagem ou card/)).toBeVisible();
+      let liberar!: () => void;
+      const espera = new Promise<void>((resolve) => { liberar = resolve; });
+      await page.route("**/api/workspace", async (route) => {
+        if (route.request().method() === "POST") {
+          await espera;
+        }
+        await route.continue();
+      });
+      await page.getByLabel(/Mensagem em/).fill(`${prefixo}-4-fim`);
+      await page.getByRole("button", { name: "Enviar no canal" }).click();
+      for (let i = 1; i <= 3; i++) await semearMensagem(request, "diretora", prefixo, i);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(page.locator("article.msg")).toHaveCount(3);
+      liberar();
+      await expect(page.getByText(/Mensagem gravada/)).toBeVisible();
+      await expect(page.locator("article.msg")).toHaveCount(4);
+      expect(await marcadoresTela(page, prefixo))
+        .toEqual(await marcadoresServidor(request, prefixo));
+    });
+
+    test("apagados anteriores velhos não trazem de volta item recuperado", async ({ page, request }) => {
+      const prefixo = `apagvelho-${width}`;
+      for (let i = 1; i <= 60; i++) {
+        const item = await semearMensagem(request, "comercial", prefixo, i);
+        const apagada = await request.delete(`/api/workspace/${item.id}`, {
+          headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+          data: { versao: item.versao },
+        });
+        expect(apagada.ok()).toBeTruthy();
+      }
+      await entrarComo(page, tokens().diretora);
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      const secaoApagados = page.locator("section").nth(1)
+        .locator("article.card", { hasText: `${prefixo}-` });
+      await expect(secaoApagados).toHaveCount(50);
+      let liberar!: () => void;
+      const espera = new Promise<void>((resolve) => { liberar = resolve; });
+      await page.route("**/api/workspace?*", async (route) => {
+        if (route.request().url().includes("apagadosAntes=")) {
+          const resposta = await route.fetch();
+          await espera;
+          await route.fulfill({ response: resposta });
+          return;
+        }
+        await route.continue();
+      });
+      await page.getByRole("button", { name: "Carregar apagados anteriores" }).click();
+      const recente = secaoApagados.filter({ hasText: `${prefixo}-60-fim` });
+      await recente.getByRole("button", { name: "Recuperar" }).click();
+      await expect(page.locator("article.msg", { hasText: `${prefixo}-60-fim` })).toBeVisible();
+      liberar();
+      await page.waitForTimeout(700);
+      await expect(secaoApagados.filter({ hasText: `${prefixo}-60-fim` })).toHaveCount(0);
+      await expect(page.locator("article.msg", { hasText: `${prefixo}-60-fim` })).toHaveCount(1);
     });
   });
 }
