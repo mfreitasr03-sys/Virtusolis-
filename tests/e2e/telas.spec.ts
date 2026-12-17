@@ -83,11 +83,11 @@ for (const width of WIDTHS) {
     // RFQ salva com acento, &, % e # leva conta e título sem inventar valor.
     await page.goto("/rfq", { waitUntil: "networkidle" });
     await page.getByLabel("Conta", { exact: true }).fill("Petróleo & Gás 100%");
-    await page.getByLabel("Título da RFQ").fill("Rede #1 antiderrapante");
+    await page.getByLabel("Título da RFQ").fill(`Rede #1 antiderrapante ${width}`);
     await page.getByRole("button", { name: "Salvar RFQ" }).click();
     await page.getByRole("link", { name: "Levar ao Pipeline" }).click();
     await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Petróleo & Gás 100%");
-    await expect(page.getByLabel("Título", { exact: true })).toHaveValue("Rede #1 antiderrapante");
+    await expect(page.getByLabel("Título", { exact: true })).toHaveValue(`Rede #1 antiderrapante ${width}`);
     await expect(page.getByLabel(/Valor/)).toHaveValue("");
     await expect(page.getByLabel(/Probabilidade/)).toHaveValue("");
     await expect(page.getByLabel(/Proposta exclusiva/)).not.toBeChecked();
@@ -96,28 +96,28 @@ for (const width of WIDTHS) {
     await page.getByLabel("Título", { exact: true }).fill("");
     await expect(page.getByLabel("Título", { exact: true })).toHaveValue("");
     await page.reload({ waitUntil: "networkidle" });
-    await expect(page.getByLabel("Título", { exact: true })).toHaveValue("Rede #1 antiderrapante");
+    await expect(page.getByLabel("Título", { exact: true })).toHaveValue(`Rede #1 antiderrapante ${width}`);
 
     // Salvar limpa o formulário; preencher igual avisa duplicada e ainda salva.
     await page.getByRole("button", { name: "Adicionar ao Pipeline" }).click();
-    await expect(page.locator("article.card strong", { hasText: "Rede #1 antiderrapante" })).toHaveCount(1);
+    await expect(page.locator("article.card strong", { hasText: `Rede #1 antiderrapante ${width}` })).toHaveCount(1);
     await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("");
     await expect(page.getByLabel("Título", { exact: true })).toHaveValue("");
     await page.getByLabel("Conta", { exact: true }).fill("petroleo & gas 100%");
-    await page.getByLabel("Título", { exact: true }).fill("rede #1 antiderrapante");
+    await page.getByLabel("Título", { exact: true }).fill(`rede #1 antiderrapante ${width}`);
     await expect(page.getByText("Já existe uma oportunidade com esta conta e este título.")).toBeVisible();
     await page.waitForTimeout(400);
     await page.getByRole("button", { name: "Adicionar ao Pipeline" }).click();
-    await expect(page.locator("article.card strong", { hasText: "Rede #1 antiderrapante" })).toHaveCount(2);
+    await expect(page.locator("article.card strong", { hasText: `Rede #1 antiderrapante ${width}` })).toHaveCount(2);
 
     // RFQ sem conta chega com Conta vazia.
     await page.goto("/rfq", { waitUntil: "networkidle" });
-    await page.getByLabel("Título da RFQ").fill("Iluminação sem conta");
+    await page.getByLabel("Título da RFQ").fill(`Iluminação sem conta ${width}`);
     await page.getByRole("button", { name: "Salvar RFQ" }).click();
-    await page.locator("article.card", { hasText: "Iluminação sem conta" })
+    await page.locator("article.card", { hasText: `Iluminação sem conta ${width}` })
       .getByRole("link", { name: "Levar ao Pipeline" }).click();
     await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("");
-    await expect(page.getByLabel("Título", { exact: true })).toHaveValue("Iluminação sem conta");
+    await expect(page.getByLabel("Título", { exact: true })).toHaveValue(`Iluminação sem conta ${width}`);
 
     // Exclusiva com título: um botão só, junto da regra dura, marcação ligada.
     await page.goto("/rfq", { waitUntil: "networkidle" });
@@ -192,11 +192,11 @@ for (const width of WIDTHS) {
       return page.locator("article.card", { hasText: titulo });
     }
 
-    const outra = await salvarDePrio("Equinor Brasil", "Rede antiderrapante de helideque");
+    const outra = await salvarDePrio("Equinor Brasil", `Rede antiderrapante de helideque ${width}`);
     await outra.getByRole("link", { name: "Preparar minuta" }).click();
     await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Equinor Brasil");
 
-    const outraPipeline = await salvarDePrio("Equinor Brasil", "Iluminação de área classificada");
+    const outraPipeline = await salvarDePrio("Equinor Brasil", `Iluminação de área classificada ${width}`);
     await outraPipeline.first().getByRole("link", { name: "Levar ao Pipeline" }).click();
     await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Equinor Brasil");
 
@@ -231,10 +231,10 @@ for (const width of WIDTHS) {
     }
 
     // Um produto, caracteres especiais: chega selecionado, texto colado fora.
-    const unica = await salvarRfq("Petróleo & Gás 100%", "Rede #1 antiderrapante de helideque", "TEXTO-COLADO-SECRETO");
+    const unica = await salvarRfq("Petróleo & Gás 100%", `Rede #1 antiderrapante de helideque ${width}`, "TEXTO-COLADO-SECRETO");
     await unica.getByRole("link", { name: "Preparar minuta" }).click();
     await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Petróleo & Gás 100%");
-    await expect(page.getByLabel("Título da RFQ")).toHaveValue("Rede #1 antiderrapante de helideque");
+    await expect(page.getByLabel("Título da RFQ")).toHaveValue(`Rede #1 antiderrapante de helideque ${width}`);
     await expect(page.getByLabel("Referência do processo")).toHaveValue("7004/2027");
     await expect(page.getByLabel("Prazo de submissão")).toHaveValue("04/01/2027");
     await expect(page.getByLabel("Produto")).toHaveValue("Frictape");
@@ -246,7 +246,7 @@ for (const width of WIDTHS) {
     await page.getByLabel("Título da RFQ").fill("");
     await expect(page.getByLabel("Título da RFQ")).toHaveValue("");
     await page.reload({ waitUntil: "networkidle" });
-    await expect(page.getByLabel("Título da RFQ")).toHaveValue("Rede #1 antiderrapante de helideque");
+    await expect(page.getByLabel("Título da RFQ")).toHaveValue(`Rede #1 antiderrapante de helideque ${width}`);
     await expect(page.getByLabel("Produto")).toHaveValue("Frictape");
 
     // Trocar o produto atualiza as duas minutas.
@@ -292,10 +292,10 @@ for (const width of WIDTHS) {
     await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("");
 
     // Levar ao Pipeline continua funcionando com Link.
-    const pipeline = await salvarRfq("Equinor Brasil", "Iluminação de área classificada");
+    const pipeline = await salvarRfq("Equinor Brasil", `Iluminação de área classificada ${width}`);
     await pipeline.first().getByRole("link", { name: "Levar ao Pipeline" }).click();
     await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Equinor Brasil");
-    await expect(page.getByLabel("Título", { exact: true })).toHaveValue("Iluminação de área classificada");
+    await expect(page.getByLabel("Título", { exact: true })).toHaveValue(`Iluminação de área classificada ${width}`);
 
     expect(errors, `atalho translator em ${width}px sem erro de página ou console`).toEqual([]);
   });

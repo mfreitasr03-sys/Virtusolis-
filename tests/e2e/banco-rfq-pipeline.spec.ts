@@ -18,11 +18,11 @@ for (const width of WIDTHS) {
       await entrarComo(page, tokens().comercial);
       await page.goto("/rfq", { waitUntil: "networkidle" });
       await page.getByLabel("Conta", { exact: true }).fill("PRIO");
-      await page.getByLabel("Título da RFQ").fill("Iluminação compartilhada");
+      await page.getByLabel("Título da RFQ").fill(`Iluminação compartilhada ${width}`);
       await page.getByLabel(/Texto da RFQ/).fill("luminária de área classificada");
       await page.getByRole("button", { name: "Salvar RFQ" }).click();
       await expect(page.getByText(/RFQ salva e compartilhada com a equipe/)).toBeVisible();
-      const card = page.locator("article.card", { hasText: "Iluminação compartilhada" });
+      const card = page.locator("article.card", { hasText: `Iluminação compartilhada ${width}` });
       await expect(card).toContainText("criado por Pessoa comercial");
 
       // Comercial abre para editar; diretora, em outro navegador, salva antes.
@@ -34,10 +34,10 @@ for (const width of WIDTHS) {
       await entrarComo(paginaDiretora, tokens().diretora);
       await paginaDiretora.goto("/rfq", { waitUntil: "networkidle" });
       await paginaDiretora
-        .locator("article.card", { hasText: "Iluminação compartilhada" })
+        .locator("article.card", { hasText: `Iluminação compartilhada ${width}` })
         .getByRole("button", { name: "Editar" })
         .click();
-      await paginaDiretora.getByLabel("Título da RFQ").fill("Iluminação revisada pela diretora");
+      await paginaDiretora.getByLabel("Título da RFQ").fill(`Iluminação revisada pela diretora ${width}`);
       await paginaDiretora.getByRole("button", { name: "Salvar alterações" }).click();
       await expect(paginaDiretora.getByText(/RFQ salva e compartilhada/)).toBeVisible();
 
@@ -47,15 +47,15 @@ for (const width of WIDTHS) {
       await expect(page.getByText(/Outra pessoa alterou este item/)).toBeVisible();
       await expect(
         page.locator("p.warn", { hasText: "Versão atual no servidor" }),
-      ).toContainText("Iluminação revisada pela diretora");
+      ).toContainText(`Iluminação revisada pela diretora ${width}`);
       await expect(page.getByLabel("Referência do processo")).toHaveValue("7004/2027");
 
       await page.getByRole("button", { name: "Reaplicar minhas mudanças" }).click();
-      await expect(page.getByLabel("Título da RFQ")).toHaveValue("Iluminação revisada pela diretora");
+      await expect(page.getByLabel("Título da RFQ")).toHaveValue(`Iluminação revisada pela diretora ${width}`);
       await expect(page.getByLabel("Referência do processo")).toHaveValue("7004/2027");
       await page.getByRole("button", { name: "Salvar alterações" }).click();
       await expect(page.getByText(/RFQ salva e compartilhada/)).toBeVisible();
-      const final = page.locator("article.card", { hasText: "Iluminação revisada pela diretora" });
+      const final = page.locator("article.card", { hasText: `Iluminação revisada pela diretora ${width}` });
       await expect(final).toContainText("7004/2027");
       await expect(final).toContainText("alterado por Pessoa comercial");
       await outro.close();
@@ -65,7 +65,7 @@ for (const width of WIDTHS) {
       await entrarComo(page, tokens().comercial);
       await page.goto("/pipeline", { waitUntil: "networkidle" });
       await page.getByLabel("Conta", { exact: true }).fill("PRIO");
-      await page.getByLabel("Título", { exact: true }).fill("Oportunidade compartilhada");
+      await page.getByLabel("Título", { exact: true }).fill(`Oportunidade compartilhada ${width}`);
       await page.getByRole("button", { name: "Adicionar ao Pipeline" }).click();
       await expect(page.getByText(/Oportunidade salva e compartilhada/)).toBeVisible();
 
@@ -74,17 +74,17 @@ for (const width of WIDTHS) {
       await entrarComo(paginaEstagiaria, tokens().estagiaria);
       await paginaEstagiaria.goto("/pipeline", { waitUntil: "networkidle" });
       const cardEstagiaria = paginaEstagiaria.locator("article.card", {
-        hasText: "Oportunidade compartilhada",
+        hasText: `Oportunidade compartilhada ${width}`,
       });
       await expect(cardEstagiaria).toBeVisible();
       await expect(cardEstagiaria.getByRole("button", { name: "Apagar" })).toHaveCount(0);
 
-      const card = page.locator("article.card", { hasText: "Oportunidade compartilhada" });
+      const card = page.locator("article.card", { hasText: `Oportunidade compartilhada ${width}` });
       await card.getByRole("button", { name: "Apagar" }).click();
       await expect(page.getByText("Apagar esta oportunidade para toda a equipe?")).toBeVisible();
       await card.getByRole("button", { name: "Confirmar apagar" }).click();
       await expect(page.getByText(/Oportunidade apagada/)).toBeVisible();
-      await expect(page.locator("article.card strong", { hasText: "Oportunidade compartilhada" })).toHaveCount(0);
+      await expect(page.locator("article.card strong", { hasText: `Oportunidade compartilhada ${width}` })).toHaveCount(0);
 
       const paginaDiretora = await outro.newPage();
       await entrarComo(paginaDiretora, tokens().diretora);
@@ -97,7 +97,7 @@ for (const width of WIDTHS) {
       await apagada.getByRole("button", { name: "Recuperar" }).click();
       await expect(paginaDiretora.getByText("Oportunidade recuperada.")).toBeVisible();
       await expect(
-        paginaDiretora.locator("article.card strong", { hasText: "Oportunidade compartilhada" }),
+        paginaDiretora.locator("article.card strong", { hasText: `Oportunidade compartilhada ${width}` }),
       ).toBeVisible();
       await outro.close();
     });
