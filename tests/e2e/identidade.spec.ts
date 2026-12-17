@@ -6,10 +6,14 @@ import { expect, test } from "@playwright/test";
  * wrangler, com D1 local e token assinado pela chave gerada na hora
  * (scripts/servidor-e2e.mjs). Nomes e e-mails fictícios.
  */
-const tokens = JSON.parse(readFileSync("tests/e2e/.identidade-e2e.json", "utf8")) as {
-  admin: string;
-  semCadastro: string;
-};
+// Lido dentro do teste, não na coleta: o arquivo é gerado pelo servidor
+// de e2e ao subir, depois que o Playwright já coletou os testes.
+function tokens() {
+  return JSON.parse(readFileSync("tests/e2e/.identidade-e2e.json", "utf8")) as {
+    admin: string;
+    semCadastro: string;
+  };
+}
 
 for (const width of [1280, 390]) {
   test(`administrador conectado cadastra, troca papel e desativa em ${width}px`, async ({
@@ -17,7 +21,7 @@ for (const width of [1280, 390]) {
   }) => {
     const contexto = await browser.newContext({
       viewport: { width, height: width === 390 ? 844 : 900 },
-      extraHTTPHeaders: { "cf-access-jwt-assertion": tokens.admin },
+      extraHTTPHeaders: { "cf-access-jwt-assertion": tokens().admin },
     });
     const page = await contexto.newPage();
     await page.goto("/");
@@ -30,7 +34,7 @@ for (const width of [1280, 390]) {
     await page.getByLabel("E-mail do login").fill(email);
     await page.getByRole("button", { name: "Cadastrar" }).click();
     await expect(page.getByText("Pessoa cadastrada.")).toBeVisible();
-    await expect(page.getByText(email)).toBeVisible();
+    await expect(page.getByLabel("E-mail de Comercial Exemplo")).toHaveValue(email);
 
     await page.getByLabel("Papel de Comercial Exemplo").selectOption("estagiaria");
     await page.getByRole("button", { name: "Salvar Comercial Exemplo" }).click();
@@ -44,7 +48,7 @@ for (const width of [1280, 390]) {
   test(`login sem cadastro vê só o aviso em ${width}px`, async ({ browser }) => {
     const contexto = await browser.newContext({
       viewport: { width, height: width === 390 ? 844 : 900 },
-      extraHTTPHeaders: { "cf-access-jwt-assertion": tokens.semCadastro },
+      extraHTTPHeaders: { "cf-access-jwt-assertion": tokens().semCadastro },
     });
     const page = await contexto.newPage();
     await page.goto("/");

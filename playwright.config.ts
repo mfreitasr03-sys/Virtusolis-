@@ -7,9 +7,13 @@ export default defineConfig({
   reporter: "list",
   use: {
     baseURL: "http://127.0.0.1:3100",
-    launchOptions: process.env.PLAYWRIGHT_EXECUTABLE_PATH
-      ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
-      : {},
+    launchOptions: {
+      // O servidor de teste é local: nunca passar por proxy do ambiente.
+      args: ["--no-proxy-server"],
+      ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
+        ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
+        : {}),
+    },
   },
   webServer: {
     // O teste de navegador roda sobre os arquivos de publicação servidos
