@@ -57,12 +57,13 @@ for (const width of WIDTHS) {
       for (let i = 1; i <= 8; i++) {
         await page.getByLabel(/Mensagem em/).fill(`mensagem para apagar ${width} ${i}`);
         await page.getByRole("button", { name: "Enviar no canal" }).click();
-        await expect(page.getByText(/Mensagem gravada/)).toBeVisible();
+        await expect(page.locator("article.msg", { hasText: `mensagem para apagar ${width} ${i}` })).toBeVisible();
       }
       const outro = await browser.newContext();
       const paginaEstagiaria = await outro.newPage();
       await entrarComo(paginaEstagiaria, tokens().estagiaria);
       await paginaEstagiaria.goto("/workspace", { waitUntil: "networkidle" });
+      await expect(paginaEstagiaria.locator("article.msg", { hasText: `mensagem para apagar ${width} 8` })).toBeVisible();
       await expect(
         paginaEstagiaria.locator("article.msg", { hasText: `mensagem para apagar ${width} 8` })
           .getByRole("button", { name: "Apagar" }),
@@ -275,7 +276,9 @@ for (const width of WIDTHS) {
       await page.getByRole("button", { name: "Carregar mensagens anteriores" }).click();
       await expect(page.locator("article.msg")).toHaveCount(100);
       await page.getByRole("button", { name: "Carregar mensagens anteriores" }).click();
-      await expect(page.locator("article.msg")).toHaveCount(105);
+      // 105 originais menos a apagada entre páginas; a 106 chegou depois da
+      // primeira página e só entra ao atualizar, sem pular as antigas.
+      await expect(page.locator("article.msg")).toHaveCount(104);
       await expect(page.locator("article.msg", { hasText: `histórico ${width} 1` })).toBeVisible();
       await expect(page.locator("article.msg", { hasText: alvo.texto })).toHaveCount(0);
       const textos = await page.locator("article.msg").allTextContents();

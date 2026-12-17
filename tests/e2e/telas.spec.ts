@@ -266,7 +266,7 @@ for (const width of WIDTHS) {
     await expect(page.getByText("Compartilhado em #comex-importacao.")).toBeVisible();
     await page.goto("/workspace", { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "#comex-importacao" }).click();
-    await expect(page.getByText("Minuta fábrica: produto a confirmar — Petrobras")).toBeVisible();
+    await expect(page.locator("section").first().locator("article.card strong", { hasText: "Minuta fábrica: produto a confirmar — Petrobras" })).toHaveCount(1);
 
     // Nenhum produto e sem conta: conta vazia, sem conta fantasma nas minutas.
     const semConta = await salvarRfq("", "Serviço geral offshore");
@@ -320,14 +320,17 @@ for (const width of WIDTHS) {
 
     // Portal identificado: dois cliques criam um card; de novo cria o segundo.
     const identificada = await abrirPrimeiraConta("identificado");
+    const primeiroEnvio = page.waitForResponse((r) => r.url().includes("/api/workspace") && r.request().method() === "POST");
     await page.getByRole("button", { name: "Compartilhar em #bd-operadoras" }).dblclick();
+    await primeiroEnvio;
     await expect(page.getByText("Compartilhado em #bd-operadoras.")).toBeVisible();
-    await page.waitForTimeout(400);
+    const segundoEnvio = page.waitForResponse((r) => r.url().includes("/api/workspace") && r.request().method() === "POST");
     await page.getByRole("button", { name: "Compartilhar em #bd-operadoras" }).click();
+    await segundoEnvio;
     await expect(page.getByText("Compartilhado em #bd-operadoras.")).toBeVisible();
     await page.goto("/workspace", { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "#bd-operadoras" }).click();
-    const cards = page.locator("article.card", { hasText: `Conta: ${identificada}` });
+    const cards = page.locator("section").first().locator("article.card", { hasText: `Conta: ${identificada}` });
     await expect(cards).toHaveCount(2);
     for (const campo of ["Nome:", "Prioridade:", "Segmento:", "Maior aderência:", "Oferta de abertura:", "Cross-sell:", "Portal:", "confiança", "Próxima ação de lista:"]) {
       await expect(cards.first()).toContainText(campo);
@@ -340,7 +343,7 @@ for (const width of WIDTHS) {
     await expect(page.getByText("Compartilhado em #bd-operadoras.")).toBeVisible();
     await page.goto("/workspace", { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "#bd-operadoras" }).click();
-    const cardSemPortal = page.locator("article.card", { hasText: `Conta: ${naoIdentificada}` });
+    const cardSemPortal = page.locator("section").first().locator("article.card", { hasText: `Conta: ${naoIdentificada}` });
     await expect(cardSemPortal).toHaveCount(1);
     await expect(cardSemPortal).toContainText("Portal:");
     await expect(cardSemPortal).not.toContainText("confiança");
