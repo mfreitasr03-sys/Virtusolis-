@@ -10,9 +10,9 @@ export interface LocalStorageLike {
 }
 
 /**
- * Tipos de dado salvos no navegador, em um lugar só: as telas gravam por
- * estas chaves e o backup exporta/restaura exatamente esta lista, para um
- * tipo novo não ficar fora do backup sem ninguém perceber.
+ * Chaves de dado no navegador. RFQs e Pipeline moram no banco desde a
+ * etapa (2) dos dados compartilhados; as chaves antigas ficam só para os
+ * dados já salvos neste navegador não serem apagados.
  */
 export const LOCAL_KEYS = {
   rfqs: "rfqs-manuais",
@@ -24,15 +24,16 @@ export const LOCAL_KEYS = {
 export type LocalDataKey = (typeof LOCAL_KEYS)[keyof typeof LOCAL_KEYS];
 
 /**
- * Rótulo de cada tipo salvo. Record<LocalDataKey, ...> faz o TypeScript
- * reprovar uma chave nova em LOCAL_KEYS sem entrada aqui (e no backup).
+ * Tipos que o backup cobre até a etapa (4): só o que ainda está no
+ * navegador (mensagens e cards do Workspace). RFQs e Pipeline estão no
+ * banco e fora do backup nesta etapa.
  */
-export const LOCAL_DATA_TYPES: Record<LocalDataKey, string> = {
-  [LOCAL_KEYS.rfqs]: "RFQs manuais",
-  [LOCAL_KEYS.pipeline]: "Oportunidades do Pipeline",
+export const BACKUP_DATA_TYPES = {
   [LOCAL_KEYS.messages]: "Mensagens do Workspace",
   [LOCAL_KEYS.cards]: "Cards do Workspace",
-};
+} as const;
+
+export type BackupDataKey = keyof typeof BACKUP_DATA_TYPES;
 
 /**
  * Única rotina de leitura bruta: qualquer falha vira null, inclusive o

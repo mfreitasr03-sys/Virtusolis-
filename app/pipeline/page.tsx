@@ -1,11 +1,20 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { forecast, parseProbabilityInput, parseValueInput } from "../../src/domain/rules";
-import { PIPELINE_STAGES, type Opportunity } from "../../src/domain/types";
-import { LOCAL_KEYS, useAccountNameField, useInitialParam, useInitialParamField, useLocalState } from "../../src/components/localStore";
-import { hasSameAccountAndTitle, UNCONFIRMED_ACCOUNT } from "../../src/domain/pipelineLink";
+import { PIPELINE_STAGES } from "../../src/domain/types";
+import { useAccountNameField, useInitialParam, useInitialParamField } from "../../src/components/localStore";
+import { hasSameAccountAndTitle } from "../../src/domain/pipelineLink";
 import { createSubmitGuard } from "../../src/components/submitGuard";
+import {
+  AVISO_API_FORA,
+  linhaAutoria,
+  pedirApi,
+  quando,
+  type ListaItens,
+  type OportunidadeBanco,
+  type PermissoesItens,
+} from "../../src/components/apiItens";
 
 const STAGE_LABELS: Record<string, string> = {
   qualificacao: "Qualificação", proposta: "Proposta", negociacao: "Negociação",
@@ -15,10 +24,66 @@ const STAGE_LABELS: Record<string, string> = {
 const brl = (value: number) =>
   value.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 
+interface CamposOportunidade {
+  conta: string;
+  titulo: string;
+  estagio: string;
+  valor: string;
+  probabilidade: string;
+  exclusiva: boolean;
+  proximaAcao: string;
+  followUp: string;
+}
+
+interface Edicao {
+  id: string;
+  versao: number;
+  original: CamposOportunidade;
+}
+
+function camposDe(opp: OportunidadeBanco): CamposOportunidade {
+  return {
+    conta: opp.accountName,
+    titulo: opp.title,
+    estagio: opp.stage,
+    valor: opp.valueBrl === null ? "" : String(opp.valueBrl).replace(".", ","),
+    probabilidade:
+      opp.probability === null ? "" : String(Math.round(opp.probability * 10000) / 100).replace(".", ","),
+    exclusiva: opp.exclusiveFrictape,
+    proximaAcao: opp.nextAction ?? "",
+    followUp: opp.followUpDate ?? "",
+  };
+}
+
+function corpoDe(campos: CamposOportunidade) {
+  const valor = parseValueInput(campos.valor);
+  const probabilidade = parseProbabilityInput(campos.probabilidade);
+  if (!valor.ok) return { erro: "Valor inválido: informe um número (ex.: 150000 ou 1.500,50) ou deixe vazio. Nada foi salvo." };
+  if (!probabilidade.ok) {
+    return { erro: "Probabilidade inválida: informe um número de 0 a 100 (ex.: 50, 50% ou 12,5%) ou deixe vazio. Nada foi salvo." };
+  }
+  return {
+    corpo: {
+      conta: campos.conta,
+      titulo: campos.titulo,
+      estagio: campos.estagio,
+      valorBrl: valor.value,
+      probabilidade: probabilidade.value,
+      exclusivaFrictape: campos.exclusiva,
+      proximaAcao: campos.proximaAcao,
+      followUpDate: campos.followUp,
+    },
+  };
+}
+
 export default function PipelinePage() {
-  const [opportunities, setOpportunities] = useLocalState<Opportunity[]>(LOCAL_KEYS.pipeline, []);
+  const [opportunities, setOpportunities] = useState<OportunidadeBanco[]>([]);
+  const [apagadas, setApagadas] = useState<OportunidadeBanco[]>([]);
+  const [permissoes, setPermissoes] = useState<PermissoesItens | null>(null);
+  const [euId, setEuId] = useState("");
   const [accountName, setAccountName] = useAccountNameField();
   const submitGuard = useRef(createSubmitGuard());
+  const chaveEnvio = useRef(crypto.randomUUID());
   const [nextAction, setNextAction] = useState("");
   const [followUpDate, setFollowUpDate] = useState("");
   const [title, setTitle] = useInitialParamField("titulo");
@@ -28,66 +93,203 @@ export default function PipelinePage() {
   const exclusiveParam = useInitialParam("exclusiva");
   const [exclusiveInput, setExclusive] = useState<boolean | null>(null);
   const exclusive = exclusiveInput ?? exclusiveParam === "1";
-
+  const [edicao, setEdicao] = useState<Edicao | null>(null);
+  const [conflito, setConflito] = useState<OportunidadeBanco | null>(null);
+  const [confirmandoApagar, setConfirmandoApagar] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
 
   const totals = forecast(opportunities);
-  const duplicate = hasSameAccountAndTitle(opportunities, accountName, title);
+  const duplicate = hasSameAccountAndTitle(
+    opportunities.filter((opp) => opp.id !== edicao?.id),
+    accountName,
+    title,
+  );
 
-  const [notice, setNotice] = useState("");
-  function add() {
+  // Atualizar só troca a lista; nunca apaga o que está sendo digitado.
+  const carregar = useCallback(async (avisarFalha = false) => {
+    try {
+      const { status, corpo } = await pedirApi<ListaItens<OportunidadeBanco>>("/api/oportunidades");
+      if (status !== 200) {
+        if (avisarFalha) setNotice(corpo.erro ?? AVISO_API_FORA);
+        return false;
+      }
+      setOpportunities(corpo.itens);
+      setApagadas(corpo.apagados ?? []);
+      setPermissoes(corpo.permissoes);
+      setEuId(corpo.euId);
+      return true;
+    } catch {
+      if (avisarFalha) setNotice(AVISO_API_FORA);
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    void carregar(true);
+    const aoVoltar = () => {
+      if (document.visibilityState === "visible") void carregar();
+    };
+    document.addEventListener("visibilitychange", aoVoltar);
+    window.addEventListener("focus", aoVoltar);
+    return () => {
+      document.removeEventListener("visibilitychange", aoVoltar);
+      window.removeEventListener("focus", aoVoltar);
+    };
+  }, [carregar]);
+
+  function preencher(campos: CamposOportunidade) {
+    setAccountName(campos.conta);
+    setTitle(campos.titulo);
+    setStage(campos.estagio);
+    setValue(campos.valor);
+    setProbability(campos.probabilidade);
+    setExclusive(campos.exclusiva);
+    setNextAction(campos.proximaAcao);
+    setFollowUpDate(campos.followUp);
+  }
+
+  function limparFormulario() {
+    preencher({
+      conta: "", titulo: "", estagio: PIPELINE_STAGES[0], valor: "",
+      probabilidade: "", exclusiva: false, proximaAcao: "", followUp: "",
+    });
+    setEdicao(null);
+    setConflito(null);
+    chaveEnvio.current = crypto.randomUUID();
+  }
+
+  function camposAtuais(): CamposOportunidade {
+    return {
+      conta: accountName,
+      titulo: title,
+      estagio: stage,
+      valor: value,
+      probabilidade: probability,
+      exclusiva: exclusive,
+      proximaAcao: nextAction,
+      followUp: followUpDate,
+    };
+  }
+
+  async function add() {
     if (!submitGuard.current.tryAcquire()) return;
     try {
       if (!title.trim()) {
         setNotice("Informe o título da oportunidade.");
         return;
       }
-      const parsedValue = parseValueInput(value);
-      if (!parsedValue.ok) {
-        setNotice("Valor inválido: informe um número (ex.: 150000 ou 1.500,50) ou deixe vazio. Nada foi salvo.");
+      const montado = corpoDe(camposAtuais());
+      if (!montado.corpo) {
+        setNotice(montado.erro);
         return;
       }
-      const parsedProbability = parseProbabilityInput(probability);
-      if (!parsedProbability.ok) {
-        setNotice("Probabilidade inválida: informe um número de 0 a 100 (ex.: 50, 50% ou 12,5%) ou deixe vazio. Nada foi salvo.");
+      const resposta = edicao
+        ? await pedirApi<{ item: OportunidadeBanco }>(`/api/oportunidades/${edicao.id}`, "PATCH", {
+            ...montado.corpo,
+            versao: edicao.versao,
+          })
+        : await pedirApi<{ item: OportunidadeBanco }>("/api/oportunidades", "POST", {
+            ...montado.corpo,
+            chaveEnvio: chaveEnvio.current,
+          });
+      if (resposta.status === 409 && resposta.corpo.atual) {
+        setConflito(resposta.corpo.atual as OportunidadeBanco);
+        setNotice(resposta.corpo.erro ?? "Outra pessoa alterou esta oportunidade.");
+        void carregar();
         return;
       }
-      const saved = setOpportunities([
-        {
-          id: `opp-${crypto.randomUUID()}`,
-          accountName: accountName || UNCONFIRMED_ACCOUNT,
-          title,
-          stage,
-          valueBrl: parsedValue.value,
-          probability: parsedProbability.value,
-          exclusiveFrictape: exclusive,
-          nextAction: nextAction || undefined,
-          followUpDate: followUpDate || undefined,
-        },
-        ...opportunities,
-      ]);
-      if (!saved) {
-        setNotice("Não foi possível gravar neste navegador. Nada foi confirmado como salvo.");
+      if (resposta.status >= 400) {
+        setNotice(resposta.corpo.erro ?? AVISO_API_FORA);
+        void carregar();
         return;
       }
-      setNotice("Oportunidade salva localmente.");
-      setAccountName("");
-      setTitle("");
-      setStage(PIPELINE_STAGES[0]);
-      setValue("");
-      setProbability("");
-      setExclusive(false);
-      setNextAction("");
-      setFollowUpDate("");
+      setNotice("Oportunidade salva e compartilhada com a equipe.");
+      limparFormulario();
+      await carregar();
+    } catch {
+      // Repetir o envio usa a mesma chave: não cria oportunidade duplicada.
+      setNotice(AVISO_API_FORA);
     } finally {
       window.setTimeout(() => submitGuard.current.release(), 300);
     }
   }
 
+  function editar(opp: OportunidadeBanco) {
+    const campos = camposDe(opp);
+    preencher(campos);
+    setEdicao({ id: opp.id, versao: opp.versao, original: campos });
+    setConflito(null);
+    setNotice(`Editando a oportunidade “${opp.title}”. Salvar grava para toda a equipe.`);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function reaplicar() {
+    if (!conflito || !edicao) return;
+    const atuais = camposAtuais();
+    const base = camposDe(conflito);
+    const mesclado = { ...base };
+    (Object.keys(base) as (keyof CamposOportunidade)[]).forEach((campo) => {
+      if (atuais[campo] !== edicao.original[campo]) {
+        (mesclado[campo] as CamposOportunidade[typeof campo]) = atuais[campo];
+      }
+    });
+    preencher(mesclado);
+    setEdicao({ id: conflito.id, versao: conflito.versao, original: base });
+    setConflito(null);
+    setNotice("Suas mudanças foram reaplicadas sobre a versão atual. Confira e salve.");
+  }
+
+  async function mudarEstagio(opp: OportunidadeBanco, novoEstagio: string) {
+    const montado = corpoDe({ ...camposDe(opp), estagio: novoEstagio });
+    if (!montado.corpo) return;
+    try {
+      const { status, corpo } = await pedirApi(`/api/oportunidades/${opp.id}`, "PATCH", {
+        ...montado.corpo,
+        versao: opp.versao,
+      });
+      if (status !== 200) setNotice(corpo.erro ?? AVISO_API_FORA);
+    } catch {
+      setNotice(AVISO_API_FORA);
+    }
+    void carregar();
+  }
+
+  async function apagar(opp: OportunidadeBanco) {
+    setConfirmandoApagar(null);
+    try {
+      const { status, corpo } = await pedirApi(`/api/oportunidades/${opp.id}`, "DELETE", {
+        versao: opp.versao,
+      });
+      setNotice(
+        status === 200
+          ? "Oportunidade apagada. Administrador ou diretora pode recuperar na área de apagadas."
+          : (corpo.erro ?? AVISO_API_FORA),
+      );
+    } catch {
+      setNotice(AVISO_API_FORA);
+    }
+    void carregar();
+  }
+
+  async function recuperar(opp: OportunidadeBanco) {
+    try {
+      const { status, corpo } = await pedirApi(`/api/oportunidades/${opp.id}/restaurar`, "POST", {});
+      setNotice(status === 200 ? "Oportunidade recuperada." : (corpo.erro ?? AVISO_API_FORA));
+    } catch {
+      setNotice(AVISO_API_FORA);
+    }
+    void carregar();
+  }
+
+  const podeApagar = (opp: OportunidadeBanco) =>
+    permissoes?.apagar === "tudo" ||
+    (permissoes?.apagar === "proprio" && opp.criadoPorId === euId);
+
   return (
     <main>
       <header className="top">
         <h1>Pipeline <span>Intelligence</span></h1>
-        <p>Exclusiva Frictape vive aqui · forecast só sobre valor informado · dados só neste navegador (localStorage), backup no Dashboard</p>
+        <p>Exclusiva Frictape vive aqui · forecast só sobre valor informado · oportunidades compartilhadas com a equipe</p>
       </header>
 
       <section className="grid">
@@ -96,7 +298,7 @@ export default function PipelinePage() {
         <article className="card kpi"><div className="value">{brl(totals.weightedBrl)}</div><div className="label">Forecast ponderado</div></article>
       </section>
 
-      <h2>Nova oportunidade</h2>
+      <h2>{edicao ? "Editar oportunidade" : "Nova oportunidade"}</h2>
       <form className="stack" onSubmit={(e) => e.preventDefault()}>
         <label>Conta<input value={accountName} onChange={(e) => setAccountName(e.target.value)} /></label>
         <label>Título<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
@@ -115,11 +317,37 @@ export default function PipelinePage() {
         <label>Próxima ação<input value={nextAction} onChange={(e) => setNextAction(e.target.value)} /></label>
         <label>Data de follow-up<input type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} /></label>
         {duplicate && <p className="warn">Já existe uma oportunidade com esta conta e este título.</p>}
-        <button type="button" className="btn primary" onClick={add}>Adicionar ao Pipeline</button>
+        {conflito && (
+          <div>
+            <p className="warn">
+              Versão atual no servidor: {conflito.accountName} · {conflito.title} ·{" "}
+              {STAGE_LABELS[conflito.stage] ?? conflito.stage} · alterada por{" "}
+              {conflito.atualizadoPorNome} em {quando(conflito.atualizadoEm)}.
+            </p>
+            <button type="button" className="btn" onClick={reaplicar}>
+              Reaplicar minhas mudanças
+            </button>
+          </div>
+        )}
+        <div className="row-actions">
+          <button type="button" className="btn primary" onClick={() => void add()}>
+            {edicao ? "Salvar alterações" : "Adicionar ao Pipeline"}
+          </button>
+          {edicao && (
+            <button type="button" className="btn" onClick={limparFormulario}>
+              Cancelar edição
+            </button>
+          )}
+        </div>
         {notice && <p className="warn">{notice}</p>}
       </form>
 
-      <h2>Oportunidades</h2>
+      <h2>Oportunidades da equipe</h2>
+      <div className="row-actions">
+        <button type="button" className="btn" onClick={() => void carregar(true)}>
+          Atualizar
+        </button>
+      </div>
       <section className="account-list">
         {opportunities.map((opp) => (
           <article className="card" key={opp.id}>
@@ -128,21 +356,60 @@ export default function PipelinePage() {
               {opp.accountName} · {STAGE_LABELS[opp.stage] ?? opp.stage} · {opp.valueBrl !== null ? brl(opp.valueBrl) : "sem valor informado"} · {opp.probability === null ? "probabilidade não informada" : `${Math.round(opp.probability * 100)}%`}
               {opp.exclusiveFrictape ? " · EXCLUSIVA FRICTAPE (inbound)" : ""}{opp.nextAction ? ` · próxima ação: ${opp.nextAction}` : ""}{opp.followUpDate ? ` · follow-up ${opp.followUpDate}` : ""}
             </span>
+            <span className="muted">{linhaAutoria(opp)}</span>
             <div className="row-actions">
               <select
                 aria-label={`Estágio de ${opp.title}`}
                 value={opp.stage}
-                onChange={(e) => { if (!setOpportunities(opportunities.map((o) => o.id === opp.id ? { ...o, stage: e.target.value } : o))) setNotice("Não foi possível gravar neste navegador."); }}
+                onChange={(e) => void mudarEstagio(opp, e.target.value)}
                 className="auto-width"
               >
                 {PIPELINE_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}
               </select>
-              <button type="button" className="btn" onClick={() => { if (!setOpportunities(opportunities.filter((o) => o.id !== opp.id))) setNotice("Não foi possível gravar neste navegador."); }}>Remover</button>
+              <button type="button" className="btn" onClick={() => editar(opp)}>Editar</button>
+              {podeApagar(opp) && confirmandoApagar !== opp.id && (
+                <button type="button" className="btn" onClick={() => setConfirmandoApagar(opp.id)}>
+                  Apagar
+                </button>
+              )}
+              {confirmandoApagar === opp.id && (
+                <>
+                  <span>Apagar esta oportunidade para toda a equipe?</span>
+                  <button type="button" className="btn" onClick={() => void apagar(opp)}>
+                    Confirmar apagar
+                  </button>
+                  <button type="button" className="btn" onClick={() => setConfirmandoApagar(null)}>
+                    Cancelar
+                  </button>
+                </>
+              )}
             </div>
           </article>
         ))}
-        {opportunities.length === 0 && <p className="muted">Pipeline vazio neste navegador. Nenhum valor de exemplo é tratado como real.</p>}
+        {opportunities.length === 0 && <p className="muted">Pipeline compartilhado vazio. Nenhum valor de exemplo é tratado como real.</p>}
       </section>
+
+      {permissoes?.restaurar && apagadas.length > 0 && (
+        <>
+          <h2>Oportunidades apagadas</h2>
+          <section className="account-list">
+            {apagadas.map((opp) => (
+              <article className="card" key={opp.id}>
+                <strong>{opp.title}</strong>
+                <span className="muted">
+                  {opp.accountName} · apagada por {opp.apagadoPorNome ?? "equipe"}
+                  {opp.apagadoEm ? ` em ${quando(opp.apagadoEm)}` : ""}
+                </span>
+                <div className="row-actions">
+                  <button type="button" className="btn" onClick={() => void recuperar(opp)}>
+                    Recuperar
+                  </button>
+                </div>
+              </article>
+            ))}
+          </section>
+        </>
+      )}
     </main>
   );
 }

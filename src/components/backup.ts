@@ -1,24 +1,27 @@
-import { PIPELINE_STAGES } from "../domain/types";
 import {
+  BACKUP_DATA_TYPES,
   CHANNELS,
-  LOCAL_DATA_TYPES,
   LOCAL_KEYS,
   notifyLocalDataChanged,
   readLocalDataRaw,
   writeLocalRaw,
+  type BackupDataKey,
   type LocalDataKey,
   type LocalStorageLike,
 } from "./localStore";
 
 /**
- * Backup dos dados salvos no navegador: exportar gera um arquivo JSON que o
- * usuário guarda onde quiser; restaurar valida o arquivo inteiro antes de
- * gravar qualquer coisa. Nada sai do sistema sozinho.
+ * Backup do que ainda está no navegador (mensagens e cards do Workspace;
+ * RFQs e Pipeline estão no banco e fora do backup até a etapa 4).
+ * Exportar gera um arquivo JSON que o usuário guarda onde quiser;
+ * restaurar valida o arquivo antes de gravar. Arquivo antigo com RFQs e
+ * Pipeline restaura só mensagens e cards e avisa o que foi ignorado, sem
+ * apagar os dados antigos do navegador. Nada sai do sistema sozinho.
  */
 const BACKUP_SYSTEM = "virtusolis-ai-hub";
 const BACKUP_VERSION = 1;
 
-export type BackupData = Partial<Record<LocalDataKey, unknown[]>>;
+export type BackupData = Partial<Record<BackupDataKey, unknown[]>>;
 
 interface BackupFile {
   sistema: string;
@@ -26,7 +29,7 @@ interface BackupFile {
   exportadoEm: string;
   dados: BackupData;
   /** Tipos que estavam ilegíveis na exportação e ficaram fora do arquivo. */
-  ausentes: LocalDataKey[];
+  ausentes: BackupDataKey[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -41,43 +44,10 @@ function stringFields(record: Record<string, unknown>, fields: string[]): string
 }
 
 /** Valida um registro; retorna o motivo da recusa ou null se estiver válido. */
-function validateRecord(key: LocalDataKey, record: unknown): string | null {
+function validateRecord(key: BackupDataKey, record: unknown): string | null {
   if (!isRecord(record)) return "registro não é um objeto";
   if (typeof record.id !== "string" || record.id === "") return 'campo "id" ausente ou vazio';
   switch (key) {
-    case LOCAL_KEYS.rfqs: {
-      const bad = stringFields(record, ["accountName", "title", "processRef", "deadline", "text", "createdAt"]);
-      if (bad) return bad;
-      if (!Array.isArray(record.products) || record.products.some((p) => typeof p !== "string")) {
-        return 'campo "products" não é uma lista de textos';
-      }
-      return null;
-    }
-    case LOCAL_KEYS.pipeline: {
-      const bad = stringFields(record, ["accountName", "title"]);
-      if (bad) return bad;
-      if (!(PIPELINE_STAGES as readonly string[]).includes(record.stage as string)) {
-        return 'campo "stage" não é uma etapa conhecida';
-      }
-      if (record.valueBrl !== null && (typeof record.valueBrl !== "number" || !Number.isFinite(record.valueBrl))) {
-        return 'campo "valueBrl" não é número nem vazio';
-      }
-      if (
-        record.probability !== null &&
-        (typeof record.probability !== "number" || record.probability < 0 || record.probability > 1)
-      ) {
-        return 'campo "probability" fora do intervalo de 0 a 1';
-      }
-      if (typeof record.exclusiveFrictape !== "boolean") {
-        return 'campo "exclusiveFrictape" não é verdadeiro/falso';
-      }
-      for (const optional of ["nextAction", "followUpDate"]) {
-        if (record[optional] !== undefined && typeof record[optional] !== "string") {
-          return `campo "${optional}" não é texto`;
-        }
-      }
-      return null;
-    }
     case LOCAL_KEYS.messages: {
       const bad = stringFields(record, ["author", "text", "createdAt"]);
       if (bad) return bad;
@@ -98,7 +68,7 @@ function validateRecord(key: LocalDataKey, record: unknown): string | null {
 }
 
 /** Valida a lista de um tipo; retorna motivo com posição ou null se válida. */
-function validateList(key: LocalDataKey, value: unknown): string | null {
+function validateList(key: BackupDataKey, value: unknown): string | null {
   if (!Array.isArray(value)) return "não é uma lista de registros";
   const ids = new Set<string>();
   for (let i = 0; i < value.length; i++) {
@@ -111,10 +81,10 @@ function validateList(key: LocalDataKey, value: unknown): string | null {
   return null;
 }
 
-const LOCAL_DATA_ENTRIES = Object.entries(LOCAL_DATA_TYPES) as [LocalDataKey, string][];
+const BACKUP_ENTRIES = Object.entries(BACKUP_DATA_TYPES) as [BackupDataKey, string][];
 
-function labelOf(key: LocalDataKey): string {
-  return LOCAL_DATA_TYPES[key];
+function labelOf(key: BackupDataKey): string {
+  return BACKUP_DATA_TYPES[key];
 }
 
 /** Nome do arquivo com a data local do aparelho, não UTC. */
@@ -126,7 +96,7 @@ export function backupFileName(date: Date): string {
 export type CollectResult =
   | { ok: true; file: BackupFile }
   | { ok: false; reason: "blocked" | "empty" }
-  | { ok: false; reason: "only-corrupted"; ausentes: LocalDataKey[] };
+  | { ok: false; reason: "only-corrupted"; ausentes: BackupDataKey[] };
 
 /**
  * Monta o backup a partir do navegador. Leitura bloqueada não gera arquivo
@@ -135,9 +105,9 @@ export type CollectResult =
  */
 export function collectBackup(now: Date, storage?: LocalStorageLike): CollectResult {
   const dados: BackupData = {};
-  const ausentes: LocalDataKey[] = [];
+  const ausentes: BackupDataKey[] = [];
   let records = 0;
-  for (const [key] of LOCAL_DATA_ENTRIES) {
+  for (const [key] of BACKUP_ENTRIES) {
     const read = readLocalDataRaw(key, storage);
     if (read.blocked) return { ok: false, reason: "blocked" };
     if (read.raw === null) {
@@ -178,8 +148,15 @@ export function collectBackup(now: Date, storage?: LocalStorageLike): CollectRes
 }
 
 export type ParseResult =
-  | { ok: true; dados: BackupData; ausentes: LocalDataKey[] }
+  | { ok: true; dados: BackupData; ausentes: BackupDataKey[]; ignorados: LocalDataKey[] }
   | { ok: false; error: string };
+
+/** Tipos de arquivo antigo que hoje moram no banco e são ignorados. */
+const TIPOS_IGNORADOS: LocalDataKey[] = [LOCAL_KEYS.rfqs, LOCAL_KEYS.pipeline];
+export const ROTULOS_IGNORADOS: Record<string, string> = {
+  [LOCAL_KEYS.rfqs]: "RFQs manuais",
+  [LOCAL_KEYS.pipeline]: "Oportunidades do Pipeline",
+};
 
 /** Valida o arquivo inteiro; um registro inválido recusa o arquivo todo. */
 export function parseBackupFile(text: string): ParseResult {
@@ -198,21 +175,35 @@ export function parseBackupFile(text: string): ParseResult {
   if (!isRecord(parsed.dados) || !Array.isArray(parsed.ausentes)) {
     return { ok: false, error: "Arquivo inválido: estrutura de backup incompleta. Nada foi alterado." };
   }
-  const known = new Set<string>(Object.keys(LOCAL_DATA_TYPES));
-  const ausentes: LocalDataKey[] = [];
+  const known = new Set<string>(Object.keys(BACKUP_DATA_TYPES));
+  const ignoradosSet = new Set<string>(TIPOS_IGNORADOS);
+  const ausentes: BackupDataKey[] = [];
+  const ignorados: LocalDataKey[] = [];
   for (const entry of parsed.ausentes) {
-    if (typeof entry !== "string" || !known.has(entry) || ausentes.includes(entry as LocalDataKey)) {
+    if (typeof entry !== "string" || (!known.has(entry) && !ignoradosSet.has(entry))) {
       return { ok: false, error: "Arquivo inválido: lista de tipos ausentes incorreta. Nada foi alterado." };
     }
-    ausentes.push(entry as LocalDataKey);
+    if (ignoradosSet.has(entry)) {
+      if (!ignorados.includes(entry as LocalDataKey)) ignorados.push(entry as LocalDataKey);
+    } else if (!ausentes.includes(entry as BackupDataKey)) {
+      ausentes.push(entry as BackupDataKey);
+    } else {
+      return { ok: false, error: "Arquivo inválido: lista de tipos ausentes incorreta. Nada foi alterado." };
+    }
   }
   const dados: BackupData = {};
   for (const key of Object.keys(parsed.dados)) {
+    if (ignoradosSet.has(key)) {
+      // Arquivo antigo: RFQs e Pipeline hoje estão no banco; o conteúdo é
+      // ignorado e os dados antigos do navegador ficam como estão.
+      if (!ignorados.includes(key as LocalDataKey)) ignorados.push(key as LocalDataKey);
+      continue;
+    }
     if (!known.has(key)) {
       return { ok: false, error: "Arquivo inválido: contém um tipo de dado desconhecido. Nada foi alterado." };
     }
   }
-  for (const [key] of LOCAL_DATA_ENTRIES) {
+  for (const [key] of BACKUP_ENTRIES) {
     const inData = key in parsed.dados;
     const inAbsent = ausentes.includes(key);
     if (inData === inAbsent) {
@@ -231,11 +222,11 @@ export function parseBackupFile(text: string): ParseResult {
     }
     dados[key] = parsed.dados[key] as unknown[];
   }
-  return { ok: true, dados, ausentes };
+  return { ok: true, dados, ausentes, ignorados };
 }
 
 export interface RestorePreviewLine {
-  key: LocalDataKey;
+  key: BackupDataKey;
   label: string;
   /** Itens no arquivo; null quando o tipo não veio no arquivo. */
   inFile: number | null;
@@ -244,19 +235,19 @@ export interface RestorePreviewLine {
 }
 
 /** Texto bruto de cada tipo no momento da prévia, para conferir na confirmação. */
-export type RestoreSnapshot = Record<LocalDataKey, string | null>;
+export type RestoreSnapshot = Partial<Record<BackupDataKey, string | null>>;
 
 /** Contagem para a tela de confirmação, sem gravar nada. */
 export function restorePreview(
   dados: BackupData,
-  ausentes: LocalDataKey[],
+  ausentes: BackupDataKey[],
   storage?: LocalStorageLike,
 ):
   | { ok: true; lines: RestorePreviewLine[]; snapshot: RestoreSnapshot }
   | { ok: false; reason: "blocked" } {
   const lines: RestorePreviewLine[] = [];
   const snapshot = {} as RestoreSnapshot;
-  for (const [key, label] of LOCAL_DATA_ENTRIES) {
+  for (const [key, label] of BACKUP_ENTRIES) {
     const read = readLocalDataRaw(key, storage);
     if (read.blocked) return { ok: false, reason: "blocked" };
     snapshot[key] = read.raw;
@@ -294,8 +285,8 @@ export function applyRestore(
   storage?: LocalStorageLike,
   snapshot?: RestoreSnapshot,
 ): RestoreResult {
-  const keys = LOCAL_DATA_ENTRIES.map(([key]) => key).filter((key) => key in dados);
-  const originals = new Map<LocalDataKey, string | null>();
+  const keys = BACKUP_ENTRIES.map(([key]) => key).filter((key) => key in dados);
+  const originals = new Map<BackupDataKey, string | null>();
   for (const key of keys) {
     const read = readLocalDataRaw(key, storage);
     if (read.blocked) return { ok: false, reason: "blocked" };
@@ -304,7 +295,7 @@ export function applyRestore(
     if (snapshot && read.raw !== snapshot[key]) return { ok: false, reason: "changed" };
     originals.set(key, read.raw);
   }
-  const written: LocalDataKey[] = [];
+  const written: BackupDataKey[] = [];
   for (const key of keys) {
     if (!writeLocalRaw(key, JSON.stringify(dados[key]), storage)) {
       let rollbackOk = true;

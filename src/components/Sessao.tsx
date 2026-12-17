@@ -22,7 +22,8 @@ const ROTULO_PAPEL: Record<string, string> = {
 /**
  * Quem está conectado, segundo o servidor. Sem cadastro ou desativada, a
  * pessoa vê só o aviso. Se a API estiver fora do ar (ou sem configuração),
- * avisa e mantém as telas como hoje, porque os dados ainda são locais.
+ * avisa e mantém as telas; RFQ e Pipeline avisam e não gravam no
+ * navegador como alternativa.
  */
 export function Sessao({ children }: { children: ReactNode }) {
   const [eu, setEu] = useState<Eu | null>(null);
@@ -39,7 +40,7 @@ export function Sessao({ children }: { children: ReactNode }) {
         setEu({
           estado: "api-fora",
           aviso:
-            "Não foi possível confirmar quem está conectado (API fora do ar). As telas seguem com os dados deste navegador.",
+            "Não foi possível confirmar quem está conectado (API fora do ar). RFQs e Pipeline não gravam neste navegador como alternativa.",
         });
       })
       .finally(() => clearTimeout(prazo));

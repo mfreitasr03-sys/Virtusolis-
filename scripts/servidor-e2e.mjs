@@ -46,6 +46,12 @@ writeFileSync(
     semCadastro: token("sem-cadastro@exemplo.test"),
     naoAdmin1280: token("nao-admin-1280@exemplo.test"),
     naoAdmin390: token("nao-admin-390@exemplo.test"),
+    diretora: token("diretora@exemplo.test"),
+    comercial: token("comercial@exemplo.test"),
+    comercial2: token("comercial2@exemplo.test"),
+    procurement: token("procurement@exemplo.test"),
+    processos: token("processos@exemplo.test"),
+    estagiaria: token("estagiaria@exemplo.test"),
   }),
 );
 

@@ -1,4 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
+import { cadastrarEquipe, entrarComo, limparItens, tokens } from "./tokens";
+
+// RFQs e Pipeline moram no banco: entra como administrador fictício e cada
+// teste começa com as listas vazias.
+test.beforeEach(async ({ page, request }) => {
+  await cadastrarEquipe(request);
+  await limparItens(request);
+  await entrarComo(page, tokens().admin);
+});
 
 const ROUTES = ["/", "/radar", "/rfq", "/tradutor", "/pipeline", "/conhecimento", "/workspace"];
 const WIDTHS = [1280, 390];
@@ -45,16 +54,14 @@ for (const width of WIDTHS) {
   });
 }
 
-test("gravação que falha não mostra salvo nem cria registro", async ({ page }) => {
-  await page.addInitScript(() => {
-    Storage.prototype.setItem = () => {
-      throw new DOMException("quota", "QuotaExceededError");
-    };
-  });
+test("API fora do ar não mostra salvo, não cria registro e mantém o digitado", async ({ page }) => {
+  await page.route("**/api/oportunidades", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.continue(),
+  );
   await page.goto("/pipeline");
   await page.getByLabel(/Título/).fill("Oportunidade sem gravação");
   await page.getByRole("button", { name: "Adicionar ao Pipeline" }).click();
-  await expect(page.getByText("Não foi possível gravar neste navegador. Nada foi confirmado como salvo.")).toBeVisible();
+  await expect(page.getByText(/API fora do ar.*Nada foi salvo neste navegador/)).toBeVisible();
   await expect(page.locator("article.card strong", { hasText: "Oportunidade sem gravação" })).toHaveCount(0);
   await expect(page.getByLabel(/Título/)).toHaveValue("Oportunidade sem gravação");
 });
