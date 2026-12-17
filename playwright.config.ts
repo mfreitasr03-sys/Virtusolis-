@@ -16,7 +16,9 @@ export default defineConfig({
     // pelo wrangler, os mesmos que serão publicados, com D1 local e
     // token assinado por chave gerada na hora (servidor-e2e.mjs).
     command: "node scripts/servidor-e2e.mjs",
-    url: "http://127.0.0.1:3100",
+    // Porta, não URL: a conferência por URL pode ser respondida por um
+    // proxy do ambiente antes de o servidor subir.
+    port: 3100,
     reuseExistingServer: !process.env.CI,
     timeout: 240_000,
   },
