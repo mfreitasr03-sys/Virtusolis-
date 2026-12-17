@@ -38,14 +38,24 @@ envio. `npm run start` serve essa prévia de publicação localmente;
 uso local com a base real é pelo `npm run dev`. Nada foi publicado ainda: conta, login (Cloudflare Access) e
 publicação dependem de decisão de Marlon.
 
-Identidade, papéis e banco (etapas 1 e 2 de 5 dos dados compartilhados):
+Identidade, papéis e banco (etapas 1 a 3 de 5 dos dados compartilhados):
 um Worker pequeno atende `/api/*`, valida o token do Cloudflare Access e
-guarda pessoas, papéis, RFQs e Pipeline no D1 (`migrations/`). RFQs e
-oportunidades são da equipe ativa inteira, com autoria, conflito de
-edição avisado e apagar recuperável por administrador ou diretora. Até a
-etapa (4), o backup cobre só mensagens e cards do Workspace, que ainda
-estão no navegador; arquivo antigo com RFQs/Pipeline restaura só esses e
-avisa o que foi ignorado. Localmente, o teste de
+guarda pessoas, papéis, RFQs, Pipeline e Workspace no D1 (`migrations/`). RFQs,
+oportunidades, mensagens e cards são da equipe ativa inteira, com
+autoria da pessoa conectada (sem seletor de autor DEMO), conflito de
+edição avisado onde há edição e apagar recuperável por administrador ou
+diretora. Card automático é montado no servidor a partir de tipo e lista
+fechada de campos: campo extra é recusado e contato/margem não são
+gravados nele, então todos leem o mesmo card, sem filtro de leitura por
+papel. Dicas da tela são textos fixos e genéricos, visíveis a todos, e o
+servidor aceita só os identificadores conhecidos do código. A minuta do
+Translator passa pela trava de margem também no servidor; ela detecta
+palavras, não garante sigilo, e mensagem digitada à mão fica fora dessa
+garantia. RFQ exclusiva é recusada no servidor para `#cotacoes-rfq`.
+Mensagem até 5 mil caracteres, minuta até 20 mil, histórico de 50 em 50.
+Até a etapa (4), o backup só exporta mensagens e cards antigos que ainda
+estiverem neste navegador, sem restauração e sem apagar esses dados; o
+que está no banco fica fora do arquivo até lá. Localmente, o teste de
 navegador sobe D1 local e token assinado por chave gerada na hora
 (`scripts/servidor-e2e.mjs`), sem conta. Nenhum e-mail ou nome da equipe
 entra no repositório: o primeiro administrador e a configuração do Access

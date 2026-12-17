@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Cliente da API de itens compartilhados (RFQs e Pipeline no D1).
+ * Cliente da API de itens compartilhados (RFQs, Pipeline e Workspace no D1).
  * API fora do ar nunca vira gravação no navegador: o erro sobe para a
  * tela avisar e manter o que foi digitado.
  */
@@ -101,4 +101,87 @@ export function linhaAutoria(item: Autoria): string {
 export function dataBR(valor: string): string {
   const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor);
   return partes ? `${partes[3]}/${partes[2]}/${partes[1]}` : valor;
+}
+
+export interface WorkspaceBanco {
+  seq: number;
+  id: string;
+  canal: string;
+  tipo: "mensagem" | "card";
+  origem: string | null;
+  titulo: string;
+  texto: string;
+  versao: number;
+  criadoPorId: string;
+  criadoPorNome: string;
+  criadoEm: string;
+  atualizadoPorNome: string;
+  atualizadoEm: string;
+  apagadoPorNome: string | null;
+  apagadoEm: string | null;
+}
+
+export interface ListaWorkspace {
+  erro?: string;
+  itens: WorkspaceBanco[];
+  apagados?: WorkspaceBanco[];
+  apagadosTemMais?: boolean;
+  apagadosProximoCursor?: string | null;
+  temMais: boolean;
+  proximoCursor: number | null;
+  permissoes: { apagar: "tudo" | "proprio" | "nada"; restaurar: boolean };
+  euId: string;
+}
+
+export interface TentativaEnvio {
+  chave: string;
+  ultimoSucesso?: { assinatura: string; em: number; aviso: string };
+}
+
+/** Janela em que repetir o mesmo card é clique repetido, não decisão. */
+const JANELA_CLIQUE_REPETIDO_MS = 1200;
+
+/**
+ * Compartilha card automático gravando no banco: só confirma depois da
+ * resposta do servidor. A chave fica na tentativa: falha de rede mantém a
+ * mesma chave (repetir não duplica); sucesso, conteúdo mudado ou item
+ * apagado encerram a tentativa e a próxima ganha chave nova.
+ */
+export async function compartilharCard(
+  tentativa: TentativaEnvio,
+  origem: string,
+  canal: string,
+  campos: Record<string, unknown>,
+): Promise<{ ok: boolean; aviso: string }> {
+  // Um lugar só para as quatro origens: a trava de clique solta quando o
+  // servidor responde, então repetir o mesmo conteúdo no mesmo canal logo
+  // após o sucesso não cria outro card. Depois da janela, compartilhar de
+  // propósito continua possível.
+  const assinatura = JSON.stringify({ origem, canal, campos });
+  const ultimo = tentativa.ultimoSucesso;
+  if (ultimo && ultimo.assinatura === assinatura &&
+      Date.now() - ultimo.em < JANELA_CLIQUE_REPETIDO_MS) {
+    return { ok: true, aviso: ultimo.aviso };
+  }
+  try {
+    const { status, corpo } = await pedirApi<{ item: WorkspaceBanco }>("/api/workspace", "POST", {
+      chaveEnvio: tentativa.chave,
+      canal,
+      tipo: "card",
+      origem,
+      campos,
+    });
+    if (status === 200 || status === 201) {
+      tentativa.chave = crypto.randomUUID();
+      const aviso = corpo.aviso
+        ? `Compartilhado em ${canal}. ${corpo.aviso}`
+        : `Compartilhado em ${canal}.`;
+      tentativa.ultimoSucesso = { assinatura, em: Date.now(), aviso };
+      return { ok: true, aviso };
+    }
+    if (corpo.repetidoDiferente || corpo.apagado) tentativa.chave = crypto.randomUUID();
+    return { ok: false, aviso: corpo.erro ?? AVISO_API_FORA };
+  } catch {
+    return { ok: false, aviso: AVISO_API_FORA };
+  }
 }

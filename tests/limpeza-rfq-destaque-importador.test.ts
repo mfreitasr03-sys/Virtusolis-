@@ -5,7 +5,6 @@ import { join, resolve } from "node:path";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { LOCAL_KEYS, useLocalState, type LocalDataKey } from "../src/components/localStore";
 import { useFeaturedRfqOpen } from "../src/components/useFeaturedRfqOpen";
 import {
   FEATURED_RFQ,
@@ -31,75 +30,6 @@ describe("RFQ em destaque: registro único e encerramento", () => {
 describe("remoção de acentos unificada", () => {
   it("foldText remove acentos e baixa a caixa", () => {
     expect(foldText("Iluminação ÁREA Classificada")).toBe("iluminacao area classificada");
-  });
-});
-
-describe("useLocalState grava antes de confirmar", () => {
-  function captureSetter(key: LocalDataKey) {
-    let setter: ((next: string[]) => boolean) | null = null;
-    function Probe() {
-      const [, setValue] = useLocalState<string[]>(key, []);
-      setter = setValue;
-      return null;
-    }
-    renderToString(createElement(Probe));
-    const captured = setter as ((next: string[]) => boolean) | null;
-    if (!captured) throw new Error("setter não capturado");
-    return captured;
-  }
-
-  function withWindow(storage: { getItem: () => string | null; setItem: (k: string, v: string) => void }) {
-    const events: string[] = [];
-    const original = Object.getOwnPropertyDescriptor(globalThis, "window");
-    Object.defineProperty(globalThis, "window", {
-      configurable: true,
-      value: {
-        localStorage: storage,
-        dispatchEvent: (event: Event) => {
-          events.push(event.type);
-          return true;
-        },
-        addEventListener: () => undefined,
-        removeEventListener: () => undefined,
-      },
-    });
-    return {
-      events,
-      restore() {
-        if (original) Object.defineProperty(globalThis, "window", original);
-        else delete (globalThis as Record<string, unknown>).window;
-      },
-    };
-  }
-
-  it("gravação que falha retorna false e não dispara evento", () => {
-    const setter = captureSetter(LOCAL_KEYS.rfqs);
-    const fake = withWindow({
-      getItem: () => null,
-      setItem: () => { throw new Error("quota"); },
-    });
-    try {
-      expect(setter(["x"])).toBe(false);
-      expect(fake.events).toEqual([]);
-    } finally {
-      fake.restore();
-    }
-  });
-
-  it("gravação que funciona retorna true, grava e dispara evento", () => {
-    const setter = captureSetter(LOCAL_KEYS.pipeline);
-    const stored = new Map<string, string>();
-    const fake = withWindow({
-      getItem: () => null,
-      setItem: (k, v) => { stored.set(k, v); },
-    });
-    try {
-      expect(setter(["x"])).toBe(true);
-      expect(stored.get("virtusolis:pipeline")).toBe('["x"]');
-      expect(fake.events).toEqual(["virtusolis:pipeline"]);
-    } finally {
-      fake.restore();
-    }
   });
 });
 

@@ -5,13 +5,14 @@ import Link from "next/link";
 import { FEATURED_RFQ } from "../../src/domain/featuredRfq";
 import { useFeaturedRfqOpen } from "../../src/components/useFeaturedRfqOpen";
 import { classifyRfqText, evaluateRfqExclusivity, modalityForAccount } from "../../src/domain/rules";
-import { shareToWorkspace, useAccountNameField } from "../../src/components/localStore";
+import { useAccountNameField } from "../../src/components/localStore";
 import { createSubmitGuard } from "../../src/components/submitGuard";
 import { pipelineHrefFromRfq, translatorHrefFromRfq } from "../../src/domain/pipelineLink";
 import { ConflitoItem, type CampoConflito } from "../../src/components/ConflitoItem";
 import { AvisoLista } from "../../src/components/AvisoLista";
 import {
   AVISO_API_FORA,
+  compartilharCard,
   dataBR,
   linhaAutoria,
   pedirApi,
@@ -51,6 +52,8 @@ export default function RfqPage() {
   const [accountName, setAccountName] = useAccountNameField();
   const submitGuard = useRef(createSubmitGuard());
   const chaveEnvio = useRef(crypto.randomUUID());
+  const tentativaCompartilhar = useRef({ chave: crypto.randomUUID() });
+  const compartilharGuard = useRef(createSubmitGuard());
   const [exclusive, setExclusive] = useState(false);
   const [title, setTitle] = useState("");
   const [processRef, setProcessRef] = useState("");
@@ -347,23 +350,30 @@ export default function RfqPage() {
     void carregar();
   }
 
-  function share() {
+  async function share() {
     if (exclusivity.blocked) {
       setNotice("Exclusiva Frictape não vai para #cotacoes-rfq como caça: ela vive no Pipeline.");
       return;
     }
-    const shared = shareToWorkspace(
-      "#cotacoes-rfq",
-      `RFQ: ${title || "sem título"}`,
-      `${accountName} · ${processRef} · prazo ${deadline} · produtos: ${exclusivity.productsToSave.join(", ") || "a validar"}`,
-    );
-    setNotice(
-      shared
-        ? exclusivity.warning
-          ? `Compartilhado em #cotacoes-rfq. ${exclusivity.warning}`
-          : "Compartilhado em #cotacoes-rfq."
-        : "Não foi possível gravar neste navegador. Nada foi compartilhado.",
-    );
+    if (!compartilharGuard.current.tryAcquire()) return;
+    try {
+      const resultado = await compartilharCard(
+        tentativaCompartilhar.current,
+        "rfq",
+        "#cotacoes-rfq",
+        {
+          conta: accountName,
+          titulo: title,
+          referencia: processRef,
+          prazo: deadline,
+          exclusiva: exclusive,
+          produtos: exclusivity.productsToSave,
+        },
+      );
+      setNotice(resultado.aviso);
+    } finally {
+      compartilharGuard.current.release();
+    }
   }
 
   const podeApagar = (rfq: RfqBanco) =>
@@ -445,7 +455,7 @@ export default function RfqPage() {
               Cancelar edição
             </button>
           )}
-          <button type="button" className="btn" onClick={share}>
+          <button type="button" className="btn" onClick={() => void share()}>
             Enviar para #cotacoes-rfq
           </button>
         </div>

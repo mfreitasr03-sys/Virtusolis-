@@ -3,7 +3,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { buildAccountCard } from "../../src/domain/radarCard";
+import { accountCardFields } from "../../src/domain/radarCard";
 import { modalityForAccount } from "../../src/domain/rules";
 import { ShareAccountButton } from "../../src/components/ShareAccountButton";
 import { foldText } from "../../src/domain/text";
@@ -110,7 +110,7 @@ function RadarContent() {
           <p className="row-actions">
             <Link className="btn" href={`/rfq?conta=${encodeURIComponent(selected.name)}`}>Registrar RFQ manual</Link>
             <Link className="btn" href={`/pipeline?conta=${encodeURIComponent(selected.name)}`}>Criar oportunidade</Link>
-            <ShareAccountButton key={selected.id} {...buildAccountCard(selected, selectedOffer)} />
+            <ShareAccountButton key={selected.id} campos={accountCardFields(selected, selectedOffer)} />
           </p>
           <h3>Contatos (nome · cargo · papel no ciclo de compra)</h3>
           {selectedContacts.length === 0 ? (

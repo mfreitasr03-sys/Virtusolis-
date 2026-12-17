@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   clientDraftPt,
   factoryEmailEn,
@@ -9,11 +9,12 @@ import {
   TRANSLATOR_PRODUCTS,
 } from "../../src/domain/translator";
 import {
-  shareToWorkspace,
   useAccountNameField,
   useInitialParam,
   useInitialParamField,
 } from "../../src/components/localStore";
+import { compartilharCard } from "../../src/components/apiItens";
+import { createSubmitGuard } from "../../src/components/submitGuard";
 
 export default function TranslatorPage() {
   const [accountName, setAccountName] = useAccountNameField();
@@ -25,6 +26,8 @@ export default function TranslatorPage() {
   const [deadline, setDeadline] = useInitialParamField("prazo");
   const [scopeNotes, setScopeNotes] = useState("");
   const [notice, setNotice] = useState("");
+  const submitGuard = useRef(createSubmitGuard());
+  const tentativaCompartilhar = useRef({ chave: crypto.randomUUID() });
 
   const input = { accountName, product, rfqTitle, processRef, deadline, scopeNotes };
   const [enDraft, setEnDraft] = useState<string | null>(null);
@@ -92,12 +95,14 @@ export default function TranslatorPage() {
               setNotice("Bloqueado: a minuta EN contém margem/desconto. Remova antes de compartilhar.");
               return;
             }
-            const shared = shareToWorkspace(
-              "#comex-importacao",
-              `Minuta fábrica: ${product || "produto a confirmar"}${accountName.trim() ? ` — ${accountName.trim()}` : ""}`,
-              en,
-            );
-            setNotice(shared ? "Compartilhado em #comex-importacao." : "Não foi possível gravar neste navegador. Nada foi compartilhado.");
+            if (!submitGuard.current.tryAcquire()) return;
+            void compartilharCard(tentativaCompartilhar.current, "translator", "#comex-importacao", {
+              produto: product,
+              conta: accountName,
+              minuta: en,
+            })
+              .then((resultado) => setNotice(resultado.aviso))
+              .finally(() => submitGuard.current.release());
           }}
         >
           Compartilhar em #comex-importacao
