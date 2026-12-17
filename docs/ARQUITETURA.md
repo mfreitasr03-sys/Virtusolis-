@@ -182,6 +182,13 @@ Bravante Offshore, 1 contato).
 ## 7. Módulos e fluxos principais
 
 1. **Dashboard** → KPIs reais, RFQ real 7004707427, contas A, atalhos.
+   Backup dos dados **existe hoje**: exportar/restaurar em arquivo JSON
+   (versão do formato, data local no nome) tudo o que está salvo no
+   navegador — RFQs, Pipeline, mensagens e cards do Workspace — sem a
+   base de contas/contatos, sem envio e sem nuvem. Restaurar valida cada
+   registro, mostra contagens, só grava após confirmação e é tudo ou
+   nada; tipo ilegível na exportação fica registrado no arquivo e não é
+   alterado na restauração.
 2. **BD Radar** → busca/filtro → detalhe da conta → oferta, modalidade,
    margem, portal e contatos. Atalho Radar → Workspace **existe hoje**:
    card da conta em `#bd-operadoras` sem contatos e sem estratégia de
@@ -323,7 +330,8 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 
 - **Existe hoje**: Dashboard, BD Radar, RFQ Intelligence manual, Technical
   Translator, Pipeline, guia rápido do portfólio, Workspace e Dicas da
-  tela, com persistência local no navegador; base real só local e seed
+  tela, com persistência local no navegador e backup em arquivo JSON
+  no Dashboard; base real só local e seed
   sintética no repositório; RFQ Petrobras 7004707427 de fonte pública.
 - **DEMO/assistivo**: análise determinística de RFQ e do guia, personas do
   Workspace. Pipeline nasce vazio, sem valor de exemplo tratado como real.

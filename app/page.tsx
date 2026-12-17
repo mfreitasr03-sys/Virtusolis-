@@ -1,6 +1,7 @@
 import { FEATURED_RFQ, isFeaturedRfqOpen } from "../src/domain/featuredRfq";
 import { dashboardKpis } from "../src/domain/kpis";
 import { repository } from "../src/data/repository";
+import BackupSection from "../src/components/BackupSection";
 
 // Dinâmico: o estado aberto/encerrado da RFQ em destaque depende da data.
 export const dynamic = "force-dynamic";
@@ -85,6 +86,8 @@ export default function DashboardPage() {
           </article>
         ))}
       </section>
+
+      <BackupSection />
 
       <footer>
         {seedKind === "real-local" ? "Base real local" : "Seed sintética de exemplo"}: {kpis.accounts} empresas, {kpis.contacts} contatos,{" "}

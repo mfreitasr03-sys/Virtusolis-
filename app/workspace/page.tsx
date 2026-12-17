@@ -3,6 +3,7 @@
 import { useState } from "react";
 import {
   CHANNELS,
+  LOCAL_KEYS,
   useLocalState,
   type SharedCard,
 } from "../../src/components/localStore";
@@ -21,8 +22,9 @@ export default function WorkspacePage() {
   const [channel, setChannel] = useState<string>(CHANNELS[0]);
   const [author, setAuthor] = useState(AUTHORS[0]);
   const [text, setText] = useState("");
-  const [messages, setMessages] = useLocalState<Message[]>("workspace-messages", []);
-  const [cards] = useLocalState<SharedCard[]>("workspace-cards", []);
+  const [notice, setNotice] = useState("");
+  const [messages, setMessages] = useLocalState<Message[]>(LOCAL_KEYS.messages, []);
+  const [cards] = useLocalState<SharedCard[]>(LOCAL_KEYS.cards, []);
 
   function send() {
     if (!text.trim()) return;
@@ -30,7 +32,11 @@ export default function WorkspacePage() {
       { id: `msg-${crypto.randomUUID()}`, channel, author, text, createdAt: new Date().toISOString() },
       ...messages,
     ];
-    setMessages(next);
+    if (!setMessages(next)) {
+      setNotice("Não foi possível gravar neste navegador. A mensagem não foi enviada.");
+      return;
+    }
+    setNotice("");
     setText("");
   }
 
@@ -67,6 +73,7 @@ export default function WorkspacePage() {
         </label>
         <label>Mensagem em {channel}<textarea value={text} onChange={(e) => setText(e.target.value)} /></label>
         <button type="button" className="btn primary" onClick={send}>Enviar no canal</button>
+        {notice && <p className="warn">{notice}</p>}
       </form>
 
       <h2>Cards compartilhados em {channel}</h2>

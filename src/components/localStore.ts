@@ -6,17 +6,71 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 export interface LocalStorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
 }
+
+/**
+ * Tipos de dado salvos no navegador, em um lugar só: as telas gravam por
+ * estas chaves e o backup exporta/restaura exatamente esta lista, para um
+ * tipo novo não ficar fora do backup sem ninguém perceber.
+ */
+export const LOCAL_KEYS = {
+  rfqs: "rfqs-manuais",
+  pipeline: "pipeline",
+  messages: "workspace-messages",
+  cards: "workspace-cards",
+} as const;
+
+export type LocalDataKey = (typeof LOCAL_KEYS)[keyof typeof LOCAL_KEYS];
+
+export const LOCAL_DATA_TYPES: { key: LocalDataKey; label: string }[] = [
+  { key: LOCAL_KEYS.rfqs, label: "RFQs manuais" },
+  { key: LOCAL_KEYS.pipeline, label: "Oportunidades do Pipeline" },
+  { key: LOCAL_KEYS.messages, label: "Mensagens do Workspace" },
+  { key: LOCAL_KEYS.cards, label: "Cards do Workspace" },
+];
 
 /**
  * Única rotina de leitura bruta: qualquer falha vira null, inclusive o
  * próprio acesso a window.localStorage lançar (SecurityError).
  */
 function readLocalRaw(key: string, storage?: LocalStorageLike): string | null {
+  const result = readLocalDataRaw(key, storage);
+  return result.blocked ? null : result.raw;
+}
+
+/**
+ * Leitura bruta distinguindo acesso bloqueado de ausência de dado: para o
+ * backup, bloqueado não pode parecer vazio.
+ */
+export function readLocalDataRaw(
+  key: string,
+  storage?: LocalStorageLike,
+): { blocked: true } | { blocked: false; raw: string | null } {
   try {
-    return (storage ?? window.localStorage).getItem(`virtusolis:${key}`);
+    return { blocked: false, raw: (storage ?? window.localStorage).getItem(`virtusolis:${key}`) };
   } catch {
-    return null;
+    return { blocked: true };
+  }
+}
+
+/** Grava texto bruto; null remove a chave. Retorna true só se gravou/removeu. */
+export function writeLocalRaw(
+  key: string,
+  raw: string | null,
+  storage?: LocalStorageLike,
+): boolean {
+  try {
+    const target = storage ?? window.localStorage;
+    if (raw === null) {
+      if (!target.removeItem) return false;
+      target.removeItem(`virtusolis:${key}`);
+    } else {
+      target.setItem(`virtusolis:${key}`, raw);
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -59,7 +113,7 @@ export interface SharedCard {
 }
 
 export function shareToWorkspace(channel: string, title: string, body: string): boolean {
-  const cards = loadLocal<SharedCard[]>("workspace-cards", []);
+  const cards = loadLocal<SharedCard[]>(LOCAL_KEYS.cards, []);
   cards.unshift({
     id: `card-${crypto.randomUUID()}`,
     channel,
@@ -67,8 +121,8 @@ export function shareToWorkspace(channel: string, title: string, body: string): 
     body,
     createdAt: new Date().toISOString(),
   });
-  const saved = saveLocal("workspace-cards", cards);
-  if (saved) window.dispatchEvent(new Event("virtusolis:workspace-cards"));
+  const saved = saveLocal(LOCAL_KEYS.cards, cards);
+  if (saved) notifyLocalDataChanged(LOCAL_KEYS.cards);
   return saved;
 }
 
@@ -80,6 +134,12 @@ export const CHANNELS = [
 ] as const;
 
 const cache = new Map<string, { raw: string | null; value: unknown }>();
+
+/** Avisa as telas montadas que o dado local mudou por fora (restauração). */
+export function notifyLocalDataChanged(key: string): void {
+  cache.delete(key);
+  window.dispatchEvent(new Event(`virtusolis:${key}`));
+}
 
 function snapshot<T>(key: string, fallback: T): T {
   const raw = readLocalRaw(key);

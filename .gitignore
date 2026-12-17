@@ -20,7 +20,7 @@ data-real/
 *seed-real*
 prospectos-seed.json
 *contatos*.json
-backup*
+virtusolis-backup-*.json
 
 # Artefatos do Playwright
 test-results/

@@ -2,12 +2,11 @@
 
 import { useRef, useState } from "react";
 import { forecast, parseProbabilityInput, parseValueInput } from "../../src/domain/rules";
-import type { Opportunity } from "../../src/domain/types";
-import { useAccountNameField, useInitialParam, useInitialParamField, useLocalState } from "../../src/components/localStore";
+import { PIPELINE_STAGES, type Opportunity } from "../../src/domain/types";
+import { LOCAL_KEYS, useAccountNameField, useInitialParam, useInitialParamField, useLocalState } from "../../src/components/localStore";
 import { hasSameAccountAndTitle, UNCONFIRMED_ACCOUNT } from "../../src/domain/pipelineLink";
 import { createSubmitGuard } from "../../src/components/submitGuard";
 
-const STAGES = ["qualificacao", "proposta", "negociacao", "fechamento", "ganha", "perdida"];
 const STAGE_LABELS: Record<string, string> = {
   qualificacao: "Qualificação", proposta: "Proposta", negociacao: "Negociação",
   fechamento: "Fechamento", ganha: "Ganha", perdida: "Perdida",
@@ -17,13 +16,13 @@ const brl = (value: number) =>
   value.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 
 export default function PipelinePage() {
-  const [opportunities, setOpportunities] = useLocalState<Opportunity[]>("pipeline", []);
+  const [opportunities, setOpportunities] = useLocalState<Opportunity[]>(LOCAL_KEYS.pipeline, []);
   const [accountName, setAccountName] = useAccountNameField();
   const submitGuard = useRef(createSubmitGuard());
   const [nextAction, setNextAction] = useState("");
   const [followUpDate, setFollowUpDate] = useState("");
   const [title, setTitle] = useInitialParamField("titulo");
-  const [stage, setStage] = useState(STAGES[0]);
+  const [stage, setStage] = useState<string>(PIPELINE_STAGES[0]);
   const [value, setValue] = useState("");
   const [probability, setProbability] = useState("");
   const exclusiveParam = useInitialParam("exclusiva");
@@ -73,7 +72,7 @@ export default function PipelinePage() {
       setNotice("Oportunidade salva localmente.");
       setAccountName("");
       setTitle("");
-      setStage(STAGES[0]);
+      setStage(PIPELINE_STAGES[0]);
       setValue("");
       setProbability("");
       setExclusive(false);
@@ -88,7 +87,7 @@ export default function PipelinePage() {
     <main>
       <header className="top">
         <h1>Pipeline <span>Intelligence</span></h1>
-        <p>Exclusiva Frictape vive aqui · forecast só sobre valor informado · dados só neste navegador (localStorage), sem backup ainda</p>
+        <p>Exclusiva Frictape vive aqui · forecast só sobre valor informado · dados só neste navegador (localStorage), backup no Dashboard</p>
       </header>
 
       <section className="grid">
@@ -104,7 +103,7 @@ export default function PipelinePage() {
         <label>
           Estágio
           <select value={stage} onChange={(e) => setStage(e.target.value)}>
-            {STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}
+            {PIPELINE_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}
           </select>
         </label>
         <label>Valor (R$, opcional)<input inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} placeholder="Deixe vazio se não houver valor real" /></label>
@@ -136,7 +135,7 @@ export default function PipelinePage() {
                 onChange={(e) => { if (!setOpportunities(opportunities.map((o) => o.id === opp.id ? { ...o, stage: e.target.value } : o))) setNotice("Não foi possível gravar neste navegador."); }}
                 className="auto-width"
               >
-                {STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}
+                {PIPELINE_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}
               </select>
               <button type="button" className="btn" onClick={() => { if (!setOpportunities(opportunities.filter((o) => o.id !== opp.id))) setNotice("Não foi possível gravar neste navegador."); }}>Remover</button>
             </div>

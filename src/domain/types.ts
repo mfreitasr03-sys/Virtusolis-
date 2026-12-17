@@ -58,6 +58,16 @@ export interface ModalityInfo {
   marginStrategy: string;
 }
 
+/** Etapas conhecidas do Pipeline; a tela e a validação de backup usam esta lista. */
+export const PIPELINE_STAGES = [
+  "qualificacao",
+  "proposta",
+  "negociacao",
+  "fechamento",
+  "ganha",
+  "perdida",
+] as const;
+
 export interface Opportunity {
   id: string;
   accountName: string;

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { FEATURED_RFQ } from "../../src/domain/featuredRfq";
 import { useFeaturedRfqOpen } from "../../src/components/useFeaturedRfqOpen";
 import { classifyRfqText, evaluateRfqExclusivity, modalityForAccount } from "../../src/domain/rules";
-import { shareToWorkspace, useAccountNameField, useLocalState } from "../../src/components/localStore";
+import { LOCAL_KEYS, shareToWorkspace, useAccountNameField, useLocalState } from "../../src/components/localStore";
 import { createSubmitGuard } from "../../src/components/submitGuard";
 import { pipelineHrefFromRfq, translatorHrefFromRfq, UNCONFIRMED_ACCOUNT } from "../../src/domain/pipelineLink";
 
@@ -28,7 +28,7 @@ export default function RfqPage() {
   const [processRef, setProcessRef] = useState("");
   const [deadline, setDeadline] = useState("");
   const [text, setText] = useState("");
-  const [rfqs, setRfqs] = useLocalState<ManualRfq[]>("rfqs-manuais", []);
+  const [rfqs, setRfqs] = useLocalState<ManualRfq[]>(LOCAL_KEYS.rfqs, []);
   const [notice, setNotice] = useState("");
 
 
