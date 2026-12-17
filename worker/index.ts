@@ -693,7 +693,7 @@ function chaveEnvio(corpo: Record<string, unknown>): string | null {
 async function listarItens(env: Env, ator: Pessoa, tipo: TipoItem): Promise<Response> {
   const permissoes = PERMISSOES[ator.papel];
   const { results } = await env.DB.prepare(
-    `${SELECT_ITEM(tipo, false)} WHERE i.apagado_em IS NULL ORDER BY i.criado_em DESC`,
+    `${SELECT_ITEM(tipo, false)} WHERE i.apagado_em IS NULL ORDER BY i.criado_em DESC, i.rowid DESC`,
   )
     .bind()
     .all<LinhaItem>();
@@ -711,7 +711,7 @@ async function listarItens(env: Env, ator: Pessoa, tipo: TipoItem): Promise<Resp
   };
   if (permissoes.restaurar) {
     const apagados = await env.DB.prepare(
-      `${SELECT_ITEM(tipo, false)} WHERE i.apagado_em IS NOT NULL ORDER BY i.apagado_em DESC`,
+      `${SELECT_ITEM(tipo, false)} WHERE i.apagado_em IS NOT NULL ORDER BY i.apagado_em DESC, i.rowid DESC`,
     )
       .bind()
       .all<LinhaItem>();

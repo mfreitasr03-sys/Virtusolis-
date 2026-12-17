@@ -210,7 +210,7 @@ export default function PipelinePage() {
       // Repetir o envio usa a mesma chave: não cria oportunidade duplicada.
       setNotice(AVISO_API_FORA);
     } finally {
-      window.setTimeout(() => submitGuard.current.release(), 300);
+      submitGuard.current.release();
     }
   }
 

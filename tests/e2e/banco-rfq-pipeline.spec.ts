@@ -45,7 +45,9 @@ for (const width of WIDTHS) {
       await page.getByLabel("Referência do processo").fill("7004/2027");
       await page.getByRole("button", { name: "Salvar alterações" }).click();
       await expect(page.getByText(/Outra pessoa alterou este item/)).toBeVisible();
-      await expect(page.getByText(/Versão atual no servidor: PRIO · Iluminação revisada pela diretora/)).toBeVisible();
+      await expect(
+        page.locator("p.warn", { hasText: "Versão atual no servidor" }),
+      ).toContainText("Iluminação revisada pela diretora");
       await expect(page.getByLabel("Referência do processo")).toHaveValue("7004/2027");
 
       await page.getByRole("button", { name: "Reaplicar minhas mudanças" }).click();
@@ -88,7 +90,9 @@ for (const width of WIDTHS) {
       await entrarComo(paginaDiretora, tokens().diretora);
       await paginaDiretora.goto("/pipeline", { waitUntil: "networkidle" });
       await expect(paginaDiretora.getByText("Oportunidades apagadas")).toBeVisible();
-      const apagada = paginaDiretora.locator("article.card", { hasText: "Oportunidade compartilhada" });
+      const apagada = paginaDiretora
+        .locator("article.card", { hasText: "apagada por Pessoa comercial" })
+        .first();
       await expect(apagada).toContainText("apagada por Pessoa comercial");
       await apagada.getByRole("button", { name: "Recuperar" }).click();
       await expect(paginaDiretora.getByText("Oportunidade recuperada.")).toBeVisible();

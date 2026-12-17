@@ -33,16 +33,19 @@ export async function limparItens(request: APIRequestContext) {
     const resposta = await request.get(`/api/${tipo}`, {
       headers: { "cf-access-jwt-assertion": tokens().admin },
     });
-    if (!resposta.ok()) continue;
+    if (!resposta.ok()) throw new Error(`limpar ${tipo}: listar ${resposta.status}`);
     const corpo = (await resposta.json()) as { itens: { id: string; versao: number }[] };
     for (const item of corpo.itens) {
-      await request.delete(`/api/${tipo}/${item.id}`, {
+      const apagado = await request.delete(`/api/${tipo}/${item.id}`, {
         headers: {
           "cf-access-jwt-assertion": tokens().admin,
           origin: "http://127.0.0.1:3100",
         },
         data: { versao: item.versao },
       });
+      if (!apagado.ok()) {
+        throw new Error(`limpar ${tipo}: apagar ${apagado.status} ${await apagado.text()}`);
+      }
     }
   }
 }

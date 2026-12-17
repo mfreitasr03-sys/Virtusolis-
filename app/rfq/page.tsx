@@ -179,7 +179,7 @@ export default function RfqPage() {
       // Repetir o envio usa a mesma chave: não cria RFQ duplicada.
       setNotice(AVISO_API_FORA);
     } finally {
-      window.setTimeout(() => submitGuard.current.release(), 300);
+      submitGuard.current.release();
     }
   }
 
