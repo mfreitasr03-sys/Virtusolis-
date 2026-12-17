@@ -432,8 +432,8 @@ for (const width of WIDTHS) {
         await expect(painel).toContainText("777");
         await expect(painel).toContainText("assinar");
         await expect(painel).toContainText("Exclusiva");
-        await expect(painel).toContainText("Sim");
-        await expect(painel).not.toContainText("true");
+        await expect(painel).toContainText("Exclusiva: Sim");
+        await expect(painel).not.toContainText("Exclusiva: true");
         await expect(painel).toContainText("01/03/2027");
         await expect(page.getByText(/primeiro envio já tinha sido gravado/)).toBeVisible();
 
