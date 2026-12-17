@@ -20,7 +20,12 @@ data-real/
 *seed-real*
 prospectos-seed.json
 *contatos*.json
+backup*
 virtusolis-backup-*.json
+!/src/components/backup.ts
+!/src/components/BackupSection.tsx
+!/tests/backup.test.ts
+!/tests/e2e/backup.spec.ts
 
 # Artefatos do Playwright
 test-results/

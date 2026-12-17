@@ -9,12 +9,15 @@ import {
   restorePreview,
   type BackupData,
   type RestorePreviewLine,
+  type RestoreSnapshot,
 } from "./backup";
-import { LOCAL_DATA_TYPES } from "./localStore";
+import { LOCAL_DATA_TYPES, type LocalDataKey } from "./localStore";
 
 interface PendingRestore {
   dados: BackupData;
+  ausentes: LocalDataKey[];
   lines: RestorePreviewLine[];
+  snapshot: RestoreSnapshot;
 }
 
 /** Seção de backup do Dashboard; só ela roda no navegador. */
@@ -26,11 +29,14 @@ export default function BackupSection() {
   function exportBackup() {
     const result = collectBackup(new Date());
     if (!result.ok) {
-      setNotice(
-        result.reason === "blocked"
-          ? "Não foi possível ler os dados salvos neste navegador (acesso bloqueado). Nenhum arquivo foi gerado."
-          : "Não há dados para exportar.",
-      );
+      if (result.reason === "blocked") {
+        setNotice("Não foi possível ler os dados salvos neste navegador (acesso bloqueado). Nenhum arquivo foi gerado.");
+      } else if (result.reason === "only-corrupted") {
+        const labels = result.ausentes.map((key) => LOCAL_DATA_TYPES[key]);
+        setNotice(`Não há registros legíveis para exportar. Estão ilegíveis neste navegador: ${labels.join(", ")}. Nenhum arquivo foi gerado.`);
+      } else {
+        setNotice("Não há dados para exportar.");
+      }
       return;
     }
     const blob = new Blob([JSON.stringify(result.file, null, 2)], { type: "application/json" });
@@ -39,19 +45,27 @@ export default function BackupSection() {
     link.href = url;
     link.download = backupFileName(new Date());
     link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    const leftOut = result.file.ausentes.map(
-      (key) => LOCAL_DATA_TYPES.find((type) => type.key === key)?.label ?? key,
-    );
+    // 60s: no iPhone o Safari pede confirmação antes de salvar, e descartar o
+    // endereço cedo demais pode cancelar o download.
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    const leftOut = result.file.ausentes.map((key) => LOCAL_DATA_TYPES[key]);
     setNotice(
       leftOut.length
-        ? `Backup exportado. Ficaram de fora por estarem ilegíveis neste navegador: ${leftOut.join(", ")}. Isso ficou registrado no arquivo.`
-        : "Backup exportado.",
+        ? `Arquivo de backup gerado. Confira se ele foi salvo no aparelho. Ficaram de fora por estarem ilegíveis neste navegador: ${leftOut.join(", ")}. Isso ficou registrado no arquivo.`
+        : "Arquivo de backup gerado. Confira se ele foi salvo no aparelho.",
     );
   }
 
   async function chooseFile(file: File) {
-    const parsed = parseBackupFile(await file.text());
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      setPending(null);
+      setNotice("Não foi possível ler o arquivo. Nada foi alterado.");
+      return;
+    }
+    const parsed = parseBackupFile(text);
     if (!parsed.ok) {
       setPending(null);
       setNotice(parsed.error);
@@ -64,12 +78,23 @@ export default function BackupSection() {
       return;
     }
     setNotice("");
-    setPending({ dados: parsed.dados, lines: preview.lines });
+    setPending({ dados: parsed.dados, ausentes: parsed.ausentes, lines: preview.lines, snapshot: preview.snapshot });
   }
 
   function confirmRestore() {
     if (!pending) return;
-    const result = applyRestore(pending.dados);
+    const result = applyRestore(pending.dados, undefined, pending.snapshot);
+    if (!result.ok && result.reason === "changed") {
+      const preview = restorePreview(pending.dados, pending.ausentes);
+      if (!preview.ok) {
+        setPending(null);
+        setNotice("Não foi possível ler os dados atuais neste navegador (acesso bloqueado). Nada foi alterado.");
+        return;
+      }
+      setPending({ ...pending, lines: preview.lines, snapshot: preview.snapshot });
+      setNotice("Os dados mudaram desde a conferência. Confira de novo.");
+      return;
+    }
     setPending(null);
     if (result.ok) {
       setNotice("Backup restaurado. As telas já mostram os dados do arquivo.");
@@ -124,7 +149,7 @@ export default function BackupSection() {
                     : `${line.label}: ${line.inFile} no arquivo · ${
                         line.current === "ilegível"
                           ? "dado atual ilegível será substituído"
-                          : `${line.current} atual(is) será(ão) substituído(s)`
+                          : `substitui ${line.current} atuais`
                       }.`}
                 </li>
               ))}

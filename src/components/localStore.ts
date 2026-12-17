@@ -23,18 +23,22 @@ export const LOCAL_KEYS = {
 
 export type LocalDataKey = (typeof LOCAL_KEYS)[keyof typeof LOCAL_KEYS];
 
-export const LOCAL_DATA_TYPES: { key: LocalDataKey; label: string }[] = [
-  { key: LOCAL_KEYS.rfqs, label: "RFQs manuais" },
-  { key: LOCAL_KEYS.pipeline, label: "Oportunidades do Pipeline" },
-  { key: LOCAL_KEYS.messages, label: "Mensagens do Workspace" },
-  { key: LOCAL_KEYS.cards, label: "Cards do Workspace" },
-];
+/**
+ * Rótulo de cada tipo salvo. Record<LocalDataKey, ...> faz o TypeScript
+ * reprovar uma chave nova em LOCAL_KEYS sem entrada aqui (e no backup).
+ */
+export const LOCAL_DATA_TYPES: Record<LocalDataKey, string> = {
+  [LOCAL_KEYS.rfqs]: "RFQs manuais",
+  [LOCAL_KEYS.pipeline]: "Oportunidades do Pipeline",
+  [LOCAL_KEYS.messages]: "Mensagens do Workspace",
+  [LOCAL_KEYS.cards]: "Cards do Workspace",
+};
 
 /**
  * Única rotina de leitura bruta: qualquer falha vira null, inclusive o
  * próprio acesso a window.localStorage lançar (SecurityError).
  */
-function readLocalRaw(key: string, storage?: LocalStorageLike): string | null {
+function readLocalRaw(key: LocalDataKey, storage?: LocalStorageLike): string | null {
   const result = readLocalDataRaw(key, storage);
   return result.blocked ? null : result.raw;
 }
@@ -44,7 +48,7 @@ function readLocalRaw(key: string, storage?: LocalStorageLike): string | null {
  * backup, bloqueado não pode parecer vazio.
  */
 export function readLocalDataRaw(
-  key: string,
+  key: LocalDataKey,
   storage?: LocalStorageLike,
 ): { blocked: true } | { blocked: false; raw: string | null } {
   try {
@@ -56,7 +60,7 @@ export function readLocalDataRaw(
 
 /** Grava texto bruto; null remove a chave. Retorna true só se gravou/removeu. */
 export function writeLocalRaw(
-  key: string,
+  key: LocalDataKey,
   raw: string | null,
   storage?: LocalStorageLike,
 ): boolean {
@@ -83,7 +87,7 @@ function parseLocalRaw<T>(raw: string | null, fallback: T): T {
 }
 
 export function loadLocal<T>(
-  key: string,
+  key: LocalDataKey,
   fallback: T,
   storage?: LocalStorageLike,
 ): T {
@@ -92,7 +96,7 @@ export function loadLocal<T>(
 
 /** Retorna true só se gravou; a tela só confirma nesse caso. */
 export function saveLocal<T>(
-  key: string,
+  key: LocalDataKey,
   value: T,
   storage?: LocalStorageLike,
 ): boolean {
@@ -133,15 +137,15 @@ export const CHANNELS = [
   "#bd-operadoras",
 ] as const;
 
-const cache = new Map<string, { raw: string | null; value: unknown }>();
+const cache = new Map<LocalDataKey, { raw: string | null; value: unknown }>();
 
 /** Avisa as telas montadas que o dado local mudou por fora (restauração). */
-export function notifyLocalDataChanged(key: string): void {
+export function notifyLocalDataChanged(key: LocalDataKey): void {
   cache.delete(key);
   window.dispatchEvent(new Event(`virtusolis:${key}`));
 }
 
-function snapshot<T>(key: string, fallback: T): T {
+function snapshot<T>(key: LocalDataKey, fallback: T): T {
   const raw = readLocalRaw(key);
   const hit = cache.get(key);
   if (hit && hit.raw === raw) return hit.value as T;
@@ -154,7 +158,7 @@ function snapshot<T>(key: string, fallback: T): T {
  * Estado persistido em localStorage, sem efeito de sincronização.
  * O setter retorna se a gravação funcionou.
  */
-export function useLocalState<T>(key: string, fallback: T): [T, (next: T) => boolean] {
+export function useLocalState<T>(key: LocalDataKey, fallback: T): [T, (next: T) => boolean] {
   const value = useSyncExternalStore(
     (onChange) => {
       window.addEventListener("storage", onChange);

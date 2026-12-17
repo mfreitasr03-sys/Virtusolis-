@@ -111,8 +111,10 @@ function validateList(key: LocalDataKey, value: unknown): string | null {
   return null;
 }
 
+const LOCAL_DATA_ENTRIES = Object.entries(LOCAL_DATA_TYPES) as [LocalDataKey, string][];
+
 function labelOf(key: LocalDataKey): string {
-  return LOCAL_DATA_TYPES.find((type) => type.key === key)?.label ?? key;
+  return LOCAL_DATA_TYPES[key];
 }
 
 /** Nome do arquivo com a data local do aparelho, não UTC. */
@@ -123,7 +125,8 @@ export function backupFileName(date: Date): string {
 
 export type CollectResult =
   | { ok: true; file: BackupFile }
-  | { ok: false; reason: "blocked" | "empty" };
+  | { ok: false; reason: "blocked" | "empty" }
+  | { ok: false; reason: "only-corrupted"; ausentes: LocalDataKey[] };
 
 /**
  * Monta o backup a partir do navegador. Leitura bloqueada não gera arquivo
@@ -133,15 +136,14 @@ export type CollectResult =
 export function collectBackup(now: Date, storage?: LocalStorageLike): CollectResult {
   const dados: BackupData = {};
   const ausentes: LocalDataKey[] = [];
-  let anySaved = false;
-  for (const { key } of LOCAL_DATA_TYPES) {
+  let records = 0;
+  for (const [key] of LOCAL_DATA_ENTRIES) {
     const read = readLocalDataRaw(key, storage);
     if (read.blocked) return { ok: false, reason: "blocked" };
     if (read.raw === null) {
       dados[key] = [];
       continue;
     }
-    anySaved = true;
     let parsed: unknown;
     try {
       parsed = JSON.parse(read.raw);
@@ -154,8 +156,15 @@ export function collectBackup(now: Date, storage?: LocalStorageLike): CollectRes
       continue;
     }
     dados[key] = parsed as unknown[];
+    records += (parsed as unknown[]).length;
   }
-  if (!anySaved) return { ok: false, reason: "empty" };
+  // Sem nenhum registro legível não há o que exportar: listas vazias dizem
+  // "não há dados"; só corrompido avisa quais tipos estão ilegíveis.
+  if (records === 0) {
+    return ausentes.length
+      ? { ok: false, reason: "only-corrupted", ausentes }
+      : { ok: false, reason: "empty" };
+  }
   return {
     ok: true,
     file: {
@@ -189,7 +198,7 @@ export function parseBackupFile(text: string): ParseResult {
   if (!isRecord(parsed.dados) || !Array.isArray(parsed.ausentes)) {
     return { ok: false, error: "Arquivo inválido: estrutura de backup incompleta. Nada foi alterado." };
   }
-  const known = new Set<string>(LOCAL_DATA_TYPES.map((type) => type.key));
+  const known = new Set<string>(Object.keys(LOCAL_DATA_TYPES));
   const ausentes: LocalDataKey[] = [];
   for (const entry of parsed.ausentes) {
     if (typeof entry !== "string" || !known.has(entry) || ausentes.includes(entry as LocalDataKey)) {
@@ -203,7 +212,7 @@ export function parseBackupFile(text: string): ParseResult {
       return { ok: false, error: "Arquivo inválido: contém um tipo de dado desconhecido. Nada foi alterado." };
     }
   }
-  for (const { key } of LOCAL_DATA_TYPES) {
+  for (const [key] of LOCAL_DATA_ENTRIES) {
     const inData = key in parsed.dados;
     const inAbsent = ausentes.includes(key);
     if (inData === inAbsent) {
@@ -234,16 +243,23 @@ export interface RestorePreviewLine {
   current: number | "ilegível";
 }
 
+/** Texto bruto de cada tipo no momento da prévia, para conferir na confirmação. */
+export type RestoreSnapshot = Record<LocalDataKey, string | null>;
+
 /** Contagem para a tela de confirmação, sem gravar nada. */
 export function restorePreview(
   dados: BackupData,
   ausentes: LocalDataKey[],
   storage?: LocalStorageLike,
-): { ok: true; lines: RestorePreviewLine[] } | { ok: false; reason: "blocked" } {
+):
+  | { ok: true; lines: RestorePreviewLine[]; snapshot: RestoreSnapshot }
+  | { ok: false; reason: "blocked" } {
   const lines: RestorePreviewLine[] = [];
-  for (const { key, label } of LOCAL_DATA_TYPES) {
+  const snapshot = {} as RestoreSnapshot;
+  for (const [key, label] of LOCAL_DATA_ENTRIES) {
     const read = readLocalDataRaw(key, storage);
     if (read.blocked) return { ok: false, reason: "blocked" };
+    snapshot[key] = read.raw;
     let current: number | "ilegível" = 0;
     if (read.raw !== null) {
       try {
@@ -260,12 +276,12 @@ export function restorePreview(
       current,
     });
   }
-  return { ok: true, lines };
+  return { ok: true, lines, snapshot };
 }
 
 export type RestoreResult =
   | { ok: true }
-  | { ok: false; reason: "blocked" | "write-failed" | "rollback-failed" };
+  | { ok: false; reason: "blocked" | "changed" | "write-failed" | "rollback-failed" };
 
 /**
  * Substitui os tipos presentes no arquivo, tudo ou nada: guarda o texto
@@ -273,12 +289,19 @@ export type RestoreResult =
  * gravação falhar no meio, remove primeiro o que foi gravado de novo e só
  * depois regrava o original, para não faltar espaço.
  */
-export function applyRestore(dados: BackupData, storage?: LocalStorageLike): RestoreResult {
-  const keys = LOCAL_DATA_TYPES.map((type) => type.key).filter((key) => key in dados);
+export function applyRestore(
+  dados: BackupData,
+  storage?: LocalStorageLike,
+  snapshot?: RestoreSnapshot,
+): RestoreResult {
+  const keys = LOCAL_DATA_ENTRIES.map(([key]) => key).filter((key) => key in dados);
   const originals = new Map<LocalDataKey, string | null>();
   for (const key of keys) {
     const read = readLocalDataRaw(key, storage);
     if (read.blocked) return { ok: false, reason: "blocked" };
+    // Outra aba pode ter editado desde a prévia: não sobrescrever sem nova
+    // conferência do que será substituído.
+    if (snapshot && read.raw !== snapshot[key]) return { ok: false, reason: "changed" };
     originals.set(key, read.raw);
   }
   const written: LocalDataKey[] = [];

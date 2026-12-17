@@ -5,6 +5,7 @@ import {
   collectBackup,
   parseBackupFile,
   restorePreview,
+  type BackupData,
 } from "../src/components/backup";
 import type { LocalStorageLike } from "../src/components/localStore";
 
@@ -77,6 +78,28 @@ describe("exportar backup", () => {
       setItem: () => undefined,
     };
     expect(collectBackup(new Date(), blocked)).toEqual({ ok: false, reason: "blocked" });
+  });
+
+  it("listas salvas mas todas vazias não geram arquivo", () => {
+    const { storage } = fakeStorage({
+      "virtusolis:rfqs-manuais": "[]",
+      "virtusolis:pipeline": "[]",
+      "virtusolis:workspace-messages": "[]",
+      "virtusolis:workspace-cards": "[]",
+    });
+    expect(collectBackup(new Date(), storage)).toEqual({ ok: false, reason: "empty" });
+  });
+
+  it("sem nenhum registro legível e com tipo corrompido, não gera arquivo e diz quais", () => {
+    const { storage } = fakeStorage({
+      "virtusolis:rfqs-manuais": "{quebrado",
+      "virtusolis:pipeline": "[]",
+    });
+    expect(collectBackup(new Date(), storage)).toEqual({
+      ok: false,
+      reason: "only-corrupted",
+      ausentes: ["rfqs-manuais"],
+    });
   });
 
   it("tipo corrompido fica fora, registrado nos ausentes, e o resto exporta", () => {
@@ -237,6 +260,22 @@ describe("restaurar backup", () => {
       failing,
     );
     expect(result).toEqual({ ok: false, reason: "rollback-failed" });
+  });
+
+  it("dado alterado entre a prévia e a confirmação não é sobrescrito", () => {
+    const { map, storage } = savedStorage();
+    const dados: BackupData = { pipeline: [], "workspace-messages": [], "workspace-cards": [] };
+    const preview = restorePreview(dados, ["rfqs-manuais"], storage);
+    expect(preview.ok).toBe(true);
+    if (!preview.ok) return;
+    const newer = JSON.stringify([{ ...OPP, id: "opp-nova", title: "Editada em outra aba" }]);
+    map.set("virtusolis:pipeline", newer);
+    expect(applyRestore(dados, storage, preview.snapshot)).toEqual({
+      ok: false,
+      reason: "changed",
+    });
+    expect(map.get("virtusolis:pipeline")).toBe(newer);
+    expect(map.get("virtusolis:workspace-messages")).toBe(JSON.stringify([MSG]));
   });
 
   it("leitura bloqueada não grava nada", () => {

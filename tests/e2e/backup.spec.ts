@@ -83,7 +83,7 @@ for (const width of WIDTHS) {
 
       await page.evaluate(() => localStorage.clear());
       await chooseBackup(page, content);
-      await expect(page.getByText(/Oportunidades do Pipeline: 1 no arquivo · 0 atual/)).toBeVisible();
+      await expect(page.getByText(/Oportunidades do Pipeline: 1 no arquivo · substitui 0 atuais/)).toBeVisible();
       await page.getByRole("button", { name: "Confirmar restauração" }).click();
       await expect(page.getByText(/Backup restaurado/)).toBeVisible();
 
@@ -219,6 +219,63 @@ for (const width of WIDTHS) {
         page.getByRole("button", { name: "Exportar backup" }).click(),
       ]);
       expect(download.suggestedFilename()).toBe("virtusolis-backup-2026-12-16.json");
+    });
+
+    test("dado alterado em outra aba entre a prévia e a confirmação pede nova conferência", async ({ page, context }) => {
+      await seed(page, { "virtusolis:pipeline": JSON.stringify([OPP]) });
+      await chooseBackup(page, backupBuffer());
+      await expect(page.getByText(/Oportunidades do Pipeline: 1 no arquivo · substitui 1 atuais/)).toBeVisible();
+
+      const otherTab = await context.newPage();
+      await otherTab.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await otherTab.goto("/");
+      const newer = JSON.stringify([
+        { ...OPP, id: "opp-aba-1", title: "Editada na outra aba" },
+        { ...OPP, id: "opp-aba-2", title: "Segunda da outra aba" },
+      ]);
+      await otherTab.evaluate((raw) => localStorage.setItem("virtusolis:pipeline", raw), newer);
+
+      await page.getByRole("button", { name: "Confirmar restauração" }).click();
+      await expect(
+        page.getByText("Os dados mudaram desde a conferência. Confira de novo."),
+      ).toBeVisible();
+      await expect(page.getByText(/Oportunidades do Pipeline: 1 no arquivo · substitui 2 atuais/)).toBeVisible();
+      const raw = await page.evaluate(() => localStorage.getItem("virtusolis:pipeline"));
+      expect(raw).toBe(newer);
+
+      await page.getByRole("button", { name: "Confirmar restauração" }).click();
+      await expect(page.getByText(/Backup restaurado/)).toBeVisible();
+      await otherTab.close();
+    });
+
+    test("exportar sem conteúdo não gera arquivo, nem só com tipo corrompido", async ({ page }) => {
+      await seed(page, {
+        "virtusolis:rfqs-manuais": "[]",
+        "virtusolis:pipeline": "[]",
+        "virtusolis:workspace-messages": "[]",
+        "virtusolis:workspace-cards": "[]",
+      });
+      await page.getByRole("button", { name: "Exportar backup" }).click();
+      await expect(page.getByText("Não há dados para exportar.")).toBeVisible();
+
+      await page.evaluate(() => localStorage.setItem("virtusolis:rfqs-manuais", "{quebrado"));
+      await page.reload({ waitUntil: "networkidle" });
+      await page.getByRole("button", { name: "Exportar backup" }).click();
+      await expect(page.getByText(/ilegíveis neste navegador: RFQs manuais.*Nenhum arquivo foi gerado/)).toBeVisible();
+    });
+
+    test("falha ao ler o arquivo escolhido avisa e não altera nada", async ({ page }) => {
+      await page.addInitScript(() => {
+        File.prototype.text = () => Promise.reject(new Error("leitura falhou"));
+      });
+      const current = JSON.stringify([OPP]);
+      await seed(page, { "virtusolis:pipeline": current });
+      await chooseBackup(page, backupBuffer());
+      await expect(
+        page.getByText("Não foi possível ler o arquivo. Nada foi alterado."),
+      ).toBeVisible();
+      const raw = await page.evaluate(() => localStorage.getItem("virtusolis:pipeline"));
+      expect(raw).toBe(current);
     });
 
     test("mensagem do Workspace é mantida quando a gravação falha", async ({ page }) => {
