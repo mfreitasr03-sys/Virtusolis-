@@ -490,10 +490,12 @@ for (const width of WIDTHS) {
       }
       await entrarComo(page, tokens().diretora);
       await page.goto("/workspace", { waitUntil: "networkidle" });
-      const secaoApagados = page.locator("section").nth(1);
-      await expect(secaoApagados.locator("article.card")).toHaveCount(50);
+      // Apagados de testes anteriores continuam no banco: conta só os deste.
+      const secaoApagados = page.locator("section").nth(1)
+        .locator("article.card", { hasText: `apagados-${width}-` });
+      await expect(secaoApagados).toHaveCount(50);
       await page.getByRole("button", { name: "Carregar apagados anteriores" }).click();
-      await expect(secaoApagados.locator("article.card")).toHaveCount(60);
+      await expect(secaoApagados).toHaveCount(60);
       await expect(secaoApagados.locator("article.card", { hasText: `apagados-${width}-1-fim` })).toBeVisible();
     });
   });
