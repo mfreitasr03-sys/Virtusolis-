@@ -324,6 +324,8 @@ for (const width of WIDTHS) {
     await page.getByRole("button", { name: "Compartilhar em #bd-operadoras" }).dblclick();
     await primeiroEnvio;
     await expect(page.getByText("Compartilhado em #bd-operadoras.")).toBeVisible();
+    // De propósito, depois da janela do clique repetido: cria o segundo.
+    await page.waitForTimeout(1400);
     const segundoEnvio = page.waitForResponse((r) => r.url().includes("/api/workspace") && r.request().method() === "POST");
     await page.getByRole("button", { name: "Compartilhar em #bd-operadoras" }).click();
     await segundoEnvio;

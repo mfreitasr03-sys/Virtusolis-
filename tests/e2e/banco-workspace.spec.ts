@@ -74,7 +74,7 @@ for (const width of WIDTHS) {
       await ultima.getByRole("button", { name: "Apagar" }).click();
       await expect(ultima.getByText("Apagar para toda a equipe?")).toBeVisible();
       await ultima.getByRole("button", { name: "Confirmar apagar" }).click();
-      const aviso = page.locator(".aviso-lista", { hasText: /Mensagem apagado/ });
+      const aviso = page.locator(".aviso-lista", { hasText: /Mensagem apagada/ });
       await expect(aviso).toBeVisible();
       const caixa = await aviso.boundingBox();
       expect(caixa).not.toBeNull();
@@ -91,7 +91,7 @@ for (const width of WIDTHS) {
       });
       await expect(apagada).toContainText("apagado por Pessoa comercial");
       await apagada.getByRole("button", { name: "Recuperar" }).click();
-      await expect(paginaDiretora.locator(".aviso-lista", { hasText: /Mensagem recuperado/ })).toBeVisible();
+      await expect(paginaDiretora.locator(".aviso-lista", { hasText: /Mensagem recuperada/ })).toBeVisible();
       await expect(
         paginaDiretora.locator("article.msg", { hasText: `mensagem para apagar ${width} 8` }),
       ).toBeVisible();
@@ -284,6 +284,217 @@ for (const width of WIDTHS) {
       const textos = await page.locator("article.msg").allTextContents();
       const historicos = textos.filter((texto) => texto.includes(`histórico ${width}`));
       expect(new Set(historicos).size).toBe(historicos.length);
+    });
+
+    test("mais novo primeiro, anteriores no fim e texto sem espaços não alarga a página", async ({ page, request }) => {
+      const headers = {
+        "cf-access-jwt-assertion": tokens().comercial,
+        origin: "http://127.0.0.1:3100",
+      };
+      for (let i = 1; i <= 55; i++) {
+        const resposta = await request.post("/api/workspace", {
+          headers,
+          data: {
+            chaveEnvio: `ordem-${width}-${i}-${Date.now()}`,
+            canal: "#geral-virtusolis", tipo: "mensagem", texto: `ordem-${width}-${i}-fim`,
+          },
+        });
+        expect(resposta.ok()).toBeTruthy();
+      }
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      await expect(page.locator("article.msg")).toHaveCount(50);
+      await expect(page.locator("article.msg").first()).toContainText(`ordem-${width}-55-fim`);
+      const ultimo = await page.locator("article.msg").last().boundingBox();
+      const botao = await page.getByRole("button", { name: "Carregar mensagens anteriores" }).boundingBox();
+      expect(botao!.y).toBeGreaterThan(ultimo!.y);
+
+      const longo = `https://exemplo.test/${"a".repeat(4000)}`;
+      await page.getByLabel(/Mensagem em/).fill(longo);
+      await page.getByRole("button", { name: "Enviar no canal" }).click();
+      await expect(page.getByText(/Mensagem gravada/)).toBeVisible();
+      await expect(page.locator("article.msg").first()).toContainText("exemplo.test");
+      const largura = await page.evaluate(() => ({
+        rolagem: document.documentElement.scrollWidth,
+        janela: window.innerWidth,
+      }));
+      expect(largura.rolagem).toBeLessThanOrEqual(largura.janela + 1);
+    });
+
+    test("clique repetido logo após o sucesso não duplica card em nenhuma origem", async ({ page }) => {
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/rfq", { waitUntil: "networkidle" });
+      await page.getByLabel("Conta", { exact: true }).fill("PRIO");
+      await page.getByLabel("Título da RFQ").fill(`Clique duplo ${width}`);
+      await page.getByLabel(/Texto da RFQ/).fill("luminária de área classificada");
+      const enviarRfq = page.getByRole("button", { name: "Enviar para #cotacoes-rfq" });
+      await enviarRfq.click();
+      await expect(page.getByText("Compartilhado em #cotacoes-rfq.")).toBeVisible();
+      await page.waitForTimeout(100);
+      await enviarRfq.click();
+      await page.waitForTimeout(200);
+      await enviarRfq.click();
+
+      await page.goto("/tradutor", { waitUntil: "networkidle" });
+      await page.getByLabel("Conta", { exact: true }).fill("PRIO");
+      await page.getByLabel("Minuta EN editável").fill(`Subject: clique duplo ${width}`);
+      const compartilharMinuta = page.getByRole("button", { name: "Compartilhar em #comex-importacao" });
+      await compartilharMinuta.click();
+      await expect(page.getByText("Compartilhado em #comex-importacao.")).toBeVisible();
+      await page.waitForTimeout(100);
+      await compartilharMinuta.click();
+      await page.waitForTimeout(200);
+      await compartilharMinuta.click();
+
+      await page.goto("/radar", { waitUntil: "networkidle" });
+      await page.locator(".account-list article.card a").first().click();
+      const compartilharConta = page.getByRole("button", { name: "Compartilhar em #bd-operadoras" });
+      await compartilharConta.click();
+      await expect(page.getByText("Compartilhado em #bd-operadoras.")).toBeVisible();
+      await page.waitForTimeout(100);
+      await compartilharConta.click();
+      await page.waitForTimeout(200);
+      await compartilharConta.click();
+
+      await page.getByRole("button", { name: /Dicas da tela/ }).click();
+      await page.getByLabel("Compartilhar sugestões em").selectOption("#geral-virtusolis");
+      const compartilharDicas = page.getByRole("button", { name: "Compartilhar no Workspace" });
+      await compartilharDicas.click();
+      await expect(page.getByText("Compartilhado em #geral-virtusolis.")).toBeVisible();
+      await page.waitForTimeout(100);
+      await compartilharDicas.click();
+      await page.waitForTimeout(200);
+      await compartilharDicas.click();
+      await page.waitForTimeout(500);
+
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      await expect(page.locator("article.card", { hasText: "Dicas da tela" })).toHaveCount(1);
+      await page.getByRole("button", { name: "#cotacoes-rfq" }).click();
+      await expect(page.locator("article.card", { hasText: `RFQ: Clique duplo ${width}` })).toHaveCount(1);
+      await page.getByRole("button", { name: "#comex-importacao" }).click();
+      await expect(page.locator("article.card", { hasText: `clique duplo ${width}` })).toHaveCount(1);
+      await page.getByRole("button", { name: "#bd-operadoras" }).click();
+      await expect(page.locator("section").first().locator("article.card")).toHaveCount(1);
+    });
+
+    test("atualizar mantém o carregado, retira apagado e traz mais de 50 novos", async ({ page, request }) => {
+      const headers = {
+        "cf-access-jwt-assertion": tokens().comercial,
+        origin: "http://127.0.0.1:3100",
+      };
+      const semeadas: { id: string; versao: number }[] = [];
+      async function semear(i: number) {
+        const resposta = await request.post("/api/workspace", {
+          headers,
+          data: {
+            chaveEnvio: `manter-${width}-${i}-${Date.now()}`,
+            canal: "#geral-virtusolis", tipo: "mensagem", texto: `manter-${width}-${i}-fim`,
+          },
+        });
+        expect(resposta.ok()).toBeTruthy();
+        semeadas.push(((await resposta.json()) as { item: { id: string; versao: number } }).item);
+      }
+      for (let i = 1; i <= 100; i++) await semear(i);
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: "Carregar mensagens anteriores" }).click();
+      await expect(page.locator("article.msg")).toHaveCount(100);
+
+      await semear(101);
+      const apagada = await request.delete(`/api/workspace/${semeadas[49].id}`, {
+        headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+        data: { versao: semeadas[49].versao },
+      });
+      expect(apagada.ok()).toBeTruthy();
+      await page.getByRole("button", { name: "Atualizar" }).click();
+      await expect(page.locator("article.msg")).toHaveCount(100);
+      await expect(page.locator("article.msg").first()).toContainText(`manter-${width}-101-fim`);
+      await expect(page.locator("article.msg").last()).toContainText(`manter-${width}-1-fim`);
+      await expect(page.locator("article.msg", { hasText: `manter-${width}-50-fim` })).toHaveCount(0);
+
+      for (let i = 102; i <= 161; i++) await semear(i);
+      await page.getByRole("button", { name: "Atualizar" }).click();
+      await expect(page.locator("article.msg")).toHaveCount(160);
+      await expect(page.locator("article.msg").first()).toContainText(`manter-${width}-161-fim`);
+      await expect(page.locator("article.msg").last()).toContainText(`manter-${width}-1-fim`);
+      const textos = await page.locator("article.msg").allTextContents();
+      expect(new Set(textos).size).toBe(textos.length);
+    });
+
+    test("atualizar durante carregar anteriores não abre buraco no histórico", async ({ page, request }) => {
+      const headers = {
+        "cf-access-jwt-assertion": tokens().comercial,
+        origin: "http://127.0.0.1:3100",
+      };
+      async function semear(i: number) {
+        const resposta = await request.post("/api/workspace", {
+          headers,
+          data: {
+            chaveEnvio: `corrida-${width}-${i}-${Date.now()}`,
+            canal: "#geral-virtusolis", tipo: "mensagem", texto: `corrida-${width}-${i}-fim`,
+          },
+        });
+        expect(resposta.ok()).toBeTruthy();
+      }
+      for (let i = 1; i <= 120; i++) await semear(i);
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      await expect(page.locator("article.msg")).toHaveCount(50);
+
+      let liberar!: () => void;
+      const espera = new Promise<void>((resolve) => { liberar = resolve; });
+      await page.route("**/api/workspace?*", async (route) => {
+        if (route.request().url().includes("antes=")) {
+          const resposta = await route.fetch();
+          await espera;
+          await route.fulfill({ response: resposta });
+          return;
+        }
+        await route.continue();
+      });
+      await page.getByRole("button", { name: "Carregar mensagens anteriores" }).click();
+      for (let i = 121; i <= 123; i++) await semear(i);
+      await page.getByRole("button", { name: "Atualizar" }).click();
+      await expect(page.locator("article.msg")).toHaveCount(53);
+      await expect(page.locator("article.msg").first()).toContainText(`corrida-${width}-123-fim`);
+      liberar();
+      await page.waitForTimeout(700);
+      await expect(page.locator("article.msg")).toHaveCount(53);
+      const textos = await page.locator("article.msg").allTextContents();
+      const numeros = textos
+        .map((texto) => Number(new RegExp(`corrida-${width}-(\\d+)-fim`).exec(texto)?.[1]))
+        .sort((a, b) => b - a);
+      expect(numeros).toEqual(Array.from({ length: 53 }, (_, i) => 123 - i));
+      await page.unroute("**/api/workspace?*");
+    });
+
+    test("apagados carregam os anteriores além dos primeiros 50", async ({ page, request }) => {
+      const headers = {
+        "cf-access-jwt-assertion": tokens().comercial,
+        origin: "http://127.0.0.1:3100",
+      };
+      for (let i = 1; i <= 60; i++) {
+        const resposta = await request.post("/api/workspace", {
+          headers,
+          data: {
+            chaveEnvio: `apagados-${width}-${i}-${Date.now()}`,
+            canal: "#geral-virtusolis", tipo: "mensagem", texto: `apagados-${width}-${i}-fim`,
+          },
+        });
+        const item = ((await resposta.json()) as { item: { id: string; versao: number } }).item;
+        const apagada = await request.delete(`/api/workspace/${item.id}`, {
+          headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+          data: { versao: item.versao },
+        });
+        expect(apagada.ok()).toBeTruthy();
+      }
+      await entrarComo(page, tokens().diretora);
+      await page.goto("/workspace", { waitUntil: "networkidle" });
+      const secaoApagados = page.locator("section").nth(1);
+      await expect(secaoApagados.locator("article.card")).toHaveCount(50);
+      await page.getByRole("button", { name: "Carregar apagados anteriores" }).click();
+      await expect(secaoApagados.locator("article.card")).toHaveCount(60);
+      await expect(secaoApagados.locator("article.card", { hasText: `apagados-${width}-1-fim` })).toBeVisible();
     });
   });
 }

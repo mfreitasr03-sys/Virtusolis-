@@ -403,4 +403,113 @@ describe("Workspace compartilhado no banco", () => {
     expect(todos).not.toContain(apagarId);
     expect(pagina3.itens[pagina3.itens.length - 1].texto).toBe("histórico 1");
   });
+
+  it("tela de dicas herdada do protótipo é recusada com 400, não 500", async () => {
+    for (const tela of ["constructor", "toString", "__proto__"]) {
+      const resposta = await enviarCard("dicas", "#geral-virtusolis", {
+        tela, dicas: ["radar-primeira-onda"],
+      });
+      expect(resposta.status, tela).toBe(400);
+    }
+  });
+
+  it("translator só aceita produto da lista ou vazio e confere o título", async () => {
+    const produtoMargem = await enviarCard("translator", "#comex-importacao", {
+      ...camposTranslator, produto: "margem 30%",
+    });
+    expect(produtoMargem.status).toBe(400);
+    const produtoFora = await enviarCard("translator", "#comex-importacao", {
+      ...camposTranslator, produto: "Produto Inventado",
+    });
+    expect(produtoFora.status).toBe(400);
+    const contaMargem = await enviarCard("translator", "#comex-importacao", {
+      ...camposTranslator, conta: "margem 30%",
+    });
+    expect(contaMargem.status).toBe(422);
+    const vazio = await enviarCard("translator", "#comex-importacao", {
+      ...camposTranslator, produto: "",
+    });
+    expect(vazio.status).toBe(201);
+    expect(JSON.stringify(vazio.corpo)).toContain("produto a confirmar");
+    const lista = await pedir(canal("#comex-importacao"), { token: como("comercial") });
+    expect(JSON.stringify(lista.corpo)).not.toContain("margem 30%");
+  });
+
+  it("apagados paginam de 50 em 50 sem deixar item inalcançável", async () => {
+    const ids: string[] = [];
+    for (let i = 1; i <= 60; i++) {
+      const item = await enviarMensagem("comercial", { texto: `apagada ${i}` });
+      ids.push(String(item.id));
+      await pedir(`/api/workspace/${item.id}`, {
+        metodo: "DELETE", token: como("diretora"), corpo: { versao: item.versao },
+      });
+    }
+    const primeira = await pedir(canal(), { token: como("diretora") });
+    const corpo1 = primeira.corpo as unknown as {
+      apagados: Record<string, never>[]; apagadosTemMais: boolean; apagadosProximoCursor: string;
+    };
+    expect(corpo1.apagados).toHaveLength(50);
+    expect(corpo1.apagadosTemMais).toBe(true);
+    const segunda = await pedir(
+      `${canal()}&apagadosAntes=${encodeURIComponent(corpo1.apagadosProximoCursor)}`,
+      { token: como("diretora") },
+    );
+    const corpo2 = segunda.corpo as unknown as {
+      apagados: Record<string, never>[]; apagadosTemMais: boolean;
+    };
+    expect(corpo2.apagados).toHaveLength(10);
+    expect(corpo2.apagadosTemMais).toBe(false);
+    const todos = [...corpo1.apagados, ...corpo2.apagados].map((item) => item.id);
+    expect(new Set(todos).size).toBe(60);
+    expect(new Set(todos)).toEqual(new Set(ids));
+    const invalido = await pedir(`${canal()}&apagadosAntes=lixo`, { token: como("diretora") });
+    expect(invalido.status).toBe(400);
+  });
+
+  it("atualizar desde o menor seq carregado traz novos e some com apagados", async () => {
+    const itens: Record<string, never>[] = [];
+    for (let i = 1; i <= 60; i++) {
+      itens.push(await enviarMensagem("comercial", { texto: `desde ${i}` }));
+    }
+    const menorCarregado = Number(itens[10].seq);
+    for (let i = 61; i <= 120; i++) {
+      await enviarMensagem("comercial", { texto: `desde ${i}` });
+    }
+    await pedir(`/api/workspace/${itens[20].id}`, {
+      metodo: "DELETE", token: como("diretora"), corpo: { versao: itens[20].versao },
+    });
+    const resposta = await pedir(`${canal()}&desde=${menorCarregado}`, {
+      token: como("comercial"),
+    });
+    const corpo = resposta.corpo as unknown as {
+      itens: Record<string, never>[]; temMais: boolean;
+    };
+    // 50 carregados (11..60) menos 1 apagado, mais 60 novos entre atualizações.
+    expect(corpo.itens).toHaveLength(109);
+    expect(corpo.itens[0].texto).toBe("desde 120");
+    expect(corpo.itens.map((item) => item.id)).not.toContain(itens[20].id);
+    expect(corpo.temMais).toBe(true);
+    const invalido = await pedir(`${canal()}&desde=abc`, { token: como("comercial") });
+    expect(invalido.status).toBe(400);
+  });
+
+  it("aviso de apagado concorda com mensagem e com card", async () => {
+    const mensagem = await enviarMensagem("comercial", { texto: "para concordar" });
+    await pedir(`/api/workspace/${mensagem.id}`, {
+      metodo: "DELETE", token: como("comercial"), corpo: { versao: mensagem.versao },
+    });
+    const detalheMensagem = await pedir(`/api/workspace/${mensagem.id}`, {
+      token: como("comercial"),
+    });
+    expect(JSON.stringify(detalheMensagem.corpo)).toContain("Esta mensagem foi apagada");
+    const card = await enviarCard("radar", "#bd-operadoras", camposRadar);
+    const cardItem = (card.corpo as unknown as { item: Record<string, never> }).item;
+    await pedir(`/api/workspace/${cardItem.id}`, {
+      metodo: "DELETE", token: como("comercial"), corpo: { versao: cardItem.versao },
+    });
+    const detalheCard = await pedir(`/api/workspace/${cardItem.id}`, {
+      token: como("comercial"),
+    });
+    expect(JSON.stringify(detalheCard.corpo)).toContain("Este card foi apagado");
+  });
 });

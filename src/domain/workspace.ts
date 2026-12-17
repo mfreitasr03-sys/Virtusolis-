@@ -95,7 +95,7 @@ const DICAS: Record<string, DicaTela[]> = {
 };
 
 export function telaDasDicas(pathname: string): string {
-  return pathname in DICAS ? pathname : "/";
+  return Object.hasOwn(DICAS, pathname) ? pathname : "/";
 }
 
 export function dicasDaTela(tela: string, agora = new Date()): DicaTela[] {
@@ -244,25 +244,24 @@ export function montarCardWorkspace(
         status: 413,
       };
     }
-    if (hasMarginLeak(minuta)) {
+    if (produto.trim() && !PRODUTOS.includes(produto.trim() as Product)) {
+      return { erro: "Produto da minuta inválido. Nada foi compartilhado.", status: 400 };
+    }
+    const titulo = `Minuta fábrica: ${produto.trim() || "produto a confirmar"}${conta.trim() ? ` — ${conta.trim()}` : ""}`;
+    if (hasMarginLeak(minuta) || hasMarginLeak(titulo)) {
       return {
         erro: "Bloqueado: a minuta contém margem/desconto. Remova antes de compartilhar.",
         status: 422,
       };
     }
-    return {
-      canal,
-      titulo: `Minuta fábrica: ${produto.trim() || "produto a confirmar"}${conta.trim() ? ` — ${conta.trim()}` : ""}`,
-      texto: minuta,
-      aviso: null,
-    };
+    return { canal, titulo, texto: minuta, aviso: null };
   }
 
   if (origem === "dicas") {
     const permitidos = ["tela", "dicas"] as const;
     const desconhecido = camposFechados(campos, permitidos);
     if (desconhecido) return { erro: desconhecido, status: 400 };
-    if (typeof campos.tela !== "string" || !(campos.tela in DICAS) ||
+    if (typeof campos.tela !== "string" || !Object.hasOwn(DICAS, campos.tela) ||
         !Array.isArray(campos.dicas) || campos.dicas.length === 0 ||
         campos.dicas.some((dica) => typeof dica !== "string") ||
         new Set(campos.dicas).size !== campos.dicas.length) {

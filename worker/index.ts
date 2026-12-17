@@ -1124,12 +1124,12 @@ function workspacePublico(linha: LinhaWorkspace) {
 }
 
 function respostaWorkspaceApagado(linha: LinhaWorkspace, ator: Pessoa): Response {
-  const nome = linha.tipo === "card" ? "Este card" : "Esta mensagem";
+  const nome = linha.tipo === "card" ? "Este card foi apagado" : "Esta mensagem foi apagada";
   // Conteúdo apagado só volta para quem pode recuperar; para os demais
   // vai só o aviso, sem título nem texto.
   return json(
     {
-      erro: `${nome} foi apagado por ${linha.apagado_nome ?? "outra pessoa"}.`,
+      erro: `${nome} por ${linha.apagado_nome ?? "outra pessoa"}.`,
       apagado: true,
       ...(PERMISSOES[ator.papel].restaurar ? { atual: workspacePublico(linha) } : {}),
     },
@@ -1148,33 +1148,87 @@ async function listarWorkspace(request: Request, env: Env, ator: Pessoa): Promis
   if (antes !== null && (!Number.isInteger(antes) || antes < 1)) {
     return erro("Página do histórico inválida.", 400);
   }
-  // Cursor por seq: item novo ou apagado entre páginas não repete nem pula.
-  const { results } = await env.DB.prepare(
-    `${SELECT_WORKSPACE}
-     WHERE i.canal = ? AND i.apagado_em IS NULL ${antes === null ? "" : "AND i.seq < ?"}
-     ORDER BY i.seq DESC LIMIT ?`,
-  )
-    .bind(...(antes === null ? [canal] : [canal, antes]), TAMANHO_PAGINA_WORKSPACE + 1)
-    .all<LinhaWorkspace>();
-  const temMais = results.length > TAMANHO_PAGINA_WORKSPACE;
-  const pagina = results.slice(0, TAMANHO_PAGINA_WORKSPACE);
+  // Atualizar sem perder o carregado: "desde" é o menor seq que a tela já
+  // tem; voltam todos os ativos daí para cima (novos inclusive, apagados
+  // fora), mesmo que tenham chegado mais de uma página entre atualizações.
+  const desdeBruto = url.searchParams.get("desde");
+  const desde = desdeBruto === null ? null : Number(desdeBruto);
+  if (desde !== null && (!Number.isInteger(desde) || desde < 1)) {
+    return erro("Página do histórico inválida.", 400);
+  }
+  if (antes !== null && desde !== null) {
+    return erro("Página do histórico inválida.", 400);
+  }
+  const apagadosAntesBruto = url.searchParams.get("apagadosAntes");
+  let apagadosAntes: { apagadoEm: string; seq: number } | null = null;
+  if (apagadosAntesBruto !== null) {
+    const corte = apagadosAntesBruto.lastIndexOf("|");
+    const apagadoEm = corte > 0 ? apagadosAntesBruto.slice(0, corte) : "";
+    const seq = corte > 0 ? Number(apagadosAntesBruto.slice(corte + 1)) : NaN;
+    if (!apagadoEm || Number.isNaN(Date.parse(apagadoEm)) ||
+        !Number.isInteger(seq) || seq < 1) {
+      return erro("Página de apagados inválida.", 400);
+    }
+    apagadosAntes = { apagadoEm, seq };
+  }
   const permissoes = PERMISSOES[ator.papel];
   const corpo: Record<string, unknown> = {
-    itens: pagina.map(workspacePublico),
-    temMais,
-    proximoCursor: temMais ? pagina[pagina.length - 1].seq : null,
     permissoes: { apagar: permissoes.apagar, restaurar: permissoes.restaurar },
     euId: ator.id,
   };
+  if (desde !== null) {
+    const { results } = await env.DB.prepare(
+      `${SELECT_WORKSPACE}
+       WHERE i.canal = ? AND i.apagado_em IS NULL AND i.seq >= ?
+       ORDER BY i.seq DESC LIMIT ?`,
+    )
+      .bind(canal, desde, 5000)
+      .all<LinhaWorkspace>();
+    const antigos = await env.DB.prepare(
+      `SELECT 1 AS existe FROM workspace_itens
+       WHERE canal = ? AND apagado_em IS NULL AND seq < ? LIMIT 1`,
+    )
+      .bind(canal, desde)
+      .first<{ existe: number }>();
+    corpo.itens = results.map(workspacePublico);
+    corpo.temMais = antigos !== null;
+    corpo.proximoCursor = antigos !== null ? desde : null;
+  } else {
+    // Cursor por seq: item novo ou apagado entre páginas não repete nem pula.
+    const { results } = await env.DB.prepare(
+      `${SELECT_WORKSPACE}
+       WHERE i.canal = ? AND i.apagado_em IS NULL ${antes === null ? "" : "AND i.seq < ?"}
+       ORDER BY i.seq DESC LIMIT ?`,
+    )
+      .bind(...(antes === null ? [canal] : [canal, antes]), TAMANHO_PAGINA_WORKSPACE + 1)
+      .all<LinhaWorkspace>();
+    const temMais = results.length > TAMANHO_PAGINA_WORKSPACE;
+    const pagina = results.slice(0, TAMANHO_PAGINA_WORKSPACE);
+    corpo.itens = pagina.map(workspacePublico);
+    corpo.temMais = temMais;
+    corpo.proximoCursor = temMais ? pagina[pagina.length - 1].seq : null;
+  }
   if (permissoes.restaurar && antes === null) {
-    const apagados = await env.DB.prepare(
+    const { results } = await env.DB.prepare(
       `${SELECT_WORKSPACE}
        WHERE i.canal = ? AND i.apagado_em IS NOT NULL
+       ${apagadosAntes === null ? "" : "AND (i.apagado_em < ? OR (i.apagado_em = ? AND i.seq < ?))"}
        ORDER BY i.apagado_em DESC, i.seq DESC LIMIT ?`,
     )
-      .bind(canal, TAMANHO_PAGINA_WORKSPACE)
+      .bind(
+        ...(apagadosAntes === null
+          ? [canal]
+          : [canal, apagadosAntes.apagadoEm, apagadosAntes.apagadoEm, apagadosAntes.seq]),
+        TAMANHO_PAGINA_WORKSPACE + 1,
+      )
       .all<LinhaWorkspace>();
-    corpo.apagados = apagados.results.map(workspacePublico);
+    const apagadosTemMais = results.length > TAMANHO_PAGINA_WORKSPACE;
+    const apagados = results.slice(0, TAMANHO_PAGINA_WORKSPACE);
+    corpo.apagados = apagados.map(workspacePublico);
+    corpo.apagadosTemMais = apagadosTemMais;
+    corpo.apagadosProximoCursor = apagadosTemMais
+      ? `${apagados[apagados.length - 1].apagado_em}|${apagados[apagados.length - 1].seq}`
+      : null;
   }
   return json(corpo);
 }

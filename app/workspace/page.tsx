@@ -17,8 +17,16 @@ interface PaginaCanal {
   apagados: WorkspaceBanco[];
   temMais: boolean;
   proximoCursor: number | null;
+  apagadosTemMais: boolean;
+  apagadosCursor: string | null;
   estado: "carregando" | "ok" | "erro";
 }
+
+const ordenarItens = (itens: WorkspaceBanco[]) =>
+  [...itens].sort((a, b) => b.seq - a.seq);
+const ordenarApagados = (itens: WorkspaceBanco[]) =>
+  [...itens].sort((a, b) =>
+    (b.apagadoEm ?? "").localeCompare(a.apagadoEm ?? "") || b.seq - a.seq);
 
 export default function WorkspacePage() {
   const [channel, setChannel] = useState<string>(CHANNELS[0]);
@@ -30,9 +38,19 @@ export default function WorkspacePage() {
   const [euId, setEuId] = useState("");
   const [confirmandoApagar, setConfirmandoApagar] = useState<string | null>(null);
   const [carregandoAntigas, setCarregandoAntigas] = useState(false);
+  const [carregandoApagados, setCarregandoApagados] = useState(false);
   const submitGuard = useRef(createSubmitGuard());
   const tentativas = useRef<Record<string, { chave: string }>>({});
   const canalRef = useRef(channel);
+  const paginasRef = useRef(paginas);
+  // Geração por canal: resposta de atualização antiga não sobrescreve a
+  // nova, e "carregar anteriores" iniciado antes de uma atualização é
+  // descartado ao chegar, para não abrir buraco nem trazer dado velho.
+  const geracaoAtualizar = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    paginasRef.current = paginas;
+  }, [paginas]);
 
   const text = rascunhos[channel] ?? "";
   const pagina = paginas[channel];
@@ -40,8 +58,15 @@ export default function WorkspacePage() {
   const apagados = pagina?.apagados ?? [];
 
   // Buscar não mexe na tela; aplicar é que grava o resultado no estado.
+  // Atualizar funde com o já carregado: novos entram, apagados saem,
+  // recuperados voltam na posição e nada do histórico some.
   const aplicarBusca = useCallback(
-    (canal: string, resultado: { status: number; corpo: ListaWorkspace } | null, avisarFalha: boolean) => {
+    (
+      canal: string,
+      resultado: { status: number; corpo: ListaWorkspace } | null,
+      avisarFalha: boolean,
+      desde: number | null,
+    ) => {
       if (!resultado || resultado.status !== 200) {
         setPaginas((atuais) => ({
           ...atuais,
@@ -50,6 +75,8 @@ export default function WorkspacePage() {
             apagados: atuais[canal]?.apagados ?? [],
             temMais: atuais[canal]?.temMais ?? false,
             proximoCursor: atuais[canal]?.proximoCursor ?? null,
+            apagadosTemMais: atuais[canal]?.apagadosTemMais ?? false,
+            apagadosCursor: atuais[canal]?.apagadosCursor ?? null,
             estado: atuais[canal]?.estado === "ok" ? "ok" : "erro",
           },
         }));
@@ -59,45 +86,88 @@ export default function WorkspacePage() {
       const { corpo } = resultado;
       setPermissoes(corpo.permissoes);
       setEuId(corpo.euId);
-      setPaginas((atuais) => ({
-        ...atuais,
-        [canal]: {
-          // Servidor manda do mais novo ao mais antigo; a tela lê em ordem.
-          itens: [...corpo.itens].reverse(),
-          apagados: corpo.apagados ?? [],
-          temMais: corpo.temMais,
-          proximoCursor: corpo.proximoCursor,
-          estado: "ok",
-        },
-      }));
+      setPaginas((atuais) => {
+        const atual = atuais[canal];
+        let itens: WorkspaceBanco[];
+        let temMais = corpo.temMais;
+        let proximoCursor = corpo.proximoCursor;
+        if (desde === null || !atual) {
+          itens = ordenarItens(corpo.itens);
+        } else {
+          const recebidos = new Map(corpo.itens.map((item) => [item.id, item]));
+          const mantidos = atual.itens.filter(
+            (item) => item.seq < desde && !recebidos.has(item.id),
+          );
+          itens = ordenarItens([...corpo.itens, ...mantidos]);
+          temMais = atual.temMais;
+          proximoCursor = atual.proximoCursor;
+        }
+        const ativos = new Set(itens.map((item) => item.id));
+        const apagadosRecebidos = corpo.apagados ?? [];
+        const recebidosIds = new Set(apagadosRecebidos.map((item) => item.id));
+        // Apagado que sumiu da primeira página foi recuperado: não volta
+        // pela união. Os já carregados além da página ficam.
+        const limite = apagadosRecebidos[apagadosRecebidos.length - 1];
+        const apagadosMantidos = (atual?.apagados ?? []).filter((item) => {
+          if (recebidosIds.has(item.id) || ativos.has(item.id)) return false;
+          if (!corpo.apagadosTemMais) return false;
+          if (!limite) return true;
+          const ordem = (item.apagadoEm ?? "").localeCompare(limite.apagadoEm ?? "");
+          return ordem < 0 || (ordem === 0 && item.seq < limite.seq);
+        });
+        const apagados = ordenarApagados([...apagadosRecebidos, ...apagadosMantidos])
+          .filter((item) => !ativos.has(item.id));
+        const extrasCarregados = apagadosMantidos.length > 0;
+        return {
+          ...atuais,
+          [canal]: {
+            itens,
+            apagados,
+            temMais,
+            proximoCursor,
+            apagadosTemMais: extrasCarregados
+              ? (atual?.apagadosTemMais ?? false)
+              : (corpo.apagadosTemMais ?? false),
+            apagadosCursor: extrasCarregados
+              ? (atual?.apagadosCursor ?? null)
+              : (corpo.apagadosProximoCursor ?? null),
+            estado: "ok",
+          },
+        };
+      });
       return true;
     },
     [],
   );
 
-  const buscar = useCallback(async (canal: string) => {
-    try {
-      return await pedirApi<ListaWorkspace>(
-        `/api/workspace?canal=${encodeURIComponent(canal)}`,
-      );
-    } catch {
-      return null;
-    }
-  }, []);
-
   const carregar = useCallback(
-    async (canal: string, avisarFalha = false) =>
-      aplicarBusca(canal, await buscar(canal), avisarFalha),
-    [aplicarBusca, buscar],
+    async (canal: string, avisarFalha = false) => {
+      const geracao = (geracaoAtualizar.current[canal] ?? 0) + 1;
+      geracaoAtualizar.current[canal] = geracao;
+      const carregados = paginasRef.current[canal]?.itens ?? [];
+      const desde = carregados.length > 0
+        ? Math.min(...carregados.map((item) => item.seq))
+        : null;
+      let resultado: { status: number; corpo: ListaWorkspace } | null;
+      try {
+        resultado = await pedirApi<ListaWorkspace>(
+          `/api/workspace?canal=${encodeURIComponent(canal)}${desde === null ? "" : `&desde=${desde}`}`,
+        );
+      } catch {
+        resultado = null;
+      }
+      if (geracaoAtualizar.current[canal] !== geracao) return false;
+      return aplicarBusca(canal, resultado, avisarFalha, desde);
+    },
+    [aplicarBusca],
   );
 
   useEffect(() => {
     canalRef.current = channel;
-    void buscar(channel).then((resultado) => aplicarBusca(channel, resultado, true));
+    void carregar(channel, true);
     const aoVoltar = () => {
       if (document.visibilityState === "visible") {
-        const canal = canalRef.current;
-        void buscar(canal).then((resultado) => aplicarBusca(canal, resultado, false));
+        void carregar(canalRef.current, false);
       }
     };
     document.addEventListener("visibilitychange", aoVoltar);
@@ -106,17 +176,21 @@ export default function WorkspacePage() {
       document.removeEventListener("visibilitychange", aoVoltar);
       window.removeEventListener("focus", aoVoltar);
     };
-  }, [channel, aplicarBusca, buscar]);
+  }, [channel, carregar]);
 
   async function carregarAntigas() {
     const cursor = pagina?.proximoCursor;
     if (!cursor || carregandoAntigas) return;
     const canal = channel;
+    const geracao = geracaoAtualizar.current[canal] ?? 0;
     setCarregandoAntigas(true);
     try {
       const { status, corpo } = await pedirApi<ListaWorkspace>(
         `/api/workspace?canal=${encodeURIComponent(canal)}&antes=${cursor}`,
       );
+      // Atualizou no meio: esta página é de antes e pode ter buraco ou
+      // item já apagado; descarta e o botão continua disponível.
+      if ((geracaoAtualizar.current[canal] ?? 0) !== geracao) return;
       if (status !== 200) {
         setAvisoLista(corpo.erro ?? AVISO_API_FORA);
         return;
@@ -125,12 +199,12 @@ export default function WorkspacePage() {
         const atual = atuais[canal];
         if (!atual) return atuais;
         const conhecidos = new Set(atual.itens.map((item) => item.id));
-        const antigas = [...corpo.itens].reverse().filter((item) => !conhecidos.has(item.id));
+        const antigas = corpo.itens.filter((item) => !conhecidos.has(item.id));
         return {
           ...atuais,
           [canal]: {
             ...atual,
-            itens: [...antigas, ...atual.itens],
+            itens: ordenarItens([...atual.itens, ...antigas]),
             temMais: corpo.temMais,
             proximoCursor: corpo.proximoCursor,
           },
@@ -141,6 +215,63 @@ export default function WorkspacePage() {
     } finally {
       setCarregandoAntigas(false);
     }
+  }
+
+  async function carregarApagadosAntigos() {
+    const cursor = pagina?.apagadosCursor;
+    if (!cursor || carregandoApagados) return;
+    const canal = channel;
+    setCarregandoApagados(true);
+    try {
+      const { status, corpo } = await pedirApi<ListaWorkspace>(
+        `/api/workspace?canal=${encodeURIComponent(canal)}&apagadosAntes=${encodeURIComponent(cursor)}`,
+      );
+      if (status !== 200) {
+        setAvisoLista(corpo.erro ?? AVISO_API_FORA);
+        return;
+      }
+      setPaginas((atuais) => {
+        const atual = atuais[canal];
+        if (!atual) return atuais;
+        const conhecidos = new Set(atual.apagados.map((item) => item.id));
+        const antigos = (corpo.apagados ?? []).filter((item) => !conhecidos.has(item.id));
+        return {
+          ...atuais,
+          [canal]: {
+            ...atual,
+            apagados: ordenarApagados([...atual.apagados, ...antigos]),
+            apagadosTemMais: corpo.apagadosTemMais ?? false,
+            apagadosCursor: corpo.apagadosProximoCursor ?? null,
+          },
+        };
+      });
+    } catch {
+      setAvisoLista(AVISO_API_FORA);
+    } finally {
+      setCarregandoApagados(false);
+    }
+  }
+
+  // Ação própria reflete na hora sem trocar a lista pela primeira página;
+  // a atualização seguinte funde com o servidor.
+  function aplicarItemLocal(item: WorkspaceBanco, apagado: boolean) {
+    setPaginas((atuais) => {
+      const atual = atuais[item.canal];
+      if (!atual) return atuais;
+      const itens = apagado
+        ? atual.itens.filter((existente) => existente.id !== item.id)
+        : ordenarItens([
+            item,
+            ...atual.itens.filter((existente) => existente.id !== item.id),
+          ]);
+      const apagados = apagado
+        ? ordenarApagados([
+            item,
+            ...atual.apagados.filter((existente) => existente.id !== item.id),
+          ])
+        : atual.apagados.filter((existente) => existente.id !== item.id);
+      return { ...atuais, [item.canal]: { ...atual, itens, apagados } };
+    });
   }
 
   async function send() {
@@ -169,6 +300,7 @@ export default function WorkspacePage() {
           atuais[destino] === enviado ? { ...atuais, [destino]: "" } : atuais,
         );
         setNotice(`Mensagem gravada em ${destino}.`);
+        if (corpo.item) aplicarItemLocal(corpo.item, false);
         void carregar(destino);
         return;
       }
@@ -188,12 +320,15 @@ export default function WorkspacePage() {
   async function apagar(item: WorkspaceBanco) {
     setConfirmandoApagar(null);
     try {
-      const { status, corpo } = await pedirApi(`/api/workspace/${item.id}`, "DELETE", {
-        versao: item.versao,
-      });
+      const { status, corpo } = await pedirApi<{ item: WorkspaceBanco }>(
+        `/api/workspace/${item.id}`,
+        "DELETE",
+        { versao: item.versao },
+      );
+      if (status === 200 && corpo.item) aplicarItemLocal(corpo.item, true);
       setAvisoLista(
         status === 200
-          ? `${item.tipo === "card" ? "Card" : "Mensagem"} apagado em ${item.canal}. Administrador ou diretora pode recuperar na área de apagados.`
+          ? `${item.tipo === "card" ? "Card apagado" : "Mensagem apagada"} em ${item.canal}. Administrador ou diretora pode recuperar na área de apagados.`
           : (corpo.erro ?? AVISO_API_FORA),
       );
     } catch {
@@ -204,10 +339,15 @@ export default function WorkspacePage() {
 
   async function recuperar(item: WorkspaceBanco) {
     try {
-      const { status, corpo } = await pedirApi(`/api/workspace/${item.id}/restaurar`, "POST", {});
+      const { status, corpo } = await pedirApi<{ item: WorkspaceBanco }>(
+        `/api/workspace/${item.id}/restaurar`,
+        "POST",
+        {},
+      );
+      if (status === 200 && corpo.item) aplicarItemLocal(corpo.item, false);
       setAvisoLista(
         status === 200
-          ? `${item.tipo === "card" ? "Card" : "Mensagem"} recuperado em ${item.canal}.`
+          ? `${item.tipo === "card" ? "Card recuperado" : "Mensagem recuperada"} em ${item.canal}.`
           : (corpo.erro ?? AVISO_API_FORA),
       );
     } catch {
@@ -286,13 +426,6 @@ export default function WorkspacePage() {
       </form>
 
       <h2>Histórico em {channel}</h2>
-      {pagina?.temMais && (
-        <div className="row-actions">
-          <button type="button" className="btn" onClick={() => void carregarAntigas()}>
-            {carregandoAntigas ? "Carregando…" : "Carregar mensagens anteriores"}
-          </button>
-        </div>
-      )}
       <section>
         {itens.map((item) =>
           item.tipo === "card" ? (
@@ -330,6 +463,13 @@ export default function WorkspacePage() {
           </p>
         )}
       </section>
+      {pagina?.temMais && (
+        <div className="row-actions">
+          <button type="button" className="btn" onClick={() => void carregarAntigas()}>
+            {carregandoAntigas ? "Carregando…" : "Carregar mensagens anteriores"}
+          </button>
+        </div>
+      )}
 
       <AvisoLista texto={avisoLista} onFechar={() => setAvisoLista("")} />
       {permissoes?.restaurar && apagados.length > 0 && (
@@ -352,6 +492,13 @@ export default function WorkspacePage() {
               </article>
             ))}
           </section>
+          {pagina?.apagadosTemMais && (
+            <div className="row-actions">
+              <button type="button" className="btn" onClick={() => void carregarApagadosAntigos()}>
+                {carregandoApagados ? "Carregando…" : "Carregar apagados anteriores"}
+              </button>
+            </div>
+          )}
         </>
       )}
     </main>

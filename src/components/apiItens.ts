@@ -125,6 +125,8 @@ export interface ListaWorkspace {
   erro?: string;
   itens: WorkspaceBanco[];
   apagados?: WorkspaceBanco[];
+  apagadosTemMais?: boolean;
+  apagadosProximoCursor?: string | null;
   temMais: boolean;
   proximoCursor: number | null;
   permissoes: { apagar: "tudo" | "proprio" | "nada"; restaurar: boolean };
@@ -133,7 +135,11 @@ export interface ListaWorkspace {
 
 export interface TentativaEnvio {
   chave: string;
+  ultimoSucesso?: { assinatura: string; em: number; aviso: string };
 }
+
+/** Janela em que repetir o mesmo card é clique repetido, não decisão. */
+const JANELA_CLIQUE_REPETIDO_MS = 1200;
 
 /**
  * Compartilha card automático gravando no banco: só confirma depois da
@@ -147,6 +153,16 @@ export async function compartilharCard(
   canal: string,
   campos: Record<string, unknown>,
 ): Promise<{ ok: boolean; aviso: string }> {
+  // Um lugar só para as quatro origens: a trava de clique solta quando o
+  // servidor responde, então repetir o mesmo conteúdo no mesmo canal logo
+  // após o sucesso não cria outro card. Depois da janela, compartilhar de
+  // propósito continua possível.
+  const assinatura = JSON.stringify({ origem, canal, campos });
+  const ultimo = tentativa.ultimoSucesso;
+  if (ultimo && ultimo.assinatura === assinatura &&
+      Date.now() - ultimo.em < JANELA_CLIQUE_REPETIDO_MS) {
+    return { ok: true, aviso: ultimo.aviso };
+  }
   try {
     const { status, corpo } = await pedirApi<{ item: WorkspaceBanco }>("/api/workspace", "POST", {
       chaveEnvio: tentativa.chave,
@@ -157,12 +173,11 @@ export async function compartilharCard(
     });
     if (status === 200 || status === 201) {
       tentativa.chave = crypto.randomUUID();
-      return {
-        ok: true,
-        aviso: corpo.aviso
-          ? `Compartilhado em ${canal}. ${corpo.aviso}`
-          : `Compartilhado em ${canal}.`,
-      };
+      const aviso = corpo.aviso
+        ? `Compartilhado em ${canal}. ${corpo.aviso}`
+        : `Compartilhado em ${canal}.`;
+      tentativa.ultimoSucesso = { assinatura, em: Date.now(), aviso };
+      return { ok: true, aviso };
     }
     if (corpo.repetidoDiferente || corpo.apagado) tentativa.chave = crypto.randomUUID();
     return { ok: false, aviso: corpo.erro ?? AVISO_API_FORA };
