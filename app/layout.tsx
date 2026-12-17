@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 import { Nav } from "../src/components/Nav";
 import { Copilot } from "../src/components/Copilot";
+import { Sessao } from "../src/components/Sessao";
 
 export const metadata: Metadata = {
   title: "Virtusolis AI Hub",
@@ -13,7 +14,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="pt-BR">
-      <body><div className="shell"><Nav />{children}<Copilot /></div></body>
+      <body><div className="shell"><Sessao><Nav />{children}<Copilot /></Sessao></div></body>
     </html>
   );
 }

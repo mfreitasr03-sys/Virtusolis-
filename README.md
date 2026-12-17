@@ -38,6 +38,14 @@ envio. `npm run start` serve essa prévia de publicação localmente;
 uso local com a base real é pelo `npm run dev`. Nada foi publicado ainda: conta, login (Cloudflare Access) e
 publicação dependem de decisão de Marlon.
 
+Identidade, papéis e banco (etapa 1 de 5 dos dados compartilhados): um
+Worker pequeno atende `/api/*`, valida o token do Cloudflare Access e
+guarda pessoas e papéis no D1 (`migrations/`). Localmente, o teste de
+navegador sobe D1 local e token assinado por chave gerada na hora
+(`scripts/servidor-e2e.mjs`), sem conta. Nenhum e-mail ou nome da equipe
+entra no repositório: o primeiro administrador e a configuração do Access
+são secrets preenchidos na Cloudflare.
+
 Verificação: `npm run check` e `npm run test:e2e` (o teste de navegador
 roda sobre os arquivos de publicação servidos pelo wrangler).
 

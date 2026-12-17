@@ -13,8 +13,9 @@ export default defineConfig({
   },
   webServer: {
     // O teste de navegador roda sobre os arquivos de publicação servidos
-    // pelo wrangler, os mesmos que serão publicados.
-    command: "npx wrangler dev --port 3100 --ip 127.0.0.1",
+    // pelo wrangler, os mesmos que serão publicados, com D1 local e
+    // token assinado por chave gerada na hora (servidor-e2e.mjs).
+    command: "node scripts/servidor-e2e.mjs",
     url: "http://127.0.0.1:3100",
     reuseExistingServer: !process.env.CI,
     timeout: 240_000,

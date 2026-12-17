@@ -141,3 +141,5 @@ th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: l
 .auto-width { width: auto; }
 textarea.draft-en { min-height: 260px; }
 textarea.draft-pt { min-height: 220px; }
+
+.sessao-barra { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 16px; font-size: 0.9rem; }
