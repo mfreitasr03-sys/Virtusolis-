@@ -25,7 +25,7 @@ export interface ArquivoBackup {
   dados: Record<TipoBackup, Record<string, unknown>[]>;
 }
 
-export interface TotaisTipo {
+interface TotaisTipo {
   total: number;
   novos: number;
   iguais: number;
