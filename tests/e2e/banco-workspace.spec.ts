@@ -496,7 +496,7 @@ for (const width of WIDTHS) {
       await expect(secaoApagados).toHaveCount(50);
       await page.getByRole("button", { name: "Carregar apagados anteriores" }).click();
       await expect(secaoApagados).toHaveCount(60);
-      await expect(secaoApagados.locator("article.card", { hasText: `apagados-${width}-1-fim` })).toBeVisible();
+      await expect(secaoApagados.filter({ hasText: `apagados-${width}-1-fim` })).toBeVisible();
     });
   });
 }
