@@ -96,3 +96,9 @@ export function quando(iso: string): string {
 export function linhaAutoria(item: Autoria): string {
   return `criado por ${item.criadoPorNome} em ${quando(item.criadoEm)} · alterado por ${item.atualizadoPorNome} em ${quando(item.atualizadoEm)}`;
 }
+
+/** Data ISO (AAAA-MM-DD) no formato brasileiro; outro texto volta como veio. */
+export function dataBR(valor: string): string {
+  const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor);
+  return partes ? `${partes[3]}/${partes[2]}/${partes[1]}` : valor;
+}

@@ -6,9 +6,11 @@ import { PIPELINE_STAGES } from "../../src/domain/types";
 import { useAccountNameField, useInitialParam, useInitialParamField } from "../../src/components/localStore";
 import { hasSameAccountAndTitle } from "../../src/domain/pipelineLink";
 import { ConflitoItem, type CampoConflito } from "../../src/components/ConflitoItem";
+import { AvisoLista } from "../../src/components/AvisoLista";
 import { createSubmitGuard } from "../../src/components/submitGuard";
 import {
   AVISO_API_FORA,
+  dataBR,
   linhaAutoria,
   pedirApi,
   quando,
@@ -105,6 +107,10 @@ export default function PipelinePage() {
   const ultimoSucesso = useRef("");
   const [confirmandoApagar, setConfirmandoApagar] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const [avisoLista, setAvisoLista] = useState("");
+  // Conteúdo do primeiro envio, guardado na tela: se a resposta se perder
+  // e outra pessoa alterar o item, é contra ele que se mede o que mudou.
+  const primeiroEnvio = useRef<{ chave: string; campos: CamposOportunidade } | null>(null);
 
   const totals = forecast(opportunities);
   const duplicate = hasSameAccountAndTitle(
@@ -167,6 +173,7 @@ export default function PipelinePage() {
     });
     setEdicao(null);
     setConflito(null);
+    primeiroEnvio.current = null;
     chaveEnvio.current = crypto.randomUUID();
   }
 
@@ -196,6 +203,9 @@ export default function PipelinePage() {
         setNotice(montado.erro);
         return;
       }
+      if (!edicao && primeiroEnvio.current?.chave !== chaveEnvio.current) {
+        primeiroEnvio.current = { chave: chaveEnvio.current, campos: camposAtuais() };
+      }
       const resposta = edicao
         ? await pedirApi<{ item: OportunidadeBanco }>(`/api/oportunidades/${edicao.id}`, "PATCH", {
             ...montado.corpo,
@@ -207,6 +217,25 @@ export default function PipelinePage() {
           });
       if (resposta.corpo.repetidoDiferente && resposta.corpo.atual) {
         const atual = resposta.corpo.atual as OportunidadeBanco;
+        const primeiro = primeiroEnvio.current;
+        if (atual.versao > 1 && primeiro?.chave === chaveEnvio.current) {
+          // Outra pessoa alterou depois do primeiro envio: é conflito.
+          // A edição fica na versão do envio, então salvar antes de
+          // reaplicar não grava por cima da versão dela.
+          const meus = camposAtuais();
+          const mudouAlgo = (Object.keys(meus) as (keyof CamposOportunidade)[]).some(
+            (campo) => meus[campo] !== primeiro.campos[campo],
+          );
+          setEdicao({ id: atual.id, versao: 1, original: primeiro.campos });
+          setConflito({ atual, original: primeiro.campos, meus, reaplicado: false });
+          setNotice(
+            mudouAlgo
+              ? "O primeiro envio já tinha sido gravado e outra pessoa alterou a oportunidade depois. Confira o que mudou, reaplique suas mudanças e salve."
+              : "O primeiro envio já tinha sido gravado e outra pessoa alterou a oportunidade depois. Como você não mudou nada desde o envio, vale a versão atual: confira o que mudou e reaplique para continuar dela.",
+          );
+          void carregar();
+          return;
+        }
         setEdicao({ id: atual.id, versao: atual.versao, original: camposDe(atual) });
         setConflito(null);
         setNotice(resposta.corpo.erro ?? "O primeiro envio já tinha sido gravado.");
@@ -297,15 +326,23 @@ export default function PipelinePage() {
         ["Follow-up", "followUp"],
       ] as [string, keyof CamposOportunidade][])
         .filter(([, campo]) => camposDe(conflito.atual)[campo] !== conflito.original[campo])
-        .map(([rotulo, campo]) => ({
-          rotulo,
-          atual: campo === "estagio"
-            ? (STAGE_LABELS[camposDe(conflito.atual).estagio] ?? camposDe(conflito.atual).estagio)
-            : String(camposDe(conflito.atual)[campo]),
-          meu: conflito.meus[campo] !== conflito.original[campo]
-            ? String(conflito.meus[campo])
-            : null,
-        }))
+        .map(([rotulo, campo]) => {
+          const formatar = (valor: CamposOportunidade[typeof campo]) =>
+            campo === "estagio"
+              ? (STAGE_LABELS[String(valor)] ?? String(valor))
+              : campo === "exclusiva"
+                ? (valor ? "Sim" : "Não")
+                : campo === "followUp"
+                  ? dataBR(String(valor))
+                  : String(valor);
+          return {
+            rotulo,
+            atual: formatar(camposDe(conflito.atual)[campo]),
+            meu: conflito.meus[campo] !== conflito.original[campo]
+              ? formatar(conflito.meus[campo])
+              : null,
+          };
+        })
     : [];
 
   async function mudarEstagio(opp: OportunidadeBanco, novoEstagio: string) {
@@ -316,9 +353,13 @@ export default function PipelinePage() {
         estagio: novoEstagio,
         versao: opp.versao,
       });
-      if (status !== 200) setNotice(corpo.erro ?? AVISO_API_FORA);
+      setAvisoLista(
+        status === 200
+          ? `Estágio atualizado para ${STAGE_LABELS[novoEstagio] ?? novoEstagio}.`
+          : (corpo.erro ?? AVISO_API_FORA),
+      );
     } catch {
-      setNotice(AVISO_API_FORA);
+      setAvisoLista(AVISO_API_FORA);
     }
     void carregar();
   }
@@ -329,13 +370,13 @@ export default function PipelinePage() {
       const { status, corpo } = await pedirApi(`/api/oportunidades/${opp.id}`, "DELETE", {
         versao: opp.versao,
       });
-      setNotice(
+      setAvisoLista(
         status === 200
           ? "Oportunidade apagada. Administrador ou diretora pode recuperar na área de apagadas."
           : (corpo.erro ?? AVISO_API_FORA),
       );
     } catch {
-      setNotice(AVISO_API_FORA);
+      setAvisoLista(AVISO_API_FORA);
     }
     void carregar();
   }
@@ -343,9 +384,9 @@ export default function PipelinePage() {
   async function recuperar(opp: OportunidadeBanco) {
     try {
       const { status, corpo } = await pedirApi(`/api/oportunidades/${opp.id}/restaurar`, "POST", {});
-      setNotice(status === 200 ? "Oportunidade recuperada." : (corpo.erro ?? AVISO_API_FORA));
+      setAvisoLista(status === 200 ? "Oportunidade recuperada." : (corpo.erro ?? AVISO_API_FORA));
     } catch {
-      setNotice(AVISO_API_FORA);
+      setAvisoLista(AVISO_API_FORA);
     }
     void carregar();
   }
@@ -394,21 +435,6 @@ export default function PipelinePage() {
             onReaplicar={reaplicar}
           />
         )}
-        {pendenteEditar && (
-          <div>
-            <p className="warn">
-              Editar “{pendenteEditar.title}” vai descartar o que está no formulário. Continuar?
-            </p>
-            <div className="row-actions">
-              <button type="button" className="btn" onClick={() => editar(pendenteEditar)}>
-                Descartar e editar
-              </button>
-              <button type="button" className="btn" onClick={() => setPendenteEditar(null)}>
-                Manter o que digitei
-              </button>
-            </div>
-          </div>
-        )}
         <div className="row-actions">
           <button type="button" className="btn primary" onClick={() => void add()}>
             {edicao ? "Salvar alterações" : "Adicionar ao Pipeline"}
@@ -452,6 +478,17 @@ export default function PipelinePage() {
                   Apagar
                 </button>
               )}
+              {pendenteEditar?.id === opp.id && (
+                <>
+                  <span>Editar esta oportunidade vai descartar o que está no formulário. Continuar?</span>
+                  <button type="button" className="btn" onClick={() => editar(opp)}>
+                    Descartar e editar
+                  </button>
+                  <button type="button" className="btn" onClick={() => setPendenteEditar(null)}>
+                    Manter o que digitei
+                  </button>
+                </>
+              )}
               {confirmandoApagar === opp.id && (
                 <>
                   <span>Apagar esta oportunidade para toda a equipe?</span>
@@ -475,6 +512,7 @@ export default function PipelinePage() {
         )}
       </section>
 
+      <AvisoLista texto={avisoLista} onFechar={() => setAvisoLista("")} />
       {permissoes?.restaurar && apagadas.length > 0 && (
         <>
           <h2>Oportunidades apagadas</h2>

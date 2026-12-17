@@ -9,8 +9,10 @@ import { shareToWorkspace, useAccountNameField } from "../../src/components/loca
 import { createSubmitGuard } from "../../src/components/submitGuard";
 import { pipelineHrefFromRfq, translatorHrefFromRfq } from "../../src/domain/pipelineLink";
 import { ConflitoItem, type CampoConflito } from "../../src/components/ConflitoItem";
+import { AvisoLista } from "../../src/components/AvisoLista";
 import {
   AVISO_API_FORA,
+  dataBR,
   linhaAutoria,
   pedirApi,
   quando,
@@ -68,6 +70,10 @@ export default function RfqPage() {
   const ultimoSucesso = useRef("");
   const [confirmandoApagar, setConfirmandoApagar] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const [avisoLista, setAvisoLista] = useState("");
+  // Conteúdo do primeiro envio, guardado na tela: se a resposta se perder
+  // e outra pessoa alterar o item, é contra ele que se mede o que mudou.
+  const primeiroEnvio = useRef<{ chave: string; campos: CamposRfq } | null>(null);
 
   const featuredOpen = useFeaturedRfqOpen();
   const products = classifyRfqText(`${title} ${text}`);
@@ -128,6 +134,7 @@ export default function RfqPage() {
     preencher({ conta: "", titulo: "", referencia: "", prazo: "", texto: "", exclusiva: false });
     setEdicao(null);
     setConflito(null);
+    primeiroEnvio.current = null;
     chaveEnvio.current = crypto.randomUUID();
   }
 
@@ -160,6 +167,9 @@ export default function RfqPage() {
         return;
       }
       const campos = camposAtuais();
+      if (!edicao && primeiroEnvio.current?.chave !== chaveEnvio.current) {
+        primeiroEnvio.current = { chave: chaveEnvio.current, campos };
+      }
       const resposta = edicao
         ? await pedirApi<{ item: RfqBanco }>(`/api/rfqs/${edicao.id}`, "PATCH", {
             ...campos,
@@ -170,9 +180,27 @@ export default function RfqPage() {
             chaveEnvio: chaveEnvio.current,
           });
       if (resposta.corpo.repetidoDiferente && resposta.corpo.atual) {
+        const atual = resposta.corpo.atual as RfqBanco;
+        const primeiro = primeiroEnvio.current;
+        if (atual.versao > 1 && primeiro?.chave === chaveEnvio.current) {
+          // Outra pessoa alterou depois do primeiro envio: é conflito.
+          // A edição fica na versão do envio, então salvar antes de
+          // reaplicar não grava por cima da versão dela.
+          const mudouAlgo = (Object.keys(campos) as (keyof CamposRfq)[]).some(
+            (campo) => campos[campo] !== primeiro.campos[campo],
+          );
+          setEdicao({ id: atual.id, versao: 1, original: primeiro.campos });
+          setConflito({ atual, original: primeiro.campos, meus: campos, reaplicado: false });
+          setNotice(
+            mudouAlgo
+              ? "O primeiro envio já tinha sido gravado e outra pessoa alterou a RFQ depois. Confira o que mudou, reaplique suas mudanças e salve."
+              : "O primeiro envio já tinha sido gravado e outra pessoa alterou a RFQ depois. Como você não mudou nada desde o envio, vale a versão atual: confira o que mudou e reaplique para continuar dela.",
+          );
+          void carregar();
+          return;
+        }
         // O primeiro envio gravou com outro conteúdo: abre esse item em
         // edição mantendo o que foi digitado, sem confirmar nem limpar.
-        const atual = resposta.corpo.atual as RfqBanco;
         setEdicao({ id: atual.id, versao: atual.versao, original: camposDe(atual) });
         setConflito(null);
         setNotice(resposta.corpo.erro ?? "O primeiro envio já tinha sido gravado.");
@@ -237,7 +265,7 @@ export default function RfqPage() {
     try {
       const { status, corpo } = await pedirApi<{ item: RfqBanco }>(`/api/rfqs/${rfq.id}`);
       if (status !== 200) {
-        setNotice(corpo.erro ?? AVISO_API_FORA);
+        setAvisoLista(corpo.erro ?? AVISO_API_FORA);
         void carregar();
         return;
       }
@@ -248,7 +276,7 @@ export default function RfqPage() {
       setNotice(`Editando a RFQ “${corpo.item.title}”. Salvar grava para toda a equipe.`);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch {
-      setNotice(AVISO_API_FORA);
+      setAvisoLista(AVISO_API_FORA);
     }
   }
 
@@ -274,14 +302,22 @@ export default function RfqPage() {
         ["Prazo", "prazo"], ["Exclusiva", "exclusiva"], ["Texto da RFQ", "texto"],
       ] as [string, keyof CamposRfq][])
         .filter(([, campo]) => camposDe(conflito.atual)[campo] !== conflito.original[campo])
-        .map(([rotulo, campo]) => ({
-          rotulo,
-          atual: String(camposDe(conflito.atual)[campo]),
-          meu: conflito.meus[campo] !== conflito.original[campo]
-            ? String(conflito.meus[campo])
-            : null,
-          textoLongo: campo === "texto",
-        }))
+        .map(([rotulo, campo]) => {
+          const formatar = (valor: CamposRfq[typeof campo]) =>
+            campo === "exclusiva"
+              ? (valor ? "Sim" : "Não")
+              : campo === "prazo"
+                ? dataBR(String(valor))
+                : String(valor);
+          return {
+            rotulo,
+            atual: formatar(camposDe(conflito.atual)[campo]),
+            meu: conflito.meus[campo] !== conflito.original[campo]
+              ? formatar(conflito.meus[campo])
+              : null,
+            textoLongo: campo === "texto",
+          };
+        })
     : [];
 
   async function apagar(rfq: RfqBanco) {
@@ -290,13 +326,13 @@ export default function RfqPage() {
       const { status, corpo } = await pedirApi(`/api/rfqs/${rfq.id}`, "DELETE", {
         versao: rfq.versao,
       });
-      setNotice(
+      setAvisoLista(
         status === 200
           ? "RFQ apagada. Administrador ou diretora pode recuperar na área de apagadas."
           : (corpo.erro ?? AVISO_API_FORA),
       );
     } catch {
-      setNotice(AVISO_API_FORA);
+      setAvisoLista(AVISO_API_FORA);
     }
     void carregar();
   }
@@ -304,9 +340,9 @@ export default function RfqPage() {
   async function recuperar(rfq: RfqBanco) {
     try {
       const { status, corpo } = await pedirApi(`/api/rfqs/${rfq.id}/restaurar`, "POST", {});
-      setNotice(status === 200 ? "RFQ recuperada." : (corpo.erro ?? AVISO_API_FORA));
+      setAvisoLista(status === 200 ? "RFQ recuperada." : (corpo.erro ?? AVISO_API_FORA));
     } catch {
-      setNotice(AVISO_API_FORA);
+      setAvisoLista(AVISO_API_FORA);
     }
     void carregar();
   }
@@ -400,21 +436,6 @@ export default function RfqPage() {
             onReaplicar={reaplicar}
           />
         )}
-        {pendenteEditar && (
-          <div>
-            <p className="warn">
-              Editar “{pendenteEditar.title}” vai descartar o que está no formulário. Continuar?
-            </p>
-            <div className="row-actions">
-              <button type="button" className="btn" onClick={() => void editar(pendenteEditar)}>
-                Descartar e editar
-              </button>
-              <button type="button" className="btn" onClick={() => setPendenteEditar(null)}>
-                Manter o que digitei
-              </button>
-            </div>
-          </div>
-        )}
         <div className="row-actions">
           <button type="button" className="btn primary" onClick={() => void save()}>
             {edicao ? "Salvar alterações" : "Salvar RFQ"}
@@ -463,6 +484,17 @@ export default function RfqPage() {
                   Apagar
                 </button>
               )}
+              {pendenteEditar?.id === rfq.id && (
+                <>
+                  <span>Editar esta RFQ vai descartar o que está no formulário. Continuar?</span>
+                  <button type="button" className="btn" onClick={() => void editar(rfq)}>
+                    Descartar e editar
+                  </button>
+                  <button type="button" className="btn" onClick={() => setPendenteEditar(null)}>
+                    Manter o que digitei
+                  </button>
+                </>
+              )}
               {confirmandoApagar === rfq.id && (
                 <>
                   <span>Apagar esta RFQ para toda a equipe?</span>
@@ -486,6 +518,7 @@ export default function RfqPage() {
         )}
       </section>
 
+      <AvisoLista texto={avisoLista} onFechar={() => setAvisoLista("")} />
       {permissoes?.restaurar && apagadas.length > 0 && (
         <>
           <h2>RFQs apagadas</h2>
