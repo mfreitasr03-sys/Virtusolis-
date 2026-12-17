@@ -279,7 +279,7 @@ for (const width of WIDTHS) {
       // 105 originais menos a apagada entre páginas; a 106 chegou depois da
       // primeira página e só entra ao atualizar, sem pular as antigas.
       await expect(page.locator("article.msg")).toHaveCount(104);
-      await expect(page.locator("article.msg", { hasText: `histórico ${width} 1` })).toBeVisible();
+      await expect(page.locator("article.msg").filter({ has: page.getByText(`histórico ${width} 1`, { exact: true }) })).toBeVisible();
       await expect(page.locator("article.msg", { hasText: alvo.texto })).toHaveCount(0);
       const textos = await page.locator("article.msg").allTextContents();
       const historicos = textos.filter((texto) => texto.includes(`histórico ${width}`));
