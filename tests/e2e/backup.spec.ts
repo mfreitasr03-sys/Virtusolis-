@@ -27,21 +27,23 @@ for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     });
 
-    test("só exporta dados antigos do navegador, sem opção de restaurar", async ({ page }) => {
+    test("exporta dados antigos do navegador e sem login não mostra backup compartilhado", async ({ page }) => {
       await seed(page, {
         "virtusolis:rfqs-manuais": JSON.stringify([{ id: "rfq-antiga" }]),
         "virtusolis:pipeline": JSON.stringify([{ id: "opp-antiga" }]),
         "virtusolis:workspace-messages": JSON.stringify([MSG]),
         "virtusolis:workspace-cards": JSON.stringify([CARD]),
       });
-      await expect(page.getByText(/só exporta os dados antigos deste navegador/)).toBeVisible();
-      await expect(page.getByText(/Não há restauração nesta etapa/)).toBeVisible();
-      await expect(page.getByRole("button", { name: "Restaurar backup" })).toHaveCount(0);
+      await expect(page.getByText(/continuam só exportáveis/)).toBeVisible();
+      await expect(page.getByText(/não entra na restauração compartilhada/)).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Exportar backup compartilhado" }),
+      ).toHaveCount(0);
       await expect(page.locator('input[type="file"]')).toHaveCount(0);
 
       const [download] = await Promise.all([
         page.waitForEvent("download"),
-        page.getByRole("button", { name: "Exportar backup" }).click(),
+        page.getByRole("button", { name: "Exportar backup antigo do navegador" }).click(),
       ]);
       expect(download.suggestedFilename()).toMatch(/^virtusolis-backup-\d{4}-\d{2}-\d{2}\.json$/);
       const parsed = JSON.parse(readFileSync((await download.path()) as string).toString());
@@ -62,7 +64,7 @@ for (const width of WIDTHS) {
       });
       const [download] = await Promise.all([
         page.waitForEvent("download"),
-        page.getByRole("button", { name: "Exportar backup" }).click(),
+        page.getByRole("button", { name: "Exportar backup antigo do navegador" }).click(),
       ]);
       await expect(page.getByText(/Ficaram de fora por estarem ilegíveis.*Mensagens do Workspace/)).toBeVisible();
       const parsed = JSON.parse(readFileSync((await download.path()) as string).toString());
@@ -72,18 +74,18 @@ for (const width of WIDTHS) {
 
     test("nada salvo, vazio, só corrompido e acesso bloqueado não geram arquivo", async ({ page }) => {
       await page.goto("/");
-      await page.getByRole("button", { name: "Exportar backup" }).click();
+      await page.getByRole("button", { name: "Exportar backup antigo do navegador" }).click();
       await expect(page.getByText("Não há dados para exportar.")).toBeVisible();
 
       await seed(page, {
         "virtusolis:workspace-messages": "[]",
         "virtusolis:workspace-cards": "[]",
       });
-      await page.getByRole("button", { name: "Exportar backup" }).click();
+      await page.getByRole("button", { name: "Exportar backup antigo do navegador" }).click();
       await expect(page.getByText("Não há dados para exportar.")).toBeVisible();
 
       await seed(page, { "virtusolis:workspace-messages": "{quebrado" });
-      await page.getByRole("button", { name: "Exportar backup" }).click();
+      await page.getByRole("button", { name: "Exportar backup antigo do navegador" }).click();
       await expect(
         page.getByText(/ilegíveis neste navegador: Mensagens do Workspace.*Nenhum arquivo foi gerado/),
       ).toBeVisible();
@@ -96,7 +98,7 @@ for (const width of WIDTHS) {
         });
       });
       await page.reload({ waitUntil: "networkidle" });
-      await page.getByRole("button", { name: "Exportar backup" }).click();
+      await page.getByRole("button", { name: "Exportar backup antigo do navegador" }).click();
       await expect(page.getByText(/acesso bloqueado.*Nenhum arquivo foi gerado/)).toBeVisible();
     });
 
@@ -105,7 +107,7 @@ for (const width of WIDTHS) {
       await seed(page, { "virtusolis:workspace-messages": JSON.stringify([MSG]) });
       const [download] = await Promise.all([
         page.waitForEvent("download"),
-        page.getByRole("button", { name: "Exportar backup" }).click(),
+        page.getByRole("button", { name: "Exportar backup antigo do navegador" }).click(),
       ]);
       expect(download.suggestedFilename()).toBe("virtusolis-backup-2026-12-16.json");
     });

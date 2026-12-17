@@ -23,6 +23,8 @@ function bancoLocal() {
   const banco = new DatabaseSync(":memory:");
   banco.exec(readFileSync("migrations/0001_pessoas.sql", "utf8"));
   banco.exec(readFileSync("migrations/0002_rfqs_pipeline.sql", "utf8"));
+  banco.exec(readFileSync("migrations/0003_workspace.sql", "utf8"));
+  banco.exec(readFileSync("migrations/0004_backup.sql", "utf8"));
   return {
     banco,
     prepare(sql: string) {
