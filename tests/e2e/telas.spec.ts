@@ -293,3 +293,83 @@ for (const width of WIDTHS) {
     expect(errors, `atalho translator em ${width}px sem erro de página ou console`).toEqual([]);
   });
 }
+
+for (const width of WIDTHS) {
+  test(`atalho Radar para Workspace em ${width}px`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+
+    async function abrirPrimeiraConta(portal: string) {
+      await page.goto("/radar", { waitUntil: "networkidle" });
+      await page.getByLabel("Portal de RFQ").selectOption(portal);
+      await page.getByRole("button", { name: "Filtrar" }).click();
+      await page.locator(".account-list article.card a").first().click();
+      await expect(page.getByRole("button", { name: "Compartilhar em #bd-operadoras" })).toBeVisible();
+      return (await page.locator("article.card h2").first().textContent())?.trim() ?? "";
+    }
+
+    // Portal identificado: dois cliques criam um card; de novo cria o segundo.
+    const identificada = await abrirPrimeiraConta("identificado");
+    await page.getByRole("button", { name: "Compartilhar em #bd-operadoras" }).dblclick();
+    await expect(page.getByText("Compartilhado em #bd-operadoras.")).toBeVisible();
+    await page.waitForTimeout(400);
+    await page.getByRole("button", { name: "Compartilhar em #bd-operadoras" }).click();
+    await expect(page.getByText("Compartilhado em #bd-operadoras.")).toBeVisible();
+    await page.goto("/workspace", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "#bd-operadoras" }).click();
+    const cards = page.locator("article.card", { hasText: `Conta: ${identificada}` });
+    await expect(cards).toHaveCount(2);
+    for (const campo of ["Nome:", "Prioridade:", "Segmento:", "Maior aderência:", "Oferta de abertura:", "Cross-sell:", "Portal:", "confiança", "Próxima ação de lista:"]) {
+      await expect(cards.first()).toContainText(campo);
+    }
+
+    // Trocar de conta apaga a confirmação; portal não identificado sem confiança.
+    const naoIdentificada = await abrirPrimeiraConta("nao-identificado");
+    await expect(page.getByText("Compartilhado em #bd-operadoras.")).toHaveCount(0);
+    await page.getByRole("button", { name: "Compartilhar em #bd-operadoras" }).click();
+    await expect(page.getByText("Compartilhado em #bd-operadoras.")).toBeVisible();
+    await page.goto("/workspace", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "#bd-operadoras" }).click();
+    const cardSemPortal = page.locator("article.card", { hasText: `Conta: ${naoIdentificada}` });
+    await expect(cardSemPortal).toHaveCount(1);
+    await expect(cardSemPortal).toContainText("Portal:");
+    await expect(cardSemPortal).not.toContainText("confiança");
+
+    expect(errors, `atalho radar workspace em ${width}px sem erro`).toEqual([]);
+  });
+
+  test(`compartilhar conta sem gravar não confirma em ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.addInitScript(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException("quota", "QuotaExceededError");
+      };
+    });
+    await page.goto("/radar", { waitUntil: "networkidle" });
+    await page.locator(".account-list article.card a").first().click();
+    await page.getByRole("button", { name: "Compartilhar em #bd-operadoras" }).click();
+    await expect(page.getByText("Não foi possível gravar neste navegador. Nada foi compartilhado.")).toBeVisible();
+    await expect(page.getByText("Compartilhado em #bd-operadoras.")).toHaveCount(0);
+    await page.goto("/workspace", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "#bd-operadoras" }).click();
+    await expect(page.getByText(/Compartilhe a partir de Radar, RFQ, Translator ou Dicas da tela/)).toBeVisible();
+  });
+
+  test(`compartilhar conta com localStorage bloqueado não confirma em ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "localStorage", {
+        get() {
+          throw new DOMException("bloqueado", "SecurityError");
+        },
+      });
+    });
+    await page.goto("/radar", { waitUntil: "networkidle" });
+    await page.locator(".account-list article.card a").first().click();
+    await page.getByRole("button", { name: "Compartilhar em #bd-operadoras" }).click();
+    await expect(page.getByText("Não foi possível gravar neste navegador. Nada foi compartilhado.")).toBeVisible();
+    await expect(page.getByText("Compartilhado em #bd-operadoras.")).toHaveCount(0);
+  });
+}
