@@ -1541,19 +1541,19 @@ async function marcaBackup(env: Env): Promise<MarcaBackup> {
   };
 }
 
-const AUTORES_UNIAO = `
-  SELECT criado_por AS id FROM rfqs
-  UNION SELECT atualizado_por FROM rfqs
-  UNION SELECT apagado_por FROM rfqs WHERE apagado_por IS NOT NULL
-  UNION SELECT restaurado_por FROM rfqs WHERE restaurado_por IS NOT NULL
-  UNION SELECT criado_por FROM oportunidades
-  UNION SELECT atualizado_por FROM oportunidades
-  UNION SELECT apagado_por FROM oportunidades WHERE apagado_por IS NOT NULL
-  UNION SELECT restaurado_por FROM oportunidades WHERE restaurado_por IS NOT NULL
-  UNION SELECT criado_por FROM workspace_itens
-  UNION SELECT atualizado_por FROM workspace_itens
-  UNION SELECT apagado_por FROM workspace_itens WHERE apagado_por IS NOT NULL
-  UNION SELECT restaurado_por FROM workspace_itens WHERE restaurado_por IS NOT NULL`;
+// O D1 recusa SELECT composto com mais de 5 termos; agrupar por tabela
+// mantém cada composto com no máximo 4 termos, sem mudar o conjunto.
+const AUTORES_UNIAO = ["rfqs", "oportunidades", "workspace_itens"]
+  .map(
+    (tabela) =>
+      `SELECT id FROM (
+         SELECT criado_por AS id FROM ${tabela}
+         UNION SELECT atualizado_por FROM ${tabela}
+         UNION SELECT apagado_por FROM ${tabela} WHERE apagado_por IS NOT NULL
+         UNION SELECT restaurado_por FROM ${tabela} WHERE restaurado_por IS NOT NULL
+       )`,
+  )
+  .join(" UNION ");
 
 function autoriaArquivo(linha: Record<string, unknown>) {
   return {
@@ -1994,6 +1994,22 @@ interface TotaisTipo {
   regraDiferente: number;
 }
 
+// Ids de autor citados pelos itens do arquivo, agrupados por tipo pelo
+// mesmo limite de 5 termos do SELECT composto no D1 (ver AUTORES_UNIAO).
+const REFS_ARQUIVO_SQL = ["rfqs", "oportunidades", "workspace"]
+  .map(
+    (tipo) =>
+      `SELECT id FROM (${["criadoPor", "atualizadoPor", "apagadoPor", "restauradoPor"]
+        .map(
+          (campo) =>
+            `SELECT json_extract(value, '$.${campo}') AS id
+             FROM backup_partes p, json_each(p.bloco, '$.${tipo}')
+             WHERE json_extract(value, '$.${campo}') IS NOT NULL`,
+        )
+        .join(" UNION ")})`,
+  )
+  .join(" UNION ");
+
 async function conferirRestauracao(
   request: Request,
   env: Env,
@@ -2068,18 +2084,8 @@ async function conferirRestauracao(
 
   // Autor citado por item e ausente da lista de autores do arquivo:
   // sem nome para exibir, o arquivo está incompleto e bloqueia.
-  const refsArquivo = ["rfqs", "oportunidades", "workspace"]
-    .flatMap((tipo) =>
-      ["criadoPor", "atualizadoPor", "apagadoPor", "restauradoPor"].map(
-        (campo) =>
-          `SELECT json_extract(value, '$.${campo}') AS id
-           FROM backup_partes p, json_each(p.bloco, '$.${tipo}')
-           WHERE json_extract(value, '$.${campo}') IS NOT NULL`,
-      ),
-    )
-    .join(" UNION ");
   const semAutor = await env.DB.prepare(
-    `SELECT COUNT(*) AS total FROM (${refsArquivo}) r
+    `SELECT COUNT(*) AS total FROM (${REFS_ARQUIVO_SQL}) r
      WHERE r.id NOT IN (
        SELECT json_extract(value, '$.id')
        FROM backup_partes p, json_each(p.bloco, '$.autores'))`,
@@ -2142,17 +2148,6 @@ async function conferirRestauracao(
     .run();
   return json({ conferencia });
 }
-
-const REFS_ARQUIVO_SQL = ["rfqs", "oportunidades", "workspace"]
-  .flatMap((tipo) =>
-    ["criadoPor", "atualizadoPor", "apagadoPor", "restauradoPor"].map(
-      (campo) =>
-        `SELECT json_extract(value, '$.${campo}') AS id
-         FROM backup_partes p, json_each(p.bloco, '$.${tipo}')
-         WHERE json_extract(value, '$.${campo}') IS NOT NULL`,
-    ),
-  )
-  .join(" UNION ");
 
 async function confirmarRestauracao(
   request: Request,

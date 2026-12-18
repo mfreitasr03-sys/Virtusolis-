@@ -40,9 +40,28 @@ function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
     banco.exec(readFileSync(`migrations/${migration}.sql`, "utf8"));
   }
   const controle = { falharBatch: false };
+  // O D1 recusa SELECT composto com mais de 5 termos ("too many terms in
+  // compound SELECT"); o SQLite puro aceita centenas. Sem impor o mesmo
+  // limite aqui, uma consulta que o D1 recusa passaria no teste e só
+  // falharia no navegador/CI. Conta os UNION de cada nível de parênteses.
+  function conferirLimiteComposto(sql: string) {
+    const pilha = [0];
+    for (const trecho of sql.split(/(\(|\)|\bUNION\b)/i)) {
+      if (trecho === "(") pilha.push(0);
+      else if (trecho === ")") {
+        if ((pilha.pop() ?? 0) > 4) throw new Error("too many terms in compound SELECT");
+      } else if (/^union$/i.test(trecho)) {
+        pilha[pilha.length - 1] += 1;
+      }
+    }
+    if (pilha.some((unioes) => unioes > 4)) {
+      throw new Error("too many terms in compound SELECT");
+    }
+  }
   const db = {
     banco,
     prepare(sql: string) {
+      conferirLimiteComposto(sql);
       const comando = banco.prepare(sql);
       let valores: unknown[] = [];
       const stmt = {
