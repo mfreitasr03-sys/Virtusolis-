@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { cadastrarEquipe, entrarComo, tokens } from "./tokens";
 
 /** Gera um .xlsx mínimo (zip sem compressão) com as três abas fictícias. */
-function planilhaXlsx(): Buffer {
+function planilhaXlsx(empresa = "Operadora da Planilha"): Buffer {
   const escapar = (texto: string) =>
     texto.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const aba = (linhas: string[][]) =>
@@ -46,19 +46,19 @@ function planilhaXlsx(): Buffer {
       ["Empresa", "Prioridade", "Segmento", "Potencial comercial", "Tem helideck?",
         "Aderência ao núcleo offshore/naval", "Portal de RFQ/compras",
         "Confiança do portal", "Observação do portal"],
-      ["Operadora da Planilha", "A", "Operadoras", "FPSO com helideck", "Sim",
+      [empresa, "A", "Operadoras", "FPSO com helideck", "Sim",
         "Núcleo offshore", "Portal da Planilha", "Alta", ""],
     ])],
     ["xl/worksheets/sheet2.xml", aba([
       ["Empresa", "Nome", "Cargo", "Papel no ciclo de compra"],
-      ["Operadora da Planilha", "Compradora da Planilha", "Gerente de Suprimentos",
+      [empresa, "Compradora da Planilha", "Gerente de Suprimentos",
         "Comprador direto (processo de compra)"],
     ])],
     ["xl/worksheets/sheet3.xml", aba([
       ["Empresa", "Maior aderência", "Oferta para abrir a conta",
         "Cross-sell na sequência", "Contato comprador",
         "Contato especificador/aprovador", "Próxima ação de lista"],
-      ["Operadora da Planilha", "Frictape", "Rede de helideck", "Wolf Safety",
+      [empresa, "Frictape", "Rede de helideck", "Wolf Safety",
         "Compradora da Planilha", "Especificador da Planilha", "Confirmar canal"],
     ])],
   ];
@@ -132,10 +132,29 @@ for (const width of [1280, 390]) {
       page.locator(".account-list article.card a", { hasText: "Operadora da Planilha" }),
     ).toBeVisible();
 
+    // Trocar a base removendo 1 de 1 conta (100%) exige confirmação extra.
+    await page.getByLabel("Planilha oficial da base do Radar").setInputFiles({
+      name: "planilha-substituta.xlsx",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      buffer: planilhaXlsx("Operadora Substituta"),
+    });
+    await expect(page.getByText(/remove 1 de 1 contas ativas \(100%\)/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Confirmar importação" }),
+    ).toBeDisabled();
+    await page
+      .getByLabel(/Confirmo remover 1 de 1 contas ativas/)
+      .check();
+    await page.getByRole("button", { name: "Confirmar importação" }).click();
+    await expect(page.getByText("Base do Radar atualizada a partir da planilha.")).toBeVisible();
+    await expect(
+      page.locator(".account-list article.card a", { hasText: "Operadora Substituta" }),
+    ).toBeVisible();
+
     // Quem não pode ver contatos nem margem não vê os dois no detalhe.
     await entrarComo(page, tokens().processos);
-    await page.goto("/radar?conta=operadora-da-planilha", { waitUntil: "networkidle" });
-    await expect(page.locator("article.card h2").first()).toHaveText("Operadora da Planilha");
+    await page.goto("/radar?conta=operadora-substituta", { waitUntil: "networkidle" });
+    await expect(page.locator("article.card h2").first()).toHaveText("Operadora Substituta");
     await expect(page.getByText("Compradora da Planilha")).toHaveCount(0);
     await expect(page.getByText("Estratégia de margem:")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Escolher planilha oficial" })).toHaveCount(0);

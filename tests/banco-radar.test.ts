@@ -32,7 +32,7 @@ function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
   const banco = new DatabaseSync(":memory:");
   for (const migration of [
     "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace",
-    "0004_backup", "0005_radar",
+    "0004_backup", "0005_radar", "0006_vinculos_autor",
   ]) {
     banco.exec(readFileSync(`migrations/${migration}.sql`, "utf8"));
   }
@@ -228,7 +228,7 @@ async function importar(
   });
   expect(conferencia.status).toBe(200);
   const confirmacao = await ambiente.pedir("/api/radar/importar/confirmar", {
-    metodo: "POST", email, corpo: { importacaoId, confirmacaoExtra: true },
+    metodo: "POST", email, corpo: { importacaoId, confirmacaoExtra: true, confirmacaoRemocao: true },
   });
   return { inicio, conferencia, confirmacao, importacaoId };
 }
@@ -375,6 +375,93 @@ describe("Base do Radar no banco", () => {
     const contas = (conf.totais as Record<string, Corpo>).contas;
     expect(contas.novos).toBe(1);
     expect(contas.removidos).toBe(1);
+  });
+
+
+  it("remover mais de 20% das contas ativas exige confirmação extra com total e percentual", async () => {
+    await importar(ambiente, baseFicticia());
+    const partes = partirBaseRadar(baseFicticia({ semContaB: true }));
+    const inicio = await ambiente.pedir("/api/radar/importar/iniciar", {
+      metodo: "POST", email: "admin@exemplo.test", corpo: { totalPartes: partes.length },
+    });
+    const importacaoId = inicio.corpo.importacaoId as string;
+    for (const [numero, bloco] of partes.entries()) {
+      expect((await ambiente.pedir("/api/radar/importar/partes", {
+        metodo: "POST", email: "admin@exemplo.test",
+        corpo: { importacaoId, numero, bloco },
+      })).status).toBe(200);
+    }
+    const conferencia = await ambiente.pedir("/api/radar/importar/conferir", {
+      metodo: "POST", email: "admin@exemplo.test", corpo: { importacaoId },
+    });
+    const conf = conferencia.corpo.conferencia as unknown as Corpo;
+    expect(conf).toMatchObject({
+      contasAtivasAntes: 2, contasRemovidas: 1, percentualContasRemovidas: 50,
+      exigeConfirmacaoRemocao: true,
+    });
+    const semExtra = await ambiente.pedir("/api/radar/importar/confirmar", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { importacaoId, confirmacaoExtra: true },
+    });
+    expect(semExtra.status).toBe(409);
+    expect(String(semExtra.corpo.erro)).toContain("1 de 2");
+    expect(String(semExtra.corpo.erro)).toContain("50%");
+    const radar = await ambiente.pedir("/api/radar", { email: "admin@exemplo.test" });
+    expect(radar.corpo.contas).toHaveLength(2);
+    const comExtra = await ambiente.pedir("/api/radar/importar/confirmar", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { importacaoId, confirmacaoExtra: true, confirmacaoRemocao: true },
+    });
+    expect(comExtra.status).toBe(200);
+  });
+
+  it("remover exatamente 20% das contas não exige confirmação extra", async () => {
+    const fazerBase = (quantas: number): SeedData => {
+      const contas = Array.from({ length: quantas }, (_, i) => ({
+        id: `conta-${i}`, name: `Conta ${i}`, priority: "A" as const,
+        segment: "Operadoras", potential: "FPSO", helideck: null,
+        coreFit: "nucleo" as const,
+        portal: { name: "Portal", identified: true, confidence: "Alta" as const, note: null },
+      }));
+      return {
+        accounts: contas,
+        contacts: contas.map((conta, i) => ({
+          id: `contato-${i}`, accountId: conta.id, empresaNome: conta.name,
+          name: `Contato ${i}`, role: "Gerente", buyingRole: "Comprador direto",
+        })),
+        offers: contas.map((conta) => ({
+          accountId: conta.id, strongestFit: "Frictape", openingOffer: "Rede",
+          crossSell: "Wolf Safety", buyerContact: "Comprador",
+          specifierContact: "Especificador", nextListAction: "Validar",
+        })),
+        orphanContacts: [],
+      };
+    };
+    await importar(ambiente, fazerBase(5));
+    const resultado = await importar(ambiente, fazerBase(4));
+    const conf = resultado.conferencia?.corpo.conferencia as unknown as Corpo;
+    expect(conf).toMatchObject({
+      contasAtivasAntes: 5, contasRemovidas: 1, percentualContasRemovidas: 20,
+      exigeConfirmacaoRemocao: false,
+    });
+    expect(resultado.confirmacao?.status).toBe(200);
+  });
+
+  it("contato citando conta inexistente é recusado nomeando contato e conta", async () => {
+    const base = baseFicticia();
+    base.contacts.push({
+      id: "contato-fantasma", accountId: "conta-fantasma",
+      empresaNome: "Conta Fantasma", name: "Contato Fantasma",
+      role: "Gerente", buyingRole: "Comprador direto",
+    });
+    const resultado = await importar(ambiente, base);
+    const conf = resultado.conferencia?.corpo.conferencia as unknown as Corpo;
+    expect(conf.invalidos).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(conf.problemas)).toContain("Contato Fantasma");
+    expect(JSON.stringify(conf.problemas)).toContain("Conta Fantasma");
+    expect(resultado.confirmacao?.status).toBe(422);
+    const radar = await ambiente.pedir("/api/radar", { email: "admin@exemplo.test" });
+    expect(radar.corpo.carregada).toBe(false);
   });
 
   it("cada papel recebe só o que pode ver, direto no JSON da API", async () => {

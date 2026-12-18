@@ -97,6 +97,34 @@ for (const width of WIDTHS) {
           .filter({ hasText: textoRestaurado })
           .getByText(/restaurado de backup por/),
       ).toBeVisible();
+
+      // Vincular o autor restaurado à pessoa atual na tela de Pessoas:
+      // o item antigo passa a mostrar o nome atual.
+      await page.goto("/pessoas");
+      await expect(page.getByText("Autores de backup restaurado")).toBeVisible();
+      await page
+        .getByLabel(`Pessoa atual de Autor Ausente E2E ${width}`)
+        .selectOption({ label: "Pessoa comercial (comercial@exemplo.test)" });
+      await page
+        .getByRole("button", { name: `Vincular Autor Ausente E2E ${width}` })
+        .click();
+      await expect(
+        page.getByText(/Vinculado a Pessoa comercial/),
+      ).toBeVisible();
+      await page.goto("/workspace");
+      await expect(
+        page
+          .locator("article.msg")
+          .filter({ hasText: textoRestaurado })
+          .getByText("Pessoa comercial", { exact: true }),
+      ).toBeVisible();
+      await page.goto("/pessoas");
+      await page
+        .getByRole("button", { name: `Desfazer vínculo de Autor Ausente E2E ${width}` })
+        .click();
+      await expect(
+        page.getByRole("button", { name: `Vincular Autor Ausente E2E ${width}` }),
+      ).toBeVisible();
     });
 
     test("arquivo antigo é recusado e não-administrador não vê a seção", async ({

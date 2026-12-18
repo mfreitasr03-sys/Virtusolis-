@@ -11,6 +11,15 @@ interface Pessoa {
   ativo: boolean;
 }
 
+interface AutorBackup {
+  id: string;
+  nome: string;
+  pessoaId: string | null;
+  pessoaNome: string | null;
+  vinculadoPorNome: string | null;
+  vinculadoEm: string | null;
+}
+
 interface Edicao {
   nome: string;
   email: string;
@@ -41,6 +50,8 @@ async function pedir(url: string, metodo: string, corpo?: unknown): Promise<unkn
 /** Tela simples do administrador: cadastrar, trocar papel e desativar. */
 export default function PessoasPage() {
   const [pessoas, setPessoas] = useState<Pessoa[] | null>(null);
+  const [autoresBackup, setAutoresBackup] = useState<AutorBackup[]>([]);
+  const [pessoaVinculo, setPessoaVinculo] = useState<Record<string, string>>({});
   const [edicoes, setEdicoes] = useState<Record<string, Edicao>>({});
   const [negado, setNegado] = useState(false);
   const [aviso, setAviso] = useState("");
@@ -51,8 +62,9 @@ export default function PessoasPage() {
 
   // Recarregar sempre volta a mostrar o que está no servidor, inclusive
   // depois de uma alteração recusada.
-  const aplicarServidor = useCallback((lista: Pessoa[]) => {
+  const aplicarServidor = useCallback((lista: Pessoa[], autores: AutorBackup[] = []) => {
     setPessoas(lista);
+    setAutoresBackup(autores);
     setEdicoes(
       Object.fromEntries(
         lista.map((pessoa) => [
@@ -66,8 +78,10 @@ export default function PessoasPage() {
 
   const carregar = useCallback(async () => {
     try {
-      const dados = (await pedir("/api/pessoas", "GET")) as { pessoas: Pessoa[] };
-      aplicarServidor(dados.pessoas);
+      const dados = (await pedir("/api/pessoas", "GET")) as {
+        pessoas: Pessoa[]; autoresBackup?: AutorBackup[];
+      };
+      aplicarServidor(dados.pessoas, dados.autoresBackup ?? []);
     } catch (problema) {
       setAviso(problema instanceof Error ? problema.message : "Não foi possível carregar.");
       setPessoas([]);
@@ -79,7 +93,8 @@ export default function PessoasPage() {
     let ativo = true;
     pedir("/api/pessoas", "GET")
       .then((dados) => {
-        if (ativo) aplicarServidor((dados as { pessoas: Pessoa[] }).pessoas);
+        const corpo = dados as { pessoas: Pessoa[]; autoresBackup?: AutorBackup[] };
+        if (ativo) aplicarServidor(corpo.pessoas, corpo.autoresBackup ?? []);
       })
       .catch((problema: unknown) => {
         if (!ativo) return;
@@ -137,6 +152,37 @@ export default function PessoasPage() {
       return;
     }
     void alterar(pessoa, mudanca);
+  }
+
+  async function vincular(autor: AutorBackup) {
+    const pessoaId = pessoaVinculo[autor.id] ?? pessoas?.[0]?.id ?? "";
+    if (!pessoaId || !trava.current.tryAcquire()) return;
+    setAviso("");
+    try {
+      await pedir("/api/pessoas/vinculos", "POST", { autorId: autor.id, pessoaId });
+      await carregar();
+      setAviso(`Autor restaurado ${autor.nome} vinculado. Os itens antigos mostram o nome atual e a pessoa pode apagar o que criou.`);
+    } catch (problema) {
+      await carregar();
+      setAviso(problema instanceof Error ? problema.message : "Não foi possível vincular.");
+    } finally {
+      trava.current.release();
+    }
+  }
+
+  async function desvincular(autor: AutorBackup) {
+    if (!trava.current.tryAcquire()) return;
+    setAviso("");
+    try {
+      await pedir(`/api/pessoas/vinculos/${encodeURIComponent(autor.id)}`, "DELETE", {});
+      await carregar();
+      setAviso(`Vínculo de ${autor.nome} desfeito.`);
+    } catch (problema) {
+      await carregar();
+      setAviso(problema instanceof Error ? problema.message : "Não foi possível desfazer o vínculo.");
+    } finally {
+      trava.current.release();
+    }
   }
 
   function editar(id: string, campo: keyof Edicao, valor: string) {
@@ -252,6 +298,62 @@ export default function PessoasPage() {
                   </article>
                 );
               })}
+            </div>
+          )}
+
+          <h2>Autores de backup restaurado</h2>
+          <p className="muted">
+            Item restaurado cita o id antigo do autor. Vincular esse autor à
+            pessoa atual, sem trocar o id de ninguém, faz os itens antigos
+            mostrarem o nome atual e devolve o apagar o próprio. Só o
+            administrador vincula ou desfaz.
+          </p>
+          {autoresBackup.length === 0 ? (
+            <p className="muted">Nenhum autor restaurado sem pessoa cadastrada.</p>
+          ) : (
+            <div className="stack">
+              {autoresBackup.map((autor) => (
+                <article className="card stack" key={autor.id}>
+                  <strong>{autor.nome}</strong>
+                  {autor.pessoaId ? (
+                    <>
+                      <span className="muted">
+                        Vinculado a {autor.pessoaNome}
+                        {autor.vinculadoPorNome ? ` por ${autor.vinculadoPorNome}` : ""}.
+                      </span>
+                      <div className="row-actions">
+                        <button className="btn" type="button" onClick={() => void desvincular(autor)}>
+                          Desfazer vínculo de {autor.nome}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <label>
+                        Pessoa atual de {autor.nome}
+                        <select
+                          value={pessoaVinculo[autor.id] ?? pessoas[0]?.id ?? ""}
+                          onChange={(evento) =>
+                            setPessoaVinculo((atuais) => ({
+                              ...atuais, [autor.id]: evento.target.value,
+                            }))}
+                        >
+                          {pessoas.map((pessoa) => (
+                            <option key={pessoa.id} value={pessoa.id}>
+                              {pessoa.nome} ({pessoa.email})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="row-actions">
+                        <button className="btn" type="button" onClick={() => void vincular(autor)}>
+                          Vincular {autor.nome}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </article>
+              ))}
             </div>
           )}
         </>

@@ -62,6 +62,11 @@ export default function RfqPage() {
   const [apagadas, setApagadas] = useState<RfqBanco[]>([]);
   const [permissoes, setPermissoes] = useState<PermissoesItens | null>(null);
   const [euId, setEuId] = useState("");
+  const [autoresVinculados, setAutoresVinculados] = useState<string[]>([]);
+  const [salvando, setSalvando] = useState(false);
+  // Geração do estado do formulário: reaplicar, editar outro item ou
+  // cancelar cria estado mais novo e resposta atrasada não desfaz.
+  const geracaoRef = useRef(0);
   const [edicao, setEdicao] = useState<Edicao | null>(null);
   const [conflito, setConflito] = useState<{
     atual: RfqBanco; original: CamposRfq; meus: CamposRfq; reaplicado: boolean;
@@ -130,6 +135,7 @@ export default function RfqPage() {
       setApagadas(corpo.apagados ?? []);
       setPermissoes(corpo.permissoes);
       setEuId(corpo.euId);
+      setAutoresVinculados(corpo.autoresVinculados ?? []);
       return true;
     } catch {
       if (!carregouRef.current) setEstadoLista("erro");
@@ -161,6 +167,7 @@ export default function RfqPage() {
   }
 
   function limparFormulario() {
+    geracaoRef.current += 1;
     preencher({ conta: "", titulo: "", referencia: "", prazo: "", texto: "", exclusiva: false });
     setEdicao(null);
     setConflito(null);
@@ -181,6 +188,8 @@ export default function RfqPage() {
 
   async function save() {
     if (!submitGuard.current.tryAcquire()) return;
+    const geracao = geracaoRef.current;
+    setSalvando(true);
     try {
       if (exclusivity.blocked) {
         setNotice("Exclusiva Frictape não se caça: registre no Pipeline/propostas, não como RFQ caçada.");
@@ -209,6 +218,7 @@ export default function RfqPage() {
             ...campos,
             chaveEnvio: chaveEnvio.current,
           });
+      if (geracao !== geracaoRef.current) return;
       if (resposta.corpo.repetidoDiferente && resposta.corpo.atual) {
         const atual = resposta.corpo.atual as RfqBanco;
         const primeiro = primeiroEnvio.current;
@@ -266,6 +276,7 @@ export default function RfqPage() {
       setNotice(AVISO_API_FORA);
     } finally {
       submitGuard.current.release();
+      setSalvando(false);
     }
   }
 
@@ -291,6 +302,7 @@ export default function RfqPage() {
   }
 
   async function editar(rfq: RfqBanco) {
+    geracaoRef.current += 1;
     setPendenteEditar(null);
     try {
       const { status, corpo } = await pedirApi<{ item: RfqBanco }>(`/api/rfqs/${rfq.id}`);
@@ -311,7 +323,8 @@ export default function RfqPage() {
   }
 
   function reaplicar() {
-    if (!conflito || !edicao) return;
+    if (!conflito || !edicao || salvando) return;
+    geracaoRef.current += 1;
     const atuais = camposAtuais();
     const base = camposDe(conflito.atual);
     const mesclado = { ...base };
@@ -420,7 +433,8 @@ export default function RfqPage() {
 
   const podeApagar = (rfq: RfqBanco) =>
     permissoes?.apagar === "tudo" ||
-    (permissoes?.apagar === "proprio" && rfq.criadoPorId === euId);
+    (permissoes?.apagar === "proprio" &&
+      (rfq.criadoPorId === euId || autoresVinculados.includes(rfq.criadoPorId)));
 
   return (
     <main>
@@ -495,10 +509,11 @@ export default function RfqPage() {
             campos={camposConflito}
             reaplicado={conflito.reaplicado}
             onReaplicar={reaplicar}
+            desabilitado={salvando}
           />
         )}
         <div className="row-actions">
-          <button type="button" className="btn primary" onClick={() => void save()}>
+          <button type="button" className="btn primary" disabled={salvando} onClick={() => void save()}>
             {edicao ? "Salvar alterações" : "Salvar RFQ"}
           </button>
           {edicao && (

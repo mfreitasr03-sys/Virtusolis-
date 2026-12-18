@@ -24,6 +24,11 @@ interface TotaisRadarCliente {
 export interface ConferenciaRadar {
   totais: Record<TipoRadarCliente, TotaisRadarCliente>;
   invalidos: number;
+  problemas: string[];
+  contasAtivasAntes: number;
+  contasRemovidas: number;
+  percentualContasRemovidas: number;
+  exigeConfirmacaoRemocao: boolean;
   estimativaLinhasGravadas: number;
   exigeConfirmacaoExtra: boolean;
 }
@@ -103,11 +108,14 @@ export async function prepararImportacaoRadar(
 export async function confirmarImportacaoRadar(
   importacaoId: string,
   confirmacaoExtra: boolean,
+  confirmacaoRemocao = false,
 ): Promise<{ ok: boolean; aviso: string }> {
   const resposta = await pedirApi<{
     jaConcluida?: boolean;
     linhasGravadas?: number;
-  }>("/api/radar/importar/confirmar", "POST", { importacaoId, confirmacaoExtra });
+  }>("/api/radar/importar/confirmar", "POST", {
+    importacaoId, confirmacaoExtra, confirmacaoRemocao,
+  });
   if (resposta.status !== 200) {
     return {
       ok: false,
