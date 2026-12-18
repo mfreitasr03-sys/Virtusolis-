@@ -13,11 +13,13 @@ sem IA externa. Caçador de portal (Etapa 3) e IA embarcada (Etapa 2) não
 existem ainda. Arquitetura e o que é planejado:
 [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
-Dados reais de contatos nomeados nunca entram neste repositório: a seed
-real fica só local/privada (`.gitignore`); aqui vai a seed sintética
-`src/data/seed.example.json`, usada quando a real não existe. Contatos
-aparecem só com nome, cargo e papel no ciclo de compra; ninguém é
-abordado pelo sistema.
+Dados reais de contatos nomeados nunca entram neste repositório nem nos
+arquivos de publicação: a base do Radar (contas, contatos e ofertas)
+mora no banco (D1) e chega às telas pela API, conforme o papel de quem
+está conectado. A seed sintética `src/data/seed.example.json` é só para
+teste local. Contatos aparecem só com nome, cargo e papel no ciclo de
+compra, e só para quem pode ver contatos; ninguém é abordado pelo
+sistema.
 
 ## Como rodar
 
@@ -27,20 +29,39 @@ npm run seed:import   # opcional, só com a fonte real local
 npm run dev           # http://localhost:3000
 ```
 
-O sistema inteiro é gerado como site estático. A geração local
-(`npm run build`, pasta `out-local/`) pode usar a base real local. A
-geração para publicação (`npm run build:publicacao`, pasta
-`out-publicacao/`) usa sempre a base sintética e falha se a base real
-existir no ambiente. A configuração da Cloudflare (`wrangler.jsonc`,
+O sistema inteiro é gerado como site estático, sem dado da base nos
+arquivos. A geração para publicação (`npm run build:publicacao`, pasta
+`out-publicacao/`) falha se qualquer nome de contato — da base de
+exemplo ou da base real local, quando ela existe no ambiente — aparecer
+em qualquer arquivo publicado. A configuração da Cloudflare (`wrangler.jsonc`,
 Worker só de arquivos estáticos, endereços públicos desligados) aponta
 só para a pasta de publicação e roda a geração segura antes de qualquer
 envio. `npm run start` serve essa prévia de publicação localmente;
-uso local com a base real é pelo `npm run dev`. Nada foi publicado ainda: conta, login (Cloudflare Access) e
+ Nada foi publicado ainda: conta, login (Cloudflare Access) e
 publicação dependem de decisão de Marlon.
 
-Identidade, papéis, banco e backup (etapas 1 a 4 de 5 dos dados compartilhados):
+Identidade, papéis, banco, backup e base do Radar (etapas 1 a 5 dos dados compartilhados):
 um Worker pequeno atende `/api/*`, valida o token do Cloudflare Access e
-guarda pessoas, papéis, RFQs, Pipeline e Workspace no D1 (`migrations/`). RFQs,
+guarda pessoas, papéis, RFQs, Pipeline, Workspace e a base do Radar no
+D1 (`migrations/`). A base é carregada só pelo administrador (a diretora
+não), a partir da planilha oficial convertida no navegador com
+`read-excel-file` (carregada só na tela de importação; cerca de 57 KB
+minificada) e a mesma conversão do `seed:import`: ao servidor vão só os
+campos permitidos, contato sem LinkedIn, e-mail ou telefone. A
+conferência mostra novos, alterados, reativados, removidos e iguais com
+a estimativa de linhas gravadas; a confirmação grava só as linhas que
+mudaram, tudo ou nada. O identificador vem do nome, porque a planilha
+não tem id: conta ou contato renomeado aparece como removido + novo.
+Quem sai da planilha fica inativo e some do Radar, do Dashboard e das
+sugestões, sem apagar RFQs, oportunidades e cards que citam a conta; se
+voltar, é reativado sem duplicar. Contato órfão só se liga a uma conta
+numa próxima importação. Quem não pode ver contatos ou margem recebe a
+resposta da API sem esses campos, cortados no servidor. A estratégia de
+margem por modalidade continua em código público: cortar no servidor
+esconde o que vem da base, não a regra, e isso não é sigilo. Sem base
+carregada, o administrador vê como carregar e os outros papéis veem
+"base ainda não carregada"; nenhuma base de exemplo vai na publicação.
+O backup não leva a base: ela se recupera reimportando a planilha. RFQs,
 oportunidades, mensagens e cards são da equipe ativa inteira, com
 autoria da pessoa conectada (sem seletor de autor DEMO), conflito de
 edição avisado onde há edição e apagar recuperável por administrador ou

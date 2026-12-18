@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { FEATURED_RFQ } from "../../src/domain/featuredRfq";
 import { useFeaturedRfqOpen } from "../../src/components/useFeaturedRfqOpen";
-import { classifyRfqText, evaluateRfqExclusivity, modalityForAccount } from "../../src/domain/rules";
 import { useAccountNameField } from "../../src/components/localStore";
 import { createSubmitGuard } from "../../src/components/submitGuard";
 import { pipelineHrefFromRfq, translatorHrefFromRfq } from "../../src/domain/pipelineLink";
@@ -79,14 +78,42 @@ export default function RfqPage() {
   const primeiroEnvio = useRef<{ chave: string; campos: CamposRfq } | null>(null);
 
   const featuredOpen = useFeaturedRfqOpen();
-  const products = classifyRfqText(`${title} ${text}`);
-  const modality = accountName ? modalityForAccount(accountName) : null;
-  const singleSourceAccount = modality?.modality === "single-source-exclusividade";
-  const exclusivity = evaluateRfqExclusivity({
-    exclusiveChecked: exclusive,
-    singleSourceAccount,
-    products,
-  });
+  // Produtos, exclusividade, modalidade e aderência da conta são
+  // calculados no servidor com os dados do banco; a tela só mostra a
+  // resposta. Salvar também recalcula no servidor.
+  const [avaliacao, setAvaliacao] = useState<{
+    produtos: string[];
+    modalidade: { label: string; estrategiaMargem?: string } | null;
+    exclusividade: { blocked: boolean; productsToSave: string[]; warning: string | null };
+    contaBase: {
+      nome: string; prioridade: string; maiorAderencia: string | null;
+      ofertaAbertura: string | null; proximaAcao: string | null;
+    } | null;
+  } | null>(null);
+  useEffect(() => {
+    const prazo = setTimeout(() => {
+      pedirApi<NonNullable<typeof avaliacao>>("/api/rfq/avaliar", "POST", {
+        conta: accountName,
+        titulo: title,
+        texto: text,
+        exclusiva: exclusive,
+      })
+        .then(({ status, corpo }) => {
+          if (status === 200) setAvaliacao(corpo);
+        })
+        .catch(() => {
+          // Sem servidor, a análise fica vazia; salvar avisa e não grava.
+        });
+    }, 400);
+    return () => clearTimeout(prazo);
+  }, [accountName, title, text, exclusive]);
+  const products = avaliacao?.produtos ?? [];
+  const modality = avaliacao?.modalidade ?? null;
+  const exclusivity = avaliacao?.exclusividade ?? {
+    blocked: exclusive,
+    productsToSave: [] as string[],
+    warning: null as string | null,
+  };
 
   // Atualizar só troca a lista; nunca apaga o que está sendo digitado.
   const carregar = useCallback(async (avisarFalha = false) => {
@@ -351,12 +378,25 @@ export default function RfqPage() {
   }
 
   async function share() {
-    if (exclusivity.blocked) {
-      setNotice("Exclusiva Frictape não vai para #cotacoes-rfq como caça: ela vive no Pipeline.");
-      return;
-    }
     if (!compartilharGuard.current.tryAcquire()) return;
     try {
+      // A análise da tela chega com atraso; compartilhar logo após digitar
+      // precisa da avaliação atual do servidor, senão o card sai sem os
+      // produtos e o clique repetido muda de assinatura e duplica.
+      const { status, corpo } = await pedirApi<NonNullable<typeof avaliacao>>(
+        "/api/rfq/avaliar",
+        "POST",
+        { conta: accountName, titulo: title, texto: text, exclusiva: exclusive },
+      );
+      if (status !== 200) {
+        setNotice(corpo.erro ?? AVISO_API_FORA);
+        return;
+      }
+      setAvaliacao(corpo);
+      if (corpo.exclusividade.blocked) {
+        setNotice("Exclusiva Frictape não vai para #cotacoes-rfq como caça: ela vive no Pipeline.");
+        return;
+      }
       const resultado = await compartilharCard(
         tentativaCompartilhar.current,
         "rfq",
@@ -367,10 +407,12 @@ export default function RfqPage() {
           referencia: processRef,
           prazo: deadline,
           exclusiva: exclusive,
-          produtos: exclusivity.productsToSave,
+          produtos: corpo.exclusividade.productsToSave,
         },
       );
       setNotice(resultado.aviso);
+    } catch {
+      setNotice(AVISO_API_FORA);
     } finally {
       compartilharGuard.current.release();
     }
@@ -425,8 +467,8 @@ export default function RfqPage() {
         {modality && (
           <>
             <p><strong>Modalidade:</strong> {modality.label}</p>
-            {permissoes?.verMargem && (
-              <p><strong>Estratégia de margem:</strong> {modality.marginStrategy}</p>
+            {modality.estrategiaMargem && (
+              <p><strong>Estratégia de margem:</strong> {modality.estrategiaMargem}</p>
             )}
           </>
         )}
@@ -437,6 +479,15 @@ export default function RfqPage() {
           </p>
         )}
         {!exclusivity.blocked && exclusivity.warning && <p className="warn">{exclusivity.warning}</p>}
+        {avaliacao?.contaBase && (
+          <p className="muted">
+            Conta na base do Radar: {avaliacao.contaBase.nome} (prioridade{" "}
+            {avaliacao.contaBase.prioridade}) · maior aderência{" "}
+            {avaliacao.contaBase.maiorAderencia ?? "—"} · oferta de abertura:{" "}
+            {avaliacao.contaBase.ofertaAbertura ?? "—"} · próxima ação de
+            lista: {avaliacao.contaBase.proximaAcao ?? "—"}
+          </p>
+        )}
         <p className="muted">Checklist: confirmar especificação e certificação exigidas; validar cadastro/qualificação no portal; confirmar contato comprador e especificador; não comprometer preço/prazo antes da fábrica.</p>
         {conflito && (
           <ConflitoItem

@@ -75,3 +75,45 @@ export async function limparWorkspace(request: APIRequestContext) {
     }
   }
 }
+
+/**
+ * Importa a base de exemplo fictícia pela API, como o administrador faria
+ * com a planilha: a base não vai mais nos arquivos publicados.
+ */
+export async function importarBaseExemplo(request: APIRequestContext) {
+  const { readFileSync: ler } = await import("node:fs");
+  const seed = JSON.parse(ler("src/data/seed.example.json", "utf8")) as {
+    accounts: unknown[]; contacts: unknown[]; offers: unknown[];
+  };
+  const cabecalhos = {
+    "cf-access-jwt-assertion": tokens().admin,
+    origin: "http://127.0.0.1:3100",
+  };
+  const inicio = await request.post("/api/radar/importar/iniciar", {
+    headers: cabecalhos, data: { totalPartes: 1 },
+  });
+  if (!inicio.ok()) throw new Error(`importar base exemplo: iniciar ${inicio.status}`);
+  const { importacaoId } = (await inicio.json()) as { importacaoId: string };
+  const parte = await request.post("/api/radar/importar/partes", {
+    headers: cabecalhos,
+    data: {
+      importacaoId, numero: 0,
+      bloco: {
+        contas: seed.accounts,
+        contatos: (seed.contacts as Record<string, unknown>[]).map((contato) => ({
+          empresaNome: "Operadora Exemplo", ...contato,
+        })),
+        ofertas: seed.offers,
+      },
+    },
+  });
+  if (!parte.ok()) throw new Error(`importar base exemplo: parte ${parte.status}`);
+  const conferencia = await request.post("/api/radar/importar/conferir", {
+    headers: cabecalhos, data: { importacaoId },
+  });
+  if (!conferencia.ok()) throw new Error(`importar base exemplo: conferir ${conferencia.status}`);
+  const confirmacao = await request.post("/api/radar/importar/confirmar", {
+    headers: cabecalhos, data: { importacaoId, confirmacaoExtra: true },
+  });
+  if (!confirmacao.ok()) throw new Error(`importar base exemplo: confirmar ${confirmacao.status}`);
+}

@@ -197,7 +197,9 @@ export default function BackupSection() {
             incluindo apagados, autoria, datas e versões. Não leva e-mails,
             papéis nem a lista de pessoas: só id e nome de quem aparece como
             autor, editor ou quem apagou. A base de contas e contatos do
-            Radar não entra. O arquivo contém dados da empresa e deve ser
+            Radar não entra neste backup: ela se recupera reimportando a
+            planilha oficial no BD Radar. O arquivo contém dados da empresa
+            e deve ser
             guardado em local seguro.
           </p>
           <p>

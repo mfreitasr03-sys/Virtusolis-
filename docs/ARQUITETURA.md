@@ -110,7 +110,7 @@ primeira.
 |---|---|---|---|
 | App | **Next.js + TypeScript** (App Router), site inteiro estático (`output: "export"`) | Arquivos prontos servidos pela Cloudflare (plano gratuito, decisão de Marlon 2026-12-17); mobile-first | Sem página montada no servidor: o que depende de data ou endereço é calculado no navegador |
 | UI | CSS próprio com tokens da identidade | Controle total, sem dependência de design system | Componentes construídos à mão |
-| Dados (agora) | Seed local validada, preparada na geração em dois arquivos: números do Dashboard e base do Radar | Roda sem conta, sem gasto, sem credencial; nome de contato só nos arquivos do Radar | Sem multiusuário real nem escrita compartilhada |
+| Dados do Radar | Base no D1 (etapa 5), carregada da planilha oficial só pelo administrador | Nenhum dado da base nos arquivos publicados; resposta da API cortada por papel no servidor | Importação manual da planilha a cada atualização |
 | Dados compartilhados | **Cloudflare D1** (plano gratuito, decisão de Marlon 2026-12-17) atrás do Worker de API | 6 pessoas, mesmo endereço, sem servidor próprio | Migração em etapas: (1) identidade/papéis/banco, (2) RFQs e Pipeline, (3) Workspace, (4) backup, (5) base do Radar |
 | IA (Etapa 2, planejado) | Porta `LlmProvider` a criar; hoje análise determinística sem IA | Troca de provedor sem reescrever módulo | Qualidade depende de provedor/chave aprovados |
 | Testes | Vitest (regras/domínio) + typecheck + build | Rápido, roda local e em CI futura | E2E de navegador entra quando houver fluxo crítico |
@@ -138,7 +138,7 @@ e nenhum serviço pago/conta nova sem gate explícito de Marlon.
 │ (PLANEJADOS — ports.ts foi apagado, não existem hoje)         │
 ├──────────────────────────────────────────────────────────────┤
 │ Adaptadores                                                  │
-│ Seed preparada na geração (agora) · Supabase/Postgres (plan.)│
+│ Worker de API + D1 (agora) · planilha oficial (fonte)      │
 │ análise determinística (agora) · provedor LLM (Etapa 2)      │
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -174,12 +174,16 @@ Entidades da Etapa 1 (nomes em inglês no código, rótulos em português na UI)
 - **AuditEvent (planejado)**: quem/o quê/quando/antes/depois para escrita
   relevante — log de auditoria ainda não implementado.
 
-Normalização conhecida da seed: nomes de empresa nos contatos podem divergir
-do nome da conta (ex.: “MODEC Brasil” → conta “MODEC”; “Saipem Brasil” →
-“Saipem”; “DOF Brasil” → “DOF”; “Trident Energy Brasil” → “Trident Energy”).
-O importador aplica mapa de aliases explícito e **não descarta** contato sem
-conta correspondente: ele fica órfão e listado como pendência (hoje:
-Bravante Offshore, 1 contato).
+Normalização conhecida da planilha: nomes de empresa nos contatos podem
+divergir do nome da conta (ex.: “MODEC Brasil” → conta “MODEC”; “Saipem
+Brasil” → “Saipem”; “DOF Brasil” → “DOF”; “Trident Energy Brasil” →
+“Trident Energy”). A conversão compartilhada
+(`src/domain/planilhaRadar.ts`, a mesma da tela e do `seed:import`)
+aplica mapa de aliases explícito e **não descarta** contato sem conta
+correspondente: ele fica órfão, listado como pendência, e só se liga a
+uma conta numa próxima importação, sem edição pela tela. O identificador
+de conta e contato vem do nome, porque a planilha não tem id: renomear
+aparece na conferência como removido + novo.
 
 ## 7. Módulos e fluxos principais
 
@@ -192,13 +196,26 @@ Bravante Offshore, 1 contato).
    Restaurar só acrescenta pelo id, com conferência antes de gravar.
    Mensagens e cards antigos deste navegador continuam só exportáveis
    (arquivo versão 1, recusado na restauração compartilhada) e não são
-   apagados. Sem a base de contas/contatos e sem envio.
+   apagados. O backup não leva a base do Radar: ela se recupera
+   reimportando a planilha oficial.
 2. **BD Radar** → busca/filtro → detalhe da conta → oferta, modalidade,
-   margem, portal e contatos. Atalho Radar → Workspace **existe hoje**:
-   card da conta em `#bd-operadoras` gravado no banco, sem contatos e
-   sem estratégia de margem. O servidor ainda não tem a base do Radar:
-   valida formato e tamanho dos campos, não se os dados da conta são
-   verdadeiros.
+   margem, portal e contatos, lidos do banco pela API com corte por
+   papel no servidor (quem não pode ver contatos ou margem recebe a
+   resposta sem esses campos). Só o administrador carrega e atualiza a
+   base, da planilha oficial convertida no navegador
+   (`read-excel-file`, carregada só na tela de importação, cerca de
+   57 KB minificada; ao servidor vão só os campos permitidos). A
+   conferência mostra novos, alterados, reativados, removidos e iguais
+   com estimativa de linhas gravadas; a confirmação grava só as linhas
+   que mudaram, tudo ou nada. Quem sai da planilha fica inativo e some
+   do Radar, do Dashboard e das sugestões, sem apagar RFQs,
+   oportunidades e cards que citam a conta; se voltar, é reativado sem
+   duplicar. Atalho Radar → Workspace leva só o identificador da conta:
+   o servidor monta o card com o dado atual do banco, sem contatos e sem
+   estratégia de margem, e recusa conta inativa ou inexistente. Sem base
+   carregada, o administrador vê como carregar e os outros papéis veem
+   "base ainda não carregada"; nenhuma base de exemplo vai na
+   publicação.
 3. **RFQ Intelligence** → humano cola a RFQ → estrutura + classificação
    assistiva por portfólio → análise com checklist e próximas ações.
    RFQs **compartilhadas no D1** (etapa 2): equipe ativa vê as mesmas,
@@ -290,10 +307,14 @@ parar no gate.
 
 ## 10. Segurança, LGPD e segredos
 
-- Seed de contatos é dado pessoal profissional: uso interno de lista,
+- Base de contatos é dado pessoal profissional: uso interno de lista,
   **sem abordagem** e sem exposição de e-mail/telefone/LinkedIn na UI.
-- Importador **remove** campos sensíveis (e-mail, telefone, LinkedIn) antes
-  de gerar a seed do app; o arquivo gerado é a única fonte da UI.
+- A conversão da planilha **descarta** campos sensíveis (e-mail, telefone,
+  LinkedIn) no navegador; ao servidor vão só os campos permitidos, e a
+  resposta da API corta contatos e margem de quem não pode ver. A
+  estratégia de margem por modalidade continua em código público:
+  cortar no servidor esconde o que vem da base, não a regra, e isso não
+  é sigilo.
 - Segredos nunca no código nem no repositório; provedor de IA/banco só com
   cofre e gate. Sem credencial de portal na Etapa 1/2.
 - Quando houver banco: autenticação, autorização por papel, RLS, backup e
@@ -347,10 +368,11 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 - **Decisão de Marlon: o repositório fica PÚBLICO**, sem problema para ele.
 - Consequência obrigatória: o **código** já está no repositório público
   (Etapa 1 e saneamentos, por branch e PR), mas **dados reais de contatos
-  nomeados (seed de prospectos) nunca entram no repositório**. A seed real
-  fica só local/ambiente privado; no repo entra apenas seed
-  sintética/anonimizada (`src/data/seed.example.json`), e o `.gitignore`
-  exclui a seed real gerada e planilhas.
+  nomeados nunca entram no repositório nem nos arquivos de
+  publicação**. A base real mora no banco, carregada da planilha pelo
+  administrador; no repo entra apenas a seed sintética de teste
+  (`src/data/seed.example.json`), e o `.gitignore` exclui a seed real
+  gerada e planilhas.
 - A Etapa 1 já está no GitHub; mudanças entram por branch e PR para a
   `main`, com merge só mediante autorização expressa de Marlon em cada PR.
   Dados reais continuam fora do repositório.
@@ -369,15 +391,13 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   (`out-publicacao/`), com `workers_dev: false` e `preview_urls: false`
   até o login existir. `/radar/` redireciona para `/radar` mantendo a
   query; endereço inexistente mostra a página de erro.
-- **Pastas separadas**: geração local (`out-local/`, pode ter a base real)
-  e geração para publicação (`out-publicacao/`) nunca usam a mesma pasta;
-  as duas ficam no `.gitignore`. A configuração da Cloudflare roda a
-  geração segura (`npm run build:publicacao`) antes de qualquer envio:
-  ela apaga a pasta antiga, **falha se a base real existir no ambiente** e
-  confere o resultado, que só passa com a base sintética nos arquivos.
-- Na geração, os dados são preparados em dois arquivos fora do Git:
-  números do Dashboard (sem nome de contato) e base completa do Radar.
-  Nome de contato não entra nos arquivos do Dashboard.
+- **Pastas separadas**: geração local (`out-local/`) e geração para
+  publicação (`out-publicacao/`) nunca usam a mesma pasta; as duas ficam
+  no `.gitignore`. A configuração da Cloudflare roda a geração segura
+  (`npm run build:publicacao`) antes de qualquer envio: ela apaga a
+  pasta antiga, gera o site sem dado da base e **falha se qualquer nome
+  de contato — da base de exemplo ou da base real local, quando ela
+  existe no ambiente — aparecer em qualquer arquivo publicado**.
 - Nesta etapa: **sem conta criada, sem login e nada publicado**. A leitura
   de RFQ com IA, quando vier, será um Worker pequeno separado, não uma
   rota do Next.
@@ -451,11 +471,12 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   atual; só quem tem acesso à conta Cloudflare faz, exportando o backup
   antes se possível, porque tudo depois do ponto escolhido se perde.
   Não é executado pelo sistema.
-- **Base real do Radar só entra depois da etapa (5)**: hoje os arquivos
-  do Radar chegam a qualquer pessoa que passe pelo login, inclusive quem
-  não pode ver contatos, então a trava da publicação (só base sintética,
-  geração falha com base real presente) continua valendo até lá.
-  Radar segue como hoje; RFQs, Pipeline e Workspace já estão
+- **Base do Radar no banco (etapa 5)**: contas, contatos e ofertas em
+  `migrations/0005_radar.sql`, carregados só pelo administrador da
+  planilha oficial convertida no navegador, com conferência e gravação
+  só das linhas que mudaram; inativo some das telas e das sugestões sem
+  apagar o que cita a conta, e volta reativado sem duplicar. RFQs,
+  Pipeline e Workspace já estão
   no banco (etapas 2 e 3, `migrations/0002_rfqs_pipeline.sql` e
   `migrations/0003_workspace.sql`), com chave de envio contra
   duplicidade em queda de conexão, versão contra edição simultânea onde
@@ -492,9 +513,9 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 - **Existe hoje**: Dashboard, BD Radar, RFQ Intelligence manual, Technical
   Translator, Pipeline, guia rápido do portfólio, Workspace e Dicas da
   tela; RFQs, Pipeline e Workspace compartilhados no D1 (etapas 2 e 3)
-  e backup compartilhado da etapa (4) só para o administrador, com
-  exportação antiga do navegador mantida;
-  base real só local e seed sintética no repositório; RFQ Petrobras
+  backup compartilhado da etapa (4) só para o administrador, com
+  exportação antiga do navegador mantida, e base do Radar no banco
+  (etapa 5) carregada da planilha só pelo administrador; RFQ Petrobras
   7004707427 de fonte pública. Sistema inteiro gerado como site estático
   e configuração da Cloudflare pronta (Worker de arquivos estáticos +
   API `/api/*` de identidade, papéis, pessoas, RFQs, Pipeline e
@@ -504,6 +525,6 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   nasce vazio, sem valor de exemplo tratado como real.
 - **Planejado, não existe**: IA embarcada e `LlmProvider`, `Clock`,
   `AuditLog`/log de auditoria, casos de uso em `src/modules`, playbooks
-  versionados, base do Radar pelo banco (etapa 5),
+  versionados,
   Caçador de portal, envio real,
   abordagem de pessoas, deploy e cobrança.

@@ -27,6 +27,11 @@ import { PIPELINE_STAGES } from "../src/domain/types";
 import { UNCONFIRMED_ACCOUNT } from "../src/domain/pipelineLink";
 import { CHANNELS, montarCardWorkspace } from "../src/domain/workspace";
 import { hasMarginLeak } from "../src/domain/translator";
+import { dashboardKpis } from "../src/domain/kpis";
+import { accountCardFields } from "../src/domain/radarCard";
+import { slugRadar } from "../src/domain/planilhaRadar";
+import { foldText } from "../src/domain/text";
+import type { SeedData } from "../src/domain/types";
 
 interface D1Result {
   meta: { changes: number; rows_written?: number };
@@ -75,14 +80,15 @@ const PERMISSOES: Record<
     restaurar: boolean;
     gerenciarPessoas: boolean;
     backup: boolean;
+    importarBase: boolean;
   }
 > = {
-  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true },
-  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false },
-  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false },
-  procurement: { verMargem: false, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false },
-  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false },
-  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false },
+  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true },
+  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false },
+  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false },
+  procurement: { verMargem: false, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false },
+  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false },
+  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false },
 };
 
 interface Pessoa {
@@ -1302,6 +1308,49 @@ async function criarWorkspace(request: Request, env: Env, ator: Pessoa): Promise
       );
     }
     texto = corpo.texto;
+  } else if (corpo.origem === "radar") {
+    // Card do Radar leva só o identificador da conta: o servidor monta o
+    // card com o dado atual do banco. Conta inativa ou inexistente é
+    // recusada; campo vindo da tela (nome, oferta etc.) também.
+    const campos = (typeof corpo.campos === "object" && corpo.campos !== null &&
+        !Array.isArray(corpo.campos))
+      ? corpo.campos as Record<string, unknown>
+      : null;
+    if (!campos || Object.keys(campos).some((campo) => campo !== "contaId") ||
+        typeof campos.contaId !== "string") {
+      const extra = Object.keys(campos ?? {}).find((campo) => campo !== "contaId");
+      return erro(
+        extra
+          ? `Campo não permitido neste card: ${extra}. Nada foi compartilhado.`
+          : "Card do Radar leva só a conta. Nada foi compartilhado.",
+        400,
+      );
+    }
+    const contaLinha = await env.DB.prepare(
+      "SELECT id, dados FROM radar_contas WHERE id = ? AND ativo = 1",
+    ).bind(campos.contaId).first<LinhaRadar>();
+    const ofertaLinha = contaLinha
+      ? await env.DB.prepare(
+          "SELECT conta_id AS id, dados FROM radar_ofertas WHERE conta_id = ? AND ativo = 1",
+        ).bind(campos.contaId).first<LinhaRadar>()
+      : null;
+    if (!contaLinha || !ofertaLinha) {
+      return erro(
+        "Esta conta não está ativa na base do Radar. Nada foi compartilhado.",
+        422,
+      );
+    }
+    const camposCard = accountCardFields(
+      JSON.parse(contaLinha.dados) as SeedData["accounts"][number],
+      JSON.parse(ofertaLinha.dados) as SeedData["offers"][number],
+    );
+    const card = montarCardWorkspace("radar", corpo.canal, { ...camposCard });
+    if ("erro" in card) return erro(card.erro, card.status);
+    canal = card.canal;
+    origem = "radar";
+    titulo = card.titulo;
+    texto = card.texto;
+    aviso = card.aviso;
   } else {
     const card = montarCardWorkspace(corpo.origem, corpo.canal, corpo.campos);
     if ("erro" in card) return erro(card.erro, card.status);
@@ -2372,6 +2421,880 @@ async function atenderBackup(
 }
 
 
+
+// --- Base do Radar no banco (etapa 5) --------------------------------------
+//
+// Contas, contatos e ofertas vivem no D1, carregados só pelo administrador
+// a partir da planilha oficial convertida no navegador (só campos
+// permitidos chegam aqui). A diretora vê contatos e margem, mas não
+// carrega nem atualiza a base. Quem não pode ver contatos ou margem
+// recebe a resposta sem esses campos, cortados aqui no servidor — não é
+// esconder na tela. A estratégia de margem por modalidade continua em
+// código público (src/domain/rules.ts): cortar aqui esconde o que vem da
+// base, não a regra, e isso não é sigilo.
+
+const TIPOS_RADAR = ["contas", "contatos", "ofertas"] as const;
+type TipoRadar = (typeof TIPOS_RADAR)[number];
+const TABELA_RADAR: Record<TipoRadar, string> = {
+  contas: "radar_contas",
+  contatos: "radar_contatos",
+  ofertas: "radar_ofertas",
+};
+const ID_RADAR = (tipo: TipoRadar) => (tipo === "ofertas" ? "conta_id" : "id");
+
+interface LinhaRadar {
+  id: string;
+  dados: string;
+}
+
+const SENSIVEL_RADAR =
+  /[\w.+-]+@[\w-]+\.[\w.]+|https?:\/\/|linkedin\.com|\+?\d[\d\s().-]{8,}\d/i;
+
+function textoRadar(valor: unknown, limite = 1000): string | null {
+  return typeof valor === "string" && valor.trim() !== "" &&
+      Array.from(valor).length <= limite
+    ? valor.trim()
+    : null;
+}
+
+function idRadar(valor: unknown): string | null {
+  return typeof valor === "string" && /^[a-z0-9][a-z0-9-]{0,119}$/.test(valor)
+    ? valor
+    : null;
+}
+
+function camposFechadosRadar(
+  item: Record<string, unknown>,
+  permitidos: readonly string[],
+): boolean {
+  return Object.keys(item).every((campo) => permitidos.includes(campo));
+}
+
+/**
+ * Valida um item da base vindo da conversão no navegador e devolve a
+ * linha pronta para a área temporária, com os dados em JSON canônico
+ * (ordem fixa de campos) para comparar mudança por igualdade de texto.
+ * Campo desconhecido, formato inválido ou dado sensível em texto livre
+ * recusa a parte inteira: nada é importado pela metade.
+ */
+function normalizarItemRadar(
+  tipo: TipoRadar,
+  bruto: unknown,
+): Record<string, unknown> | null {
+  if (typeof bruto !== "object" || bruto === null || Array.isArray(bruto)) return null;
+  const item = bruto as Record<string, unknown>;
+  if (SENSIVEL_RADAR.test(JSON.stringify(item))) return null;
+
+  if (tipo === "contas") {
+    if (!camposFechadosRadar(item, [
+      "id", "name", "priority", "segment", "potential", "helideck", "coreFit", "portal",
+    ])) return null;
+    const id = idRadar(item.id);
+    const name = textoRadar(item.name, 300);
+    const segment = textoRadar(item.segment, 300);
+    const potential = textoRadar(item.potential);
+    const helideck = item.helideck === null ? null : textoRadar(item.helideck, 300);
+    if (!id || !name || !segment || !potential) return null;
+    if (item.helideck !== null && !helideck) return null;
+    if (!["A", "B", "C"].includes(item.priority as string)) return null;
+    if (!["nucleo", "adjacente"].includes(item.coreFit as string)) return null;
+    const portalBruto = item.portal;
+    if (typeof portalBruto !== "object" || portalBruto === null || Array.isArray(portalBruto)) {
+      return null;
+    }
+    const portal = portalBruto as Record<string, unknown>;
+    if (!camposFechadosRadar(portal, ["name", "identified", "confidence", "note"])) return null;
+    const portalName = textoRadar(portal.name, 300);
+    const note = portal.note === null ? null : textoRadar(portal.note);
+    if (!portalName || (portal.note !== null && !note)) return null;
+    if (!["Alta", "Média", "Baixa", "—"].includes(portal.confidence as string)) return null;
+    if (portal.identified !== (portalName !== "Não identificado publicamente")) return null;
+    const dados = {
+      id, name, priority: item.priority, segment, potential, helideck,
+      coreFit: item.coreFit,
+      portal: {
+        name: portalName, identified: portal.identified,
+        confidence: portal.confidence, note,
+      },
+    };
+    return { id, nome: name, prioridade: item.priority, dados: JSON.stringify(dados) };
+  }
+
+  if (tipo === "contatos") {
+    if (!camposFechadosRadar(item, [
+      "id", "accountId", "empresaNome", "name", "role", "buyingRole",
+    ])) return null;
+    const id = idRadar(item.id);
+    const contaId = item.accountId === null ? null : idRadar(item.accountId);
+    const empresaNome = textoRadar(item.empresaNome, 300);
+    const name = textoRadar(item.name, 300);
+    const role = textoRadar(item.role, 300);
+    const buyingRole = textoRadar(item.buyingRole, 300);
+    if (!id || !empresaNome || !name || !role || !buyingRole) return null;
+    if (item.accountId !== null && !contaId) return null;
+    const dados = { id, accountId: contaId, empresaNome, name, role, buyingRole };
+    return { id, contaId, dados: JSON.stringify(dados) };
+  }
+
+  if (!camposFechadosRadar(item, [
+    "accountId", "strongestFit", "openingOffer", "crossSell",
+    "buyerContact", "specifierContact", "nextListAction",
+  ])) return null;
+  const contaId = idRadar(item.accountId);
+  const strongestFit = textoRadar(item.strongestFit, 300);
+  const openingOffer = textoRadar(item.openingOffer);
+  const crossSell = textoRadar(item.crossSell);
+  const buyerContact = textoRadar(item.buyerContact, 300);
+  const specifierContact = textoRadar(item.specifierContact, 300);
+  const nextListAction = textoRadar(item.nextListAction);
+  if (!contaId || !strongestFit || !openingOffer || !crossSell ||
+      !buyerContact || !specifierContact || !nextListAction) return null;
+  const dados = {
+    accountId: contaId, strongestFit, openingOffer, crossSell,
+    buyerContact, specifierContact, nextListAction,
+  };
+  return { contaId, dados: JSON.stringify(dados) };
+}
+
+async function baseRadarCarregada(env: Env): Promise<boolean> {
+  const linha = await env.DB.prepare("SELECT COUNT(*) AS total FROM radar_contas")
+    .bind()
+    .first<{ total: number }>();
+  return (linha?.total ?? 0) > 0;
+}
+
+async function linhasRadarAtivas(env: Env, tipo: TipoRadar): Promise<LinhaRadar[]> {
+  const id = ID_RADAR(tipo);
+  const { results } = await env.DB.prepare(
+    `SELECT ${id} AS id, dados FROM ${TABELA_RADAR[tipo]} WHERE ativo = 1`,
+  )
+    .bind()
+    .all<LinhaRadar>();
+  return results;
+}
+
+function analisarDados<T>(linhas: LinhaRadar[]): T[] {
+  return linhas.map((linha) => JSON.parse(linha.dados) as T);
+}
+
+async function listarRadar(request: Request, env: Env, ator: Pessoa): Promise<Response> {
+  const url = new URL(request.url);
+  const permissoes = PERMISSOES[ator.papel];
+  const carregada = await baseRadarCarregada(env);
+  const base = {
+    carregada,
+    podeImportar: permissoes.importarBase,
+    verContatos: permissoes.verContatos,
+    verMargem: permissoes.verMargem,
+  };
+  if (!carregada) {
+    return json({ ...base, contas: [], selecionada: null, orfaos: [] });
+  }
+  const contas = analisarDados<SeedData["accounts"][number]>(
+    await linhasRadarAtivas(env, "contas"),
+  );
+  const ofertas = analisarDados<SeedData["offers"][number]>(
+    await linhasRadarAtivas(env, "ofertas"),
+  );
+  const ofertaPorConta = new Map(ofertas.map((oferta) => [oferta.accountId, oferta]));
+  const busca = url.searchParams.get("q") ?? "";
+  const prioridade = url.searchParams.get("prioridade") ?? "";
+  const aderencia = url.searchParams.get("aderencia") ?? "";
+  const portalFiltro = url.searchParams.get("portal") ?? "";
+  const filtradas = contas
+    .filter((conta) => {
+      const oferta = ofertaPorConta.get(conta.id);
+      if (busca && !foldText(conta.name).includes(foldText(busca))) return false;
+      if (prioridade && conta.priority !== prioridade) return false;
+      if (aderencia && oferta?.strongestFit !== aderencia) return false;
+      if (portalFiltro === "identificado" && !conta.portal.identified) return false;
+      if (portalFiltro === "nao-identificado" && conta.portal.identified) return false;
+      return true;
+    })
+    .sort((a, b) =>
+      a.priority.localeCompare(b.priority) || a.name.localeCompare(b.name, "pt-BR"));
+
+  const lista = filtradas.map((conta) => {
+    const oferta = ofertaPorConta.get(conta.id);
+    return {
+      id: conta.id,
+      name: conta.name,
+      priority: conta.priority,
+      segment: conta.segment,
+      portalName: conta.portal.name,
+      strongestFit: oferta?.strongestFit ?? null,
+      openingOffer: oferta?.openingOffer ?? null,
+    };
+  });
+
+  let selecionada: Record<string, unknown> | null = null;
+  const contaPedido = url.searchParams.get("conta") ?? "";
+  const conta = contaPedido ? contas.find((c) => c.id === contaPedido) : undefined;
+  const oferta = conta ? ofertaPorConta.get(conta.id) : undefined;
+  if (conta && oferta) {
+    const modalidade = modalityForAccount(conta.name);
+    selecionada = {
+      id: conta.id,
+      name: conta.name,
+      priority: conta.priority,
+      segment: conta.segment,
+      potential: conta.potential,
+      portal: conta.portal,
+      strongestFit: oferta.strongestFit,
+      openingOffer: oferta.openingOffer,
+      crossSell: oferta.crossSell,
+      nextListAction: oferta.nextListAction,
+      modalidade: {
+        label: modalidade.label,
+        // Estratégia de margem só vai na resposta de quem pode ver margem.
+        ...(permissoes.verMargem
+          ? { estrategiaMargem: modalidade.marginStrategy }
+          : {}),
+      },
+      // Nome de contato comprador/especificador é contato: só com permissão.
+      ...(permissoes.verContatos
+        ? {
+            buyerContact: oferta.buyerContact,
+            specifierContact: oferta.specifierContact,
+          }
+        : {}),
+    };
+    if (permissoes.verContatos) {
+      const contatos = analisarDados<SeedData["contacts"][number]>(
+        await linhasRadarAtivas(env, "contatos"),
+      );
+      selecionada.contatos = contatos
+        .filter((contato) => contato.accountId === conta.id)
+        .map((contato) => ({
+          name: contato.name, role: contato.role, buyingRole: contato.buyingRole,
+        }));
+    }
+  }
+
+  let orfaos: unknown[] = [];
+  if (permissoes.verContatos) {
+    const contatos = analisarDados<SeedData["contacts"][number]>(
+      await linhasRadarAtivas(env, "contatos"),
+    );
+    orfaos = contatos
+      .filter((contato) => contato.accountId === null)
+      .map((contato) => ({
+        name: contato.name,
+        role: contato.role,
+        buyingRole: contato.buyingRole,
+        empresaNome: contato.empresaNome ?? "",
+      }));
+  }
+  return json({ ...base, contas: lista, selecionada, orfaos });
+}
+
+async function dashboardRadar(env: Env, ator: Pessoa): Promise<Response> {
+  const permissoes = PERMISSOES[ator.papel];
+  const carregada = await baseRadarCarregada(env);
+  if (!carregada) {
+    return json({ carregada, podeImportar: permissoes.importarBase, kpis: null });
+  }
+  const accounts = analisarDados<SeedData["accounts"][number]>(
+    await linhasRadarAtivas(env, "contas"),
+  );
+  const contacts = analisarDados<SeedData["contacts"][number]>(
+    await linhasRadarAtivas(env, "contatos"),
+  );
+  const offers = analisarDados<SeedData["offers"][number]>(
+    await linhasRadarAtivas(env, "ofertas"),
+  );
+  const seed: SeedData = {
+    accounts,
+    contacts,
+    offers,
+    orphanContacts: contacts.filter((contato) => contato.accountId === null),
+  };
+  return json({
+    carregada,
+    podeImportar: permissoes.importarBase,
+    kpis: dashboardKpis(seed),
+  });
+}
+
+/**
+ * Prévia da RFQ calculada no servidor com os dados do banco: produtos,
+ * exclusividade, modalidade e aderência/sugestão da conta ativa. RFQ e
+ * oportunidade já gravadas não são recalculadas quando a base muda.
+ */
+async function avaliarRfq(request: Request, env: Env, ator: Pessoa): Promise<Response> {
+  const corpo = await lerCorpo(request, LIMITE_CORPO_RFQ);
+  if (corpo instanceof Response) return corpo;
+  const conta = textoDoCorpo(corpo, "conta", 300);
+  const titulo = textoDoCorpo(corpo, "titulo", 500);
+  const texto = textoDoCorpo(corpo, "texto", Number.MAX_SAFE_INTEGER);
+  if (conta === null || titulo === null || texto === null) {
+    return erro("Dados inválidos: confira os campos da RFQ.", 400);
+  }
+  if (Array.from(texto).length > LIMITE_TEXTO_RFQ) {
+    return erro(
+      `Texto da RFQ longo demais: o limite é ${LIMITE_TEXTO_RFQ} caracteres e nada foi cortado.`,
+      413,
+    );
+  }
+  if ("exclusiva" in corpo && typeof corpo.exclusiva !== "boolean") {
+    return erro("Exclusiva deve ser verdadeiro ou falso.", 400);
+  }
+  const contaNome = conta.trim();
+  const produtos = classifyRfqText(`${titulo} ${texto}`);
+  const modalidade = contaNome ? modalityForAccount(contaNome) : null;
+  const exclusividade = evaluateRfqExclusivity({
+    exclusiveChecked: corpo.exclusiva === true,
+    singleSourceAccount: modalidade?.modality === "single-source-exclusividade",
+    products: produtos,
+  });
+
+  let contaBase: Record<string, unknown> | null = null;
+  if (contaNome && (await baseRadarCarregada(env))) {
+    const contas = analisarDados<SeedData["accounts"][number]>(
+      await linhasRadarAtivas(env, "contas"),
+    );
+    const achada = contas.find(
+      (c) => c.id === slugRadar(contaNome) || foldText(c.name) === foldText(contaNome),
+    );
+    if (achada) {
+      const ofertas = analisarDados<SeedData["offers"][number]>(
+        await linhasRadarAtivas(env, "ofertas"),
+      );
+      const oferta = ofertas.find((o) => o.accountId === achada.id);
+      contaBase = {
+        id: achada.id,
+        nome: achada.name,
+        prioridade: achada.priority,
+        maiorAderencia: oferta?.strongestFit ?? null,
+        ofertaAbertura: oferta?.openingOffer ?? null,
+        proximaAcao: oferta?.nextListAction ?? null,
+      };
+    }
+  }
+  const permissoes = PERMISSOES[ator.papel];
+  return json({
+    produtos,
+    modalidade: modalidade
+      ? {
+          label: modalidade.label,
+          ...(permissoes.verMargem
+            ? { estrategiaMargem: modalidade.marginStrategy }
+            : {}),
+        }
+      : null,
+    exclusividade,
+    contaBase,
+  });
+}
+
+// Importação da base: mesmo desenho da restauração do backup (partes,
+// conferência com totais e estimativa, confirmação tudo ou nada), mas a
+// atualização grava só as linhas que mudaram; quem saiu da planilha fica
+// inativo e quem voltou é reativado, sem duplicar.
+
+interface LinhaImportacaoRadar {
+  importacao_id: string;
+  iniciado_por: string;
+  estado: string;
+  total_partes: number;
+  marca: string | null;
+  conferencia: string | null;
+  resultado: string | null;
+}
+
+const AVISO_OUTRA_IMPORTACAO =
+  "Outra importação da base foi iniciada e esta foi descartada. Comece de novo se ainda quiser importar esta planilha.";
+
+async function importacaoRadarAtual(env: Env): Promise<LinhaImportacaoRadar | null> {
+  return env.DB.prepare("SELECT * FROM radar_importacao WHERE id = 1")
+    .bind()
+    .first<LinhaImportacaoRadar>();
+}
+
+const MARCA_RADAR_SQL = `(
+  SELECT
+    (SELECT COUNT(*) || ':' || COALESCE(SUM(versao), 0) FROM radar_contas) || '|' ||
+    (SELECT COUNT(*) || ':' || COALESCE(SUM(versao), 0) FROM radar_contatos) || '|' ||
+    (SELECT COUNT(*) || ':' || COALESCE(SUM(versao), 0) FROM radar_ofertas)
+)`;
+
+async function marcaRadar(env: Env): Promise<string> {
+  const linha = await env.DB.prepare(`SELECT ${MARCA_RADAR_SQL} AS marca`)
+    .bind()
+    .first<{ marca: string }>();
+  return linha?.marca ?? "";
+}
+
+
+async function iniciarImportacaoRadar(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+): Promise<Response> {
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  if (!Number.isInteger(corpo.totalPartes) || (corpo.totalPartes as number) < 1 ||
+      (corpo.totalPartes as number) > MAX_PARTES) {
+    return erro("Planilha grande demais para importar em partes.", 400);
+  }
+  const importacaoId = crypto.randomUUID();
+  const agora = new Date().toISOString();
+  try {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM radar_partes").bind(),
+      env.DB.prepare(
+        `INSERT INTO radar_importacao
+           (id, importacao_id, iniciado_por, estado, total_partes, marca, conferencia, resultado, atualizado_em)
+         VALUES (1, ?, ?, 'preparando', ?, NULL, NULL, NULL, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           importacao_id = excluded.importacao_id,
+           iniciado_por = excluded.iniciado_por,
+           estado = 'preparando',
+           total_partes = excluded.total_partes,
+           marca = NULL, conferencia = NULL, resultado = NULL,
+           atualizado_em = excluded.atualizado_em`,
+      ).bind(importacaoId, ator.id, corpo.totalPartes, agora),
+    ]);
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  return json({ importacaoId });
+}
+
+async function receberParteRadar(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+): Promise<Response> {
+  const corpo = await lerCorpo(request, LIMITE_CORPO_PARTE);
+  if (corpo instanceof Response) return corpo;
+  const atual = await importacaoRadarAtual(env);
+  if (!atual || atual.importacao_id !== corpo.importacaoId ||
+      atual.iniciado_por !== ator.id) {
+    return erro(AVISO_OUTRA_IMPORTACAO, 409);
+  }
+  if (atual.estado === "concluida") {
+    return erro("Esta importação já foi concluída.", 409);
+  }
+  if (!Number.isInteger(corpo.numero) || (corpo.numero as number) < 0 ||
+      (corpo.numero as number) >= atual.total_partes) {
+    return erro("Número de parte inválido.", 400);
+  }
+  const blocoBruto = corpo.bloco;
+  if (typeof blocoBruto !== "object" || blocoBruto === null || Array.isArray(blocoBruto)) {
+    return erro("Parte da planilha inválida.", 400);
+  }
+  const bloco = blocoBruto as Record<string, unknown>;
+  if (Object.keys(bloco).some((tipo) => !TIPOS_RADAR.includes(tipo as TipoRadar))) {
+    return erro("Parte da planilha com tipo desconhecido. Nada foi importado.", 400);
+  }
+  const blocoNormalizado: Record<string, unknown[]> = {};
+  let totalItens = 0;
+  for (const tipo of TIPOS_RADAR) {
+    const itens = bloco[tipo] ?? [];
+    if (!Array.isArray(itens)) return erro("Parte da planilha inválida.", 400);
+    totalItens += itens.length;
+    if (totalItens > MAX_ITENS_PARTE) return erro("Parte da planilha grande demais.", 413);
+    const normalizados: Record<string, unknown>[] = [];
+    for (const item of itens) {
+      const normalizado = normalizarItemRadar(tipo, item);
+      if (!normalizado) {
+        return erro(
+          "A planilha convertida tem item inválido ou campo não permitido. Nada foi importado.",
+          400,
+        );
+      }
+      normalizados.push(normalizado);
+    }
+    blocoNormalizado[tipo] = normalizados;
+  }
+  const blocoTexto = JSON.stringify(blocoNormalizado);
+  if (new TextEncoder().encode(blocoTexto).length >= LIMITE_BLOCO_BYTES) {
+    return erro("Parte da planilha grande demais.", 413);
+  }
+  try {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO radar_partes (numero, bloco) VALUES (?, ?)
+         ON CONFLICT(numero) DO UPDATE SET bloco = excluded.bloco`,
+      ).bind(corpo.numero, blocoTexto),
+      // Parte nova depois da conferência invalida a conferência anterior.
+      env.DB.prepare(
+        `UPDATE radar_importacao
+         SET estado = 'preparando', marca = NULL, conferencia = NULL, atualizado_em = ?
+         WHERE id = 1 AND estado = 'conferida'`,
+      ).bind(new Date().toISOString()),
+    ]);
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  return json({ recebida: corpo.numero });
+}
+
+interface TotaisRadar {
+  total: number;
+  novos: number;
+  reativados: number;
+  alterados: number;
+  iguais: number;
+  removidos: number;
+}
+
+interface ItemImportacaoRadar {
+  id: string;
+  dados: string;
+  nome?: string;
+  prioridade?: string;
+  contaId?: string | null;
+}
+
+interface DiferencaRadar {
+  totais: Record<TipoRadar, TotaisRadar>;
+  invalidos: number;
+  inserir: Record<TipoRadar, ItemImportacaoRadar[]>;
+  atualizar: Record<TipoRadar, ItemImportacaoRadar[]>;
+  inativar: Record<TipoRadar, string[]>;
+}
+
+/**
+ * Compara a planilha em partes com o banco em memória: ler as partes e
+ * as linhas atuais uma vez é muito mais barato que varrer o json_each
+ * para cada item (1.000 contas levavam segundos assim). A gravação
+ * continua em um único batch, só com as linhas que mudaram.
+ */
+async function diferencaImportacaoRadar(env: Env): Promise<DiferencaRadar> {
+  const { results: partes } = await env.DB.prepare(
+    "SELECT bloco FROM radar_partes ORDER BY numero",
+  )
+    .bind()
+    .all<{ bloco: string }>();
+  const daPlanilha = {} as Record<TipoRadar, ItemImportacaoRadar[]>;
+  for (const tipo of TIPOS_RADAR) daPlanilha[tipo] = [];
+  for (const parte of partes) {
+    const bloco = JSON.parse(parte.bloco) as Record<
+      TipoRadar,
+      Record<string, unknown>[]
+    >;
+    for (const tipo of TIPOS_RADAR) {
+      for (const item of bloco[tipo] ?? []) {
+        daPlanilha[tipo].push({
+          id: (tipo === "ofertas" ? item.contaId : item.id) as string,
+          dados: item.dados as string,
+          nome: item.nome as string | undefined,
+          prioridade: item.prioridade as string | undefined,
+          contaId: (item.contaId ?? null) as string | null,
+        });
+      }
+    }
+  }
+
+  const totais = {} as Record<TipoRadar, TotaisRadar>;
+  const inserir = {} as Record<TipoRadar, ItemImportacaoRadar[]>;
+  const atualizar = {} as Record<TipoRadar, ItemImportacaoRadar[]>;
+  const inativar = {} as Record<TipoRadar, string[]>;
+  let invalidos = 0;
+
+  for (const tipo of TIPOS_RADAR) {
+    const idTabela = ID_RADAR(tipo);
+    const { results: existentes } = await env.DB.prepare(
+      `SELECT ${idTabela} AS id, dados, ativo FROM ${TABELA_RADAR[tipo]}`,
+    )
+      .bind()
+      .all<{ id: string; dados: string; ativo: number }>();
+    const existentePorId = new Map(existentes.map((linha) => [linha.id, linha]));
+    const idsPlanilha = new Set<string>();
+    const total: TotaisRadar = {
+      total: daPlanilha[tipo].length,
+      novos: 0, reativados: 0, alterados: 0, iguais: 0, removidos: 0,
+    };
+    inserir[tipo] = [];
+    atualizar[tipo] = [];
+    for (const item of daPlanilha[tipo]) {
+      if (idsPlanilha.has(item.id)) {
+        invalidos += 1;
+        continue;
+      }
+      idsPlanilha.add(item.id);
+      const existente = existentePorId.get(item.id);
+      if (!existente) {
+        total.novos += 1;
+        inserir[tipo].push(item);
+      } else if (existente.ativo === 0) {
+        total.reativados += 1;
+        atualizar[tipo].push(item);
+      } else if (existente.dados !== item.dados) {
+        total.alterados += 1;
+        atualizar[tipo].push(item);
+      } else {
+        total.iguais += 1;
+      }
+    }
+    inativar[tipo] = existentes
+      .filter((linha) => linha.ativo === 1 && !idsPlanilha.has(linha.id))
+      .map((linha) => linha.id);
+    total.removidos = inativar[tipo].length;
+    totais[tipo] = total;
+  }
+
+  // Integridade entre tipos: oferta e contato precisam apontar para conta
+  // da própria planilha (contato órfão tem conta nula e é aceito), e toda
+  // conta precisa da oferta correspondente.
+  const idsContas = new Set(daPlanilha.contas.map((item) => item.id));
+  const idsOfertas = new Set(daPlanilha.ofertas.map((item) => item.id));
+  invalidos += daPlanilha.ofertas.filter((item) => !idsContas.has(item.id)).length;
+  invalidos += daPlanilha.contatos.filter(
+    (item) => item.contaId !== null && item.contaId !== undefined &&
+      !idsContas.has(item.contaId),
+  ).length;
+  invalidos += daPlanilha.contas.filter((item) => !idsOfertas.has(item.id)).length;
+  if (totais.contas.total === 0 || totais.contatos.total === 0 ||
+      totais.ofertas.total === 0) {
+    invalidos += 1;
+  }
+  return { totais, invalidos, inserir, atualizar, inativar };
+}
+
+async function conferirImportacaoRadar(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+): Promise<Response> {
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const atual = await importacaoRadarAtual(env);
+  if (!atual || atual.importacao_id !== corpo.importacaoId ||
+      atual.iniciado_por !== ator.id) {
+    return erro(AVISO_OUTRA_IMPORTACAO, 409);
+  }
+  if (atual.estado === "concluida") {
+    return json({ jaConcluida: true, resultado: JSON.parse(atual.resultado ?? "{}") });
+  }
+  const partes = await env.DB.prepare(
+    "SELECT COUNT(*) AS total, COALESCE(MAX(numero), -1) AS maior FROM radar_partes",
+  )
+    .bind()
+    .first<{ total: number; maior: number }>();
+  if (!partes || partes.total !== atual.total_partes ||
+      partes.maior !== atual.total_partes - 1) {
+    return erro("Ainda faltam partes da planilha. Nada foi importado.", 409);
+  }
+
+  const diferenca = await diferencaImportacaoRadar(env);
+  const linhasMudadas = TIPOS_RADAR.reduce(
+    (soma, tipo) =>
+      soma + diferenca.totais[tipo].novos + diferenca.totais[tipo].reativados +
+      diferenca.totais[tipo].alterados + diferenca.totais[tipo].removidos,
+    0,
+  );
+  // Estimativa contando índices, como no backup: cada linha mudada grava
+  // a linha e seus índices; limpar as partes também conta.
+  const estimativaLinhasGravadas = linhasMudadas * 3 + atual.total_partes + 1;
+  const conferencia = {
+    totais: diferenca.totais,
+    invalidos: diferenca.invalidos,
+    estimativaLinhasGravadas,
+    exigeConfirmacaoExtra: estimativaLinhasGravadas > LIMITE_ESTIMATIVA_AVISO,
+  };
+  const marca = await marcaRadar(env);
+  await env.DB.prepare(
+    `UPDATE radar_importacao
+     SET estado = 'conferida', marca = ?, conferencia = ?, atualizado_em = ?
+     WHERE id = 1`,
+  )
+    .bind(marca, JSON.stringify(conferencia), new Date().toISOString())
+    .run();
+  return json({ conferencia });
+}
+
+async function confirmarImportacaoRadar(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+): Promise<Response> {
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const atual = await importacaoRadarAtual(env);
+  if (!atual || atual.importacao_id !== corpo.importacaoId ||
+      atual.iniciado_por !== ator.id) {
+    return erro(AVISO_OUTRA_IMPORTACAO, 409);
+  }
+  if (atual.estado === "concluida") {
+    return json({
+      jaConcluida: true,
+      resultado: JSON.parse(atual.resultado ?? "{}"),
+    });
+  }
+  if (atual.estado !== "conferida" || !atual.conferencia || !atual.marca) {
+    return erro("Confira a planilha antes de confirmar. Nada foi importado.", 409);
+  }
+  const conferencia = JSON.parse(atual.conferencia) as {
+    totais: Record<TipoRadar, TotaisRadar>;
+    invalidos: number;
+    exigeConfirmacaoExtra: boolean;
+  };
+  if (conferencia.invalidos > 0) {
+    return erro("A planilha tem itens inválidos e a importação está bloqueada. Nada foi importado.", 422);
+  }
+  if (conferencia.exigeConfirmacaoExtra && corpo.confirmacaoExtra !== true) {
+    return erro(
+      "Esta importação pode passar do limite diário de gravações e parar o sistema até 00:00 UTC. Confirme de novo marcando a confirmação extra.",
+      409,
+    );
+  }
+  if ((await marcaRadar(env)) !== atual.marca) {
+    await env.DB.prepare(
+      `UPDATE radar_importacao
+       SET estado = 'preparando', marca = NULL, conferencia = NULL, atualizado_em = ?
+       WHERE id = 1`,
+    )
+      .bind(new Date().toISOString())
+      .run();
+    return erro(
+      "A base mudou entre a conferência e a confirmação. Confira de novo; nada foi importado.",
+      409,
+    );
+  }
+
+  // A marca confere, então a diferença recalculada é a da conferência.
+  const diferenca = await diferencaImportacaoRadar(env);
+  const agora = new Date().toISOString();
+  // Cada gravação só acontece se esta continua sendo a importação
+  // conferida: outra importação confirmar no meio troca o id/estado e
+  // nada grava.
+  const guarda = `EXISTS (
+    SELECT 1 FROM radar_importacao
+    WHERE id = 1 AND estado = 'conferida' AND importacao_id = ?
+  )`;
+  const resultado = { totais: conferencia.totais };
+  const comandos: D1Statement[] = [];
+  for (const tipo of TIPOS_RADAR) {
+    const tabela = TABELA_RADAR[tipo];
+    const idTabela = ID_RADAR(tipo);
+    const colunasExtra = tipo === "contas"
+      ? ", nome, prioridade"
+      : tipo === "contatos"
+        ? ", conta_id"
+        : "";
+    const valoresExtra = tipo === "contas"
+      ? ", json_extract(value, '$.nome'), json_extract(value, '$.prioridade')"
+      : tipo === "contatos"
+        ? ", json_extract(value, '$.contaId')"
+        : "";
+    comandos.push(
+      env.DB.prepare(
+        `INSERT INTO ${tabela} (${idTabela}${colunasExtra}, ativo, dados, versao, atualizado_em)
+         SELECT json_extract(value, '$.id')${valoresExtra}, 1,
+                json_extract(value, '$.dados'), 1, ?
+         FROM json_each(?) WHERE ${guarda}`,
+      ).bind(agora, JSON.stringify(diferenca.inserir[tipo]), atual.importacao_id),
+      env.DB.prepare(
+        `UPDATE ${tabela} SET
+           dados = (SELECT json_extract(value, '$.dados') FROM json_each(?)
+                    WHERE json_extract(value, '$.id') = ${tabela}.${idTabela}),
+           ${tipo === "contas"
+             ? `nome = (SELECT json_extract(value, '$.nome') FROM json_each(?)
+                        WHERE json_extract(value, '$.id') = ${tabela}.${idTabela}),
+                prioridade = (SELECT json_extract(value, '$.prioridade') FROM json_each(?)
+                        WHERE json_extract(value, '$.id') = ${tabela}.${idTabela}),`
+             : tipo === "contatos"
+               ? `conta_id = (SELECT json_extract(value, '$.contaId') FROM json_each(?)
+                        WHERE json_extract(value, '$.id') = ${tabela}.${idTabela}),`
+               : ""}
+           ativo = 1, versao = versao + 1, atualizado_em = ?
+         WHERE ${guarda}
+           AND ${idTabela} IN (SELECT json_extract(value, '$.id') FROM json_each(?))`,
+      ).bind(
+        ...Array.from(
+          { length: tipo === "contas" ? 3 : tipo === "contatos" ? 2 : 1 },
+          () => JSON.stringify(diferenca.atualizar[tipo]),
+        ),
+        agora,
+        atual.importacao_id,
+        JSON.stringify(diferenca.atualizar[tipo]),
+      ),
+      env.DB.prepare(
+        `UPDATE ${tabela} SET ativo = 0, versao = versao + 1, atualizado_em = ?
+         WHERE ativo = 1 AND ${guarda}
+           AND ${idTabela} IN (SELECT value FROM json_each(?))`,
+      ).bind(agora, atual.importacao_id, JSON.stringify(diferenca.inativar[tipo])),
+    );
+  }
+  comandos.push(
+    env.DB.prepare(`DELETE FROM radar_partes WHERE ${guarda}`)
+      .bind(atual.importacao_id),
+    env.DB.prepare(
+      `UPDATE radar_importacao
+       SET estado = 'concluida', resultado = ?, atualizado_em = ?
+       WHERE id = 1 AND estado = 'conferida' AND importacao_id = ?`,
+    ).bind(JSON.stringify(resultado), agora, atual.importacao_id),
+  );
+
+  let resultados: D1Result[];
+  try {
+    resultados = await env.DB.batch(comandos);
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  const linhasGravadas = resultados.reduce(
+    (soma, r) => soma + (r.meta.rows_written ?? r.meta.changes),
+    0,
+  );
+  const depois = await importacaoRadarAtual(env);
+  if (!depois || depois.estado !== "concluida" ||
+      depois.importacao_id !== atual.importacao_id) {
+    return erro(
+      "A base mudou entre a conferência e a confirmação. Confira de novo; nada foi importado.",
+      409,
+    );
+  }
+  return json({ resultado, linhasGravadas });
+}
+
+async function cancelarImportacaoRadar(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+): Promise<Response> {
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const atual = await importacaoRadarAtual(env);
+  if (!atual || atual.importacao_id !== corpo.importacaoId ||
+      atual.iniciado_por !== ator.id) {
+    return erro(AVISO_OUTRA_IMPORTACAO, 409);
+  }
+  if (atual.estado === "concluida") {
+    return json({ jaConcluida: true, resultado: JSON.parse(atual.resultado ?? "{}") });
+  }
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM radar_partes").bind(),
+    env.DB.prepare("DELETE FROM radar_importacao WHERE id = 1").bind(),
+  ]);
+  return json({ cancelada: true });
+}
+
+async function atenderRadar(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  resto: string,
+): Promise<Response> {
+  if (resto === "" && request.method === "GET") {
+    return listarRadar(request, env, ator);
+  }
+  // Carregar e atualizar a base é só do administrador; a diretora não.
+  if (!PERMISSOES[ator.papel].importarBase) {
+    return erro("Só o administrador carrega e atualiza a base do Radar.", 403);
+  }
+  if (request.method !== "POST") return erro("Método não permitido.", 405);
+  if (resto === "/importar/iniciar") return iniciarImportacaoRadar(request, env, ator);
+  if (resto === "/importar/partes") return receberParteRadar(request, env, ator);
+  if (resto === "/importar/conferir") return conferirImportacaoRadar(request, env, ator);
+  if (resto === "/importar/confirmar") return confirmarImportacaoRadar(request, env, ator);
+  if (resto === "/importar/cancelar") return cancelarImportacaoRadar(request, env, ator);
+  return erro("Rota de API não encontrada.", 404);
+}
+
+
 // --- Rotas -----------------------------------------------------------------
 
 const worker = {
@@ -2450,6 +3373,21 @@ async function atender(request: Request, env: Env): Promise<Response> {
     const idPessoa = decodificarId(pessoaMatch[1]);
     if (idPessoa === null) return erro("Endereço inválido.", 400);
     return alterarPessoa(request, env, ator, idPessoa);
+  }
+
+  if (url.pathname === "/api/dashboard") {
+    if (request.method !== "GET") return erro("Método não permitido.", 405);
+    return dashboardRadar(env, ator);
+  }
+
+  if (url.pathname === "/api/rfq/avaliar") {
+    if (request.method !== "POST") return erro("Método não permitido.", 405);
+    return avaliarRfq(request, env, ator);
+  }
+
+  const radar = url.pathname.match(/^\/api\/radar(\/.*)?$/);
+  if (radar) {
+    return atenderRadar(request, env, ator, radar[1] ?? "");
   }
 
   const backup = url.pathname.match(/^\/api\/backup(\/.*)?$/);

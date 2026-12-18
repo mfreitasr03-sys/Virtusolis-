@@ -1,22 +1,57 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { accountCardFields } from "../../src/domain/radarCard";
-import { modalityForAccount } from "../../src/domain/rules";
 import { ShareAccountButton } from "../../src/components/ShareAccountButton";
-import { foldText } from "../../src/domain/text";
-import type { SeedData } from "../../src/domain/types";
-import radarData from "../../src/data/generated/radar.json";
+import { ImportarBaseSection } from "../../src/components/ImportarBaseSection";
+import { pedirApi } from "../../src/components/apiItens";
 
-// A base completa (com contatos) entra só nos arquivos do Radar.
-const seed = radarData.seed as unknown as SeedData;
-const seedKind = radarData.kind;
+interface ContaLista {
+  id: string;
+  name: string;
+  priority: string;
+  segment: string;
+  portalName: string;
+  strongestFit: string | null;
+  openingOffer: string | null;
+}
+
+interface ContatoRadar {
+  name: string;
+  role: string;
+  buyingRole: string;
+  empresaNome?: string;
+}
+
+interface ContaDetalhe {
+  id: string;
+  name: string;
+  priority: string;
+  segment: string;
+  potential: string;
+  portal: { name: string; identified: boolean; confidence: string; note: string | null };
+  strongestFit: string;
+  openingOffer: string;
+  crossSell: string;
+  nextListAction: string;
+  modalidade: { label: string; estrategiaMargem?: string };
+  buyerContact?: string;
+  specifierContact?: string;
+  contatos?: ContatoRadar[];
+}
+
+interface RespostaRadar {
+  carregada: boolean;
+  podeImportar: boolean;
+  verContatos: boolean;
+  verMargem: boolean;
+  contas: ContaLista[];
+  selecionada: ContaDetalhe | null;
+  orfaos: ContatoRadar[];
+}
 
 function RadarContent() {
-  // Filtros e conta vêm do endereço e são lidos no navegador: a página é
-  // arquivo pronto, sem montagem no servidor.
   const search = useSearchParams();
   const params = {
     q: search.get("q") ?? undefined,
@@ -25,129 +60,184 @@ function RadarContent() {
     portal: search.get("portal") ?? undefined,
     conta: search.get("conta") ?? undefined,
   };
-  const offerByAccount = new Map(seed.offers.map((o) => [o.accountId, o]));
+  const [dados, setDados] = useState<RespostaRadar | null>(null);
+  const [erro, setErro] = useState("");
 
-  const filtered = seed.accounts.filter((account) => {
-    const offer = offerByAccount.get(account.id);
-    if (params.q && !foldText(account.name).includes(foldText(params.q))) return false;
-    if (params.prioridade && account.priority !== params.prioridade) return false;
-    if (params.aderencia && offer?.strongestFit !== params.aderencia) return false;
-    if (params.portal === "identificado" && !account.portal.identified) return false;
-    if (params.portal === "nao-identificado" && account.portal.identified) return false;
-    return true;
-  });
+  const buscaEndereco = search.toString();
+  const carregar = useCallback(() => {
+    pedirApi<RespostaRadar>(`/api/radar${buscaEndereco ? `?${buscaEndereco}` : ""}`)
+      .then(({ status, corpo }) => {
+        if (status !== 200) {
+          setErro(corpo.erro ?? "Não foi possível carregar a base do Radar.");
+          return;
+        }
+        setErro("");
+        setDados(corpo);
+      })
+      .catch(() => {
+        setErro("Não foi possível falar com o servidor para carregar a base do Radar.");
+      });
+  }, [buscaEndereco]);
 
-  const selected = params.conta
-    ? seed.accounts.find((a) => a.id === params.conta)
-    : undefined;
-  const selectedOffer = selected ? offerByAccount.get(selected.id) : undefined;
-  const selectedContacts = selected
-    ? seed.contacts.filter((c) => c.accountId === selected.id)
-    : [];
-  const modality = selected ? modalityForAccount(selected.name) : null;
+  useEffect(() => {
+    carregar();
+  }, [carregar]);
+
+  const selected = dados?.selecionada ?? null;
 
   return (
     <main>
       <header className="top">
         <h1>BD <span>Radar</span></h1>
-        <p>{filtered.length} conta(s) · {seedKind === "real-local" ? "base real local" : "seed sintética de exemplo"} · ninguém é abordado pelo sistema</p>
+        <p>
+          {dados
+            ? dados.carregada
+              ? `${dados.contas.length} conta(s) ativa(s) · base no banco · ninguém é abordado pelo sistema`
+              : "Base ainda não carregada"
+            : "Carregando contas…"}
+        </p>
       </header>
 
-      <form className="filters" method="get" key={search.toString()}>
-        <label>
-          Buscar conta
-          <input name="q" defaultValue={params.q ?? ""} placeholder="Ex.: Equinor" />
-        </label>
-        <label>
-          Prioridade
-          <select name="prioridade" defaultValue={params.prioridade ?? ""}>
-            <option value="">Todas</option>
-            <option value="A">A</option>
-            <option value="B">B</option>
-            <option value="C">C</option>
-          </select>
-        </label>
-        <label>
-          Maior aderência
-          <select name="aderencia" defaultValue={params.aderencia ?? ""}>
-            <option value="">Todas</option>
-            <option value="Frictape">Frictape</option>
-            <option value="Frictape (condicional)">Frictape (condicional)</option>
-            <option value="Roxtec">Roxtec</option>
-            <option value="Dropsafe">Dropsafe</option>
-          </select>
-        </label>
-        <label>
-          Portal de RFQ
-          <select name="portal" defaultValue={params.portal ?? ""}>
-            <option value="">Todos</option>
-            <option value="identificado">Identificado</option>
-            <option value="nao-identificado">Não identificado publicamente</option>
-          </select>
-        </label>
-        <button className="btn primary" type="submit">Filtrar</button>
-        <Link className="btn" href="/radar">Limpar filtros</Link>
-      </form>
+      {erro && <p className="warn">{erro}</p>}
 
-      {selected && selectedOffer && modality && (
-        <article className="card card-bottom-space">
-          <span className="tag">
-            PRIORIDADE {selected.priority} · {selected.segment.toUpperCase()}
-          </span>
-          <h2 className="title-tight">{selected.name}</h2>
-          <p className="muted">{selected.potential}</p>
-          <p><strong>Modalidade:</strong> {modality.label}</p>
-          <p><strong>Estratégia de margem:</strong> {modality.marginStrategy}</p>
-          <p><strong>Maior aderência:</strong> {selectedOffer.strongestFit} — {selectedOffer.openingOffer}</p>
-          <p><strong>Cross-sell:</strong> {selectedOffer.crossSell}</p>
-          <p>
-            <strong>Portal:</strong> {selected.portal.name}
-            {selected.portal.identified && ` (confiança ${selected.portal.confidence.toLowerCase()})`}
-            {selected.portal.note && ` — ${selected.portal.note}`}
+      {dados && !dados.carregada && (
+        <section className="card card-bottom-space">
+          <h2>Base ainda não carregada</h2>
+          <p className="muted">
+            {dados.podeImportar
+              ? "Carregue a planilha oficial na seção abaixo para a base do Radar entrar no banco."
+              : "A base do Radar ainda não foi carregada pelo administrador."}
           </p>
-          <p><strong>Próxima ação de lista:</strong> {selectedOffer.nextListAction}</p>
-          <p className="muted">Lista não é autorização de contato: nenhuma abordagem sem palavra expressa de Marlon.</p>
-          <p className="row-actions">
-            <Link className="btn" href={`/rfq?conta=${encodeURIComponent(selected.name)}`}>Registrar RFQ manual</Link>
-            <Link className="btn" href={`/pipeline?conta=${encodeURIComponent(selected.name)}`}>Criar oportunidade</Link>
-            <ShareAccountButton key={selected.id} campos={accountCardFields(selected, selectedOffer)} />
-          </p>
-          <h3>Contatos (nome · cargo · papel no ciclo de compra)</h3>
-          {selectedContacts.length === 0 ? (
-            <p className="muted">Sem contato nomeado vinculado nesta conta.</p>
-          ) : (
-            <div className="table-scroll"><table>
-              <thead><tr><th>Nome</th><th>Cargo</th><th>Papel</th></tr></thead>
-              <tbody>
-                {selectedContacts.map((contact) => (
-                  <tr key={contact.id}>
-                    <td>{contact.name}</td>
-                    <td>{contact.role}</td>
-                    <td>{contact.buyingRole}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table></div>
-          )}
-        </article>
+        </section>
       )}
 
-      <section className="account-list" aria-label="Contas">
-        {filtered.map((account) => {
-          const offer = offerByAccount.get(account.id);
-          return (
-            <article className="card" key={account.id}>
-              <Link href={`/radar?${new URLSearchParams({ ...(params.q ? { q: params.q } : {}), ...(params.prioridade ? { prioridade: params.prioridade } : {}), ...(params.aderencia ? { aderencia: params.aderencia } : {}), ...(params.portal ? { portal: params.portal } : {}), conta: account.id }).toString()}`}>{account.name}</Link>
-              <span className="muted">
-                Prioridade {account.priority} · {account.segment} · maior aderência{" "}
-                {offer?.strongestFit ?? "—"} · portal {account.portal.name}
+      {dados?.podeImportar && <ImportarBaseSection aoConcluir={carregar} />}
+
+      {dados?.carregada && (
+        <>
+          <form className="filters" method="get" key={search.toString()}>
+            <label>
+              Buscar conta
+              <input name="q" defaultValue={params.q ?? ""} placeholder="Ex.: Equinor" />
+            </label>
+            <label>
+              Prioridade
+              <select name="prioridade" defaultValue={params.prioridade ?? ""}>
+                <option value="">Todas</option>
+                <option value="A">A</option>
+                <option value="B">B</option>
+                <option value="C">C</option>
+              </select>
+            </label>
+            <label>
+              Maior aderência
+              <select name="aderencia" defaultValue={params.aderencia ?? ""}>
+                <option value="">Todas</option>
+                <option value="Frictape">Frictape</option>
+                <option value="Frictape (condicional)">Frictape (condicional)</option>
+                <option value="Roxtec">Roxtec</option>
+                <option value="Dropsafe">Dropsafe</option>
+              </select>
+            </label>
+            <label>
+              Portal de RFQ
+              <select name="portal" defaultValue={params.portal ?? ""}>
+                <option value="">Todos</option>
+                <option value="identificado">Identificado</option>
+                <option value="nao-identificado">Não identificado publicamente</option>
+              </select>
+            </label>
+            <button className="btn primary" type="submit">Filtrar</button>
+            <Link className="btn" href="/radar">Limpar filtros</Link>
+          </form>
+
+          {selected && (
+            <article className="card card-bottom-space">
+              <span className="tag">
+                PRIORIDADE {selected.priority} · {selected.segment.toUpperCase()}
               </span>
-              <span className="muted">{offer?.openingOffer}</span>
+              <h2 className="title-tight">{selected.name}</h2>
+              <p className="muted">{selected.potential}</p>
+              <p><strong>Modalidade:</strong> {selected.modalidade.label}</p>
+              {selected.modalidade.estrategiaMargem && (
+                <p><strong>Estratégia de margem:</strong> {selected.modalidade.estrategiaMargem}</p>
+              )}
+              <p><strong>Maior aderência:</strong> {selected.strongestFit} — {selected.openingOffer}</p>
+              <p><strong>Cross-sell:</strong> {selected.crossSell}</p>
+              <p>
+                <strong>Portal:</strong> {selected.portal.name}
+                {selected.portal.identified && ` (confiança ${selected.portal.confidence.toLowerCase()})`}
+                {selected.portal.note && ` — ${selected.portal.note}`}
+              </p>
+              <p><strong>Próxima ação de lista:</strong> {selected.nextListAction}</p>
+              <p className="muted">Lista não é autorização de contato: nenhuma abordagem sem palavra expressa de Marlon.</p>
+              <p className="row-actions">
+                <Link className="btn" href={`/rfq?conta=${encodeURIComponent(selected.name)}`}>Registrar RFQ manual</Link>
+                <Link className="btn" href={`/pipeline?conta=${encodeURIComponent(selected.name)}`}>Criar oportunidade</Link>
+                <ShareAccountButton key={selected.id} contaId={selected.id} />
+              </p>
+              {dados.verContatos && (
+                <>
+                  <h3>Contatos (nome · cargo · papel no ciclo de compra)</h3>
+                  {!selected.contatos || selected.contatos.length === 0 ? (
+                    <p className="muted">Sem contato nomeado vinculado nesta conta.</p>
+                  ) : (
+                    <div className="table-scroll"><table>
+                      <thead><tr><th>Nome</th><th>Cargo</th><th>Papel</th></tr></thead>
+                      <tbody>
+                        {selected.contatos.map((contact) => (
+                          <tr key={`${contact.name}-${contact.role}`}>
+                            <td>{contact.name}</td>
+                            <td>{contact.role}</td>
+                            <td>{contact.buyingRole}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table></div>
+                  )}
+                </>
+              )}
             </article>
-          );
-        })}
-        {filtered.length === 0 && <p className="muted">Nenhuma conta com esses filtros.</p>}
-      </section>
+          )}
+
+          <section className="account-list" aria-label="Contas">
+            {dados.contas.map((account) => (
+              <article className="card" key={account.id}>
+                <Link href={`/radar?${new URLSearchParams({ ...(params.q ? { q: params.q } : {}), ...(params.prioridade ? { prioridade: params.prioridade } : {}), ...(params.aderencia ? { aderencia: params.aderencia } : {}), ...(params.portal ? { portal: params.portal } : {}), conta: account.id }).toString()}`}>{account.name}</Link>
+                <span className="muted">
+                  Prioridade {account.priority} · {account.segment} · maior aderência{" "}
+                  {account.strongestFit ?? "—"} · portal {account.portalName}
+                </span>
+                <span className="muted">{account.openingOffer}</span>
+              </article>
+            ))}
+            {dados.contas.length === 0 && <p className="muted">Nenhuma conta com esses filtros.</p>}
+          </section>
+
+          {dados.verContatos && dados.orfaos.length > 0 && (
+            <section className="card" aria-label="Contatos sem conta">
+              <h2>Contatos sem conta correspondente</h2>
+              <p className="muted">
+                Pendência de lista: o contato só se liga a uma conta numa
+                próxima importação da planilha, sem edição por esta tela.
+              </p>
+              <div className="table-scroll"><table>
+                <thead><tr><th>Nome</th><th>Cargo</th><th>Papel</th><th>Empresa na planilha</th></tr></thead>
+                <tbody>
+                  {dados.orfaos.map((contact) => (
+                    <tr key={`${contact.name}-${contact.empresaNome}`}>
+                      <td>{contact.name}</td>
+                      <td>{contact.role}</td>
+                      <td>{contact.buyingRole}</td>
+                      <td>{contact.empresaNome}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+            </section>
+          )}
+        </>
+      )}
     </main>
   );
 }

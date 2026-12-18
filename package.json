@@ -10,11 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "seed:import": "node scripts/import-seed.mjs",
-    "check": "npm run prepare-data && npm run typecheck && npm run lint && npm test && npx knip && npm run build",
+    "check": "npm run typecheck && npm run lint && npm test && npx knip && npm run build",
     "test:e2e": "playwright test",
-    "prepare-data": "node --no-warnings scripts/prepare-data.mjs local",
-    "predev": "npm run prepare-data",
-    "prebuild": "npm run prepare-data",
     "build:publicacao": "node scripts/build-publicacao.mjs",
     "db:migrations:apply": "wrangler d1 migrations apply DB --remote",
     "deploy": "npm run db:migrations:apply && wrangler deploy"
@@ -22,7 +19,8 @@
   "dependencies": {
     "next": "^16.5.2",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "read-excel-file": "^9.3.29"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

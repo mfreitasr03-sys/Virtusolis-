@@ -23,6 +23,8 @@ interface Portal {
 interface Contact {
   id: string;
   accountId: string | null;
+  /** Empresa como está na planilha; é o que liga o órfão numa próxima importação. */
+  empresaNome?: string;
   name: string;
   role: string;
   buyingRole: string;
