@@ -378,12 +378,25 @@ export default function RfqPage() {
   }
 
   async function share() {
-    if (exclusivity.blocked) {
-      setNotice("Exclusiva Frictape não vai para #cotacoes-rfq como caça: ela vive no Pipeline.");
-      return;
-    }
     if (!compartilharGuard.current.tryAcquire()) return;
     try {
+      // A análise da tela chega com atraso; compartilhar logo após digitar
+      // precisa da avaliação atual do servidor, senão o card sai sem os
+      // produtos e o clique repetido muda de assinatura e duplica.
+      const { status, corpo } = await pedirApi<NonNullable<typeof avaliacao>>(
+        "/api/rfq/avaliar",
+        "POST",
+        { conta: accountName, titulo: title, texto: text, exclusiva: exclusive },
+      );
+      if (status !== 200) {
+        setNotice(corpo.erro ?? AVISO_API_FORA);
+        return;
+      }
+      setAvaliacao(corpo);
+      if (corpo.exclusividade.blocked) {
+        setNotice("Exclusiva Frictape não vai para #cotacoes-rfq como caça: ela vive no Pipeline.");
+        return;
+      }
       const resultado = await compartilharCard(
         tentativaCompartilhar.current,
         "rfq",
@@ -394,10 +407,12 @@ export default function RfqPage() {
           referencia: processRef,
           prazo: deadline,
           exclusiva: exclusive,
-          produtos: exclusivity.productsToSave,
+          produtos: corpo.exclusividade.productsToSave,
         },
       );
       setNotice(resultado.aviso);
+    } catch {
+      setNotice(AVISO_API_FORA);
     } finally {
       compartilharGuard.current.release();
     }
