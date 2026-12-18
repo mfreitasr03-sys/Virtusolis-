@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { entrarComo, tokens } from "./tokens";
+import { entrarComo, importarBaseExemplo, tokens } from "./tokens";
 
 // RFQ e Pipeline consultam a API ao abrir: entra como administrador fictício.
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, request }) => {
+  await importarBaseExemplo(request);
   await entrarComo(page, tokens().admin);
 });
 

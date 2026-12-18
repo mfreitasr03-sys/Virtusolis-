@@ -29,6 +29,24 @@ function bancoLocal() {
   banco.exec(readFileSync("migrations/0002_rfqs_pipeline.sql", "utf8"));
   banco.exec(readFileSync("migrations/0003_workspace.sql", "utf8"));
   banco.exec(readFileSync("migrations/0004_backup.sql", "utf8"));
+  banco.exec(readFileSync("migrations/0005_radar.sql", "utf8"));
+  // Conta fictícia ativa para o card do Radar, que agora leva só o id e
+  // é montado pelo servidor a partir do banco.
+  banco.prepare(
+    "INSERT INTO radar_contas (id, nome, prioridade, ativo, dados, versao, atualizado_em) VALUES (?, ?, 'A', 1, ?, 1, ?)",
+  ).run("conta-exemplo", "Conta Exemplo", JSON.stringify({
+    id: "conta-exemplo", name: "Conta Exemplo", priority: "A",
+    segment: "Operadoras", potential: "FPSO", helideck: null, coreFit: "nucleo",
+    portal: { name: "Portal Exemplo", identified: true, confidence: "Alta", note: null },
+  }), "2026-12-17T12:00:00.000Z");
+  banco.prepare(
+    "INSERT INTO radar_ofertas (conta_id, ativo, dados, versao, atualizado_em) VALUES (?, 1, ?, 1, ?)",
+  ).run("conta-exemplo", JSON.stringify({
+    accountId: "conta-exemplo", strongestFit: "Frictape",
+    openingOffer: "Rede de exemplo", crossSell: "Wolf Safety",
+    buyerContact: "Comprador Exemplo", specifierContact: "Especificador Exemplo",
+    nextListAction: "Confirmar canal",
+  }), "2026-12-17T12:00:00.000Z");
   return {
     banco,
     prepare(sql: string) {
@@ -160,11 +178,7 @@ describe("Workspace compartilhado no banco", () => {
     });
   }
 
-  const camposRadar = {
-    nome: "Conta Exemplo", prioridade: "A", segmento: "Operadoras",
-    maiorAderencia: "Frictape", ofertaAbertura: "Rede de exemplo",
-    crossSell: "Wolf Safety", portal: "Portal Exemplo", proximaAcao: "Confirmar canal",
-  };
+  const camposRadar = { contaId: "conta-exemplo" };
   const camposRfq = {
     conta: "PRIO", titulo: "Iluminação", referencia: "123", prazo: "04/01/2027",
     exclusiva: false, produtos: ["Wolf Safety"],

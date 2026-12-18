@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { cadastrarEquipe, entrarComo, limparWorkspace, tokens } from "./tokens";
+import { cadastrarEquipe, entrarComo, importarBaseExemplo, limparWorkspace, tokens } from "./tokens";
 
 /** Marcadores na ordem em que a tela mostra as mensagens. */
 async function marcadoresTela(page: Page, prefixo: string): Promise<string[]> {
@@ -61,6 +61,7 @@ const WIDTHS = [1280, 390];
 test.beforeEach(async ({ request }) => {
   await cadastrarEquipe(request);
   await limparWorkspace(request);
+  await importarBaseExemplo(request);
 });
 
 for (const width of WIDTHS) {

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { cadastrarEquipe, entrarComo, limparItens, limparWorkspace, tokens } from "./tokens";
+import { cadastrarEquipe, entrarComo, importarBaseExemplo, limparItens, limparWorkspace, tokens } from "./tokens";
 
 // RFQs e Pipeline moram no banco: entra como administrador fictício e cada
 // teste começa com as listas vazias.
@@ -7,6 +7,7 @@ test.beforeEach(async ({ page, request }) => {
   await cadastrarEquipe(request);
   await limparItens(request);
   await limparWorkspace(request);
+  await importarBaseExemplo(request);
   await entrarComo(page, tokens().admin);
 });
 

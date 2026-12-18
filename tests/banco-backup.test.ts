@@ -35,10 +35,25 @@ type Corpo = Record<string, never>;
 function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
   const banco = new DatabaseSync(":memory:");
   for (const migration of [
-    "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace", "0004_backup",
+    "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace", "0004_backup", "0005_radar",
   ]) {
     banco.exec(readFileSync(`migrations/${migration}.sql`, "utf8"));
   }
+  banco.prepare(
+    "INSERT INTO radar_contas (id, nome, prioridade, ativo, dados, versao, atualizado_em) VALUES (?, ?, 'A', 1, ?, 1, ?)",
+  ).run("conta-exemplo", "Conta Exemplo", JSON.stringify({
+    id: "conta-exemplo", name: "Conta Exemplo", priority: "A",
+    segment: "FPSO", potential: "FPSO", helideck: null, coreFit: "nucleo",
+    portal: { name: "Portal Exemplo", identified: true, confidence: "Alta", note: null },
+  }), "2026-12-17T12:00:00.000Z");
+  banco.prepare(
+    "INSERT INTO radar_ofertas (conta_id, ativo, dados, versao, atualizado_em) VALUES (?, 1, ?, 1, ?)",
+  ).run("conta-exemplo", JSON.stringify({
+    accountId: "conta-exemplo", strongestFit: "Frictape",
+    openingOffer: "Frictape", crossSell: "Roxtec",
+    buyerContact: "Comprador Exemplo", specifierContact: "Especificador Exemplo",
+    nextListAction: "Validar",
+  }), "2026-12-17T12:00:00.000Z");
   const controle = { falharBatch: false };
   // O D1 recusa SELECT composto com mais de 5 termos ("too many terms in
   // compound SELECT"); o SQLite puro aceita centenas. Sem impor o mesmo
@@ -283,11 +298,7 @@ describe("Backup compartilhado no banco", () => {
       corpo: {
         chaveEnvio: randomUUID(), canal: "#bd-operadoras", tipo: "card",
         origem: "radar",
-        campos: {
-          nome: "Conta Exemplo", prioridade: "A", segmento: "FPSO",
-          maiorAderencia: "Frictape", ofertaAbertura: "Frictape",
-          crossSell: "Roxtec", portal: "Portal Exemplo", proximaAcao: "Validar",
-        },
+        campos: { contaId: "conta-exemplo" },
       },
     });
     expect(card.status).toBe(201);

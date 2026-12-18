@@ -3,14 +3,14 @@
 import { useRef, useState } from "react";
 import { compartilharCard } from "./apiItens";
 import { createSubmitGuard } from "./submitGuard";
-import type { AccountCardFields } from "../domain/radarCard";
 
 /**
- * Botão do detalhe da conta: recebe só os campos fechados do card, grava
- * no banco e confirma apenas depois da resposta do servidor. A chave por
- * conta no pai apaga a confirmação ao trocar de conta.
+ * Botão do detalhe da conta: manda só o identificador da conta; o
+ * servidor monta o card com o dado atual do banco e recusa conta
+ * inativa ou inexistente. Confirma apenas depois da resposta do
+ * servidor. A chave por conta no pai apaga a confirmação ao trocar.
  */
-export function ShareAccountButton({ campos }: { campos: AccountCardFields }) {
+export function ShareAccountButton({ contaId }: { contaId: string }) {
   const submitGuard = useRef(createSubmitGuard());
   const tentativa = useRef({ chave: crypto.randomUUID() });
   const [notice, setNotice] = useState("");
@@ -22,7 +22,7 @@ export function ShareAccountButton({ campos }: { campos: AccountCardFields }) {
         tentativa.current,
         "radar",
         "#bd-operadoras",
-        { ...campos },
+        { contaId },
       );
       setNotice(resultado.aviso);
     } finally {
