@@ -1,0 +1,816 @@
+import { generateKeyPairSync, createSign, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../worker/index";
+import {
+  exportarBackupCompartilhado,
+  lerArquivoBackup,
+  partirArquivo,
+  prepararRestauracao,
+  confirmarRestauracao,
+  type ArquivoBackup,
+} from "../src/components/backupCompartilhado";
+
+/**
+ * Backup compartilhado com D1 local de verdade (SQLite com as mesmas
+ * migrations) e tokens fictícios. Nomes e e-mails são fictícios.
+ */
+
+const EQUIPE = "equipe-exemplo.cloudflareaccess.com";
+const AUD = "aud-exemplo";
+
+function gerarChave() {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = publicKey.export({ format: "jwk" }) as { n: string; e: string };
+  return {
+    kid: "chave-teste",
+    privateKey,
+    publica: { kid: "chave-teste", kty: "RSA", n: jwk.n, e: jwk.e },
+  };
+}
+
+type Corpo = Record<string, never>;
+
+function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
+  const banco = new DatabaseSync(":memory:");
+  for (const migration of [
+    "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace", "0004_backup",
+  ]) {
+    banco.exec(readFileSync(`migrations/${migration}.sql`, "utf8"));
+  }
+  const controle = { falharBatch: false };
+  // O D1 recusa SELECT composto com mais de 5 termos ("too many terms in
+  // compound SELECT"); o SQLite puro aceita centenas. Sem impor o mesmo
+  // limite aqui, uma consulta que o D1 recusa passaria no teste e só
+  // falharia no navegador/CI. Conta os UNION de cada nível de parênteses.
+  function conferirLimiteComposto(sql: string) {
+    const pilha = [0];
+    for (const trecho of sql.split(/(\(|\)|\bUNION\b)/i)) {
+      if (trecho === "(") pilha.push(0);
+      else if (trecho === ")") {
+        if ((pilha.pop() ?? 0) > 4) throw new Error("too many terms in compound SELECT");
+      } else if (/^union$/i.test(trecho)) {
+        pilha[pilha.length - 1] += 1;
+      }
+    }
+    if (pilha.some((unioes) => unioes > 4)) {
+      throw new Error("too many terms in compound SELECT");
+    }
+  }
+  const db = {
+    banco,
+    prepare(sql: string) {
+      conferirLimiteComposto(sql);
+      const comando = banco.prepare(sql);
+      let valores: unknown[] = [];
+      const stmt = {
+        bind(...novos: unknown[]) {
+          valores = novos;
+          return stmt;
+        },
+        async first<T>() {
+          return (comando.get(...(valores as never[])) as T) ?? null;
+        },
+        async all<T>() {
+          return { results: comando.all(...(valores as never[])) as T[] };
+        },
+        async run() {
+          const resultado = comando.run(...(valores as never[]));
+          return {
+            meta: {
+              changes: Number(resultado.changes),
+              rows_written: Number(resultado.changes),
+            },
+          };
+        },
+        executar() {
+          const resultado = comando.run(...(valores as never[]));
+          return {
+            meta: {
+              changes: Number(resultado.changes),
+              rows_written: Number(resultado.changes),
+            },
+          };
+        },
+      };
+      return stmt;
+    },
+    async batch(statements: { executar: () => { meta: { changes: number } } }[]) {
+      banco.exec("BEGIN");
+      try {
+        const resultados = [];
+        for (const [indice, stmt] of statements.entries()) {
+          resultados.push(stmt.executar());
+          if (controle.falharBatch && indice === 1) {
+            throw new Error("falha simulada no meio do batch");
+          }
+        }
+        banco.exec("COMMIT");
+        return resultados;
+      } catch (problema) {
+        banco.exec("ROLLBACK");
+        throw problema;
+      }
+    },
+  };
+  const env = {
+    DB: db,
+    ACCESS_TEAM_DOMAIN: EQUIPE,
+    ACCESS_AUD: AUD,
+    PRIMEIRO_ADMIN_EMAIL: "admin@exemplo.test",
+    ACCESS_CERTS_URL: `http://127.0.0.1:3101/certs?caso=${randomUUID()}`,
+  };
+
+  function token(email: string): string {
+    const agora = Math.floor(Date.now() / 1000);
+    const codificar = (valor: unknown) =>
+      Buffer.from(JSON.stringify(valor)).toString("base64url");
+    const corpo = `${codificar({ alg: "RS256", kid: chave.kid, typ: "JWT" })}.${codificar({
+      iss: `https://${EQUIPE}`, aud: AUD, exp: agora + 3600, iat: agora, email,
+    })}`;
+    return `${corpo}.${createSign("RSA-SHA256").update(corpo).sign(chave.privateKey).toString("base64url")}`;
+  }
+
+  async function pedir(
+    caminho: string,
+    opcoes: { metodo?: string; email?: string; corpo?: unknown } = {},
+  ) {
+    const request = new Request(`https://sistema.exemplo.test${caminho}`, {
+      method: opcoes.metodo ?? "GET",
+      headers: {
+        ...(opcoes.email ? { "cf-access-jwt-assertion": token(opcoes.email) } : {}),
+        ...(opcoes.corpo !== undefined
+          ? { "content-type": "application/json", origin: "https://sistema.exemplo.test" }
+          : {}),
+      },
+      body: opcoes.corpo !== undefined ? JSON.stringify(opcoes.corpo) : undefined,
+    });
+    const resposta = await worker.fetch(request, env as never);
+    return { status: resposta.status, corpo: (await resposta.json()) as Corpo };
+  }
+
+  /** Adaptador para o módulo cliente, como o navegador chamaria. */
+  function pedirCliente(email = "admin@exemplo.test") {
+    return async (caminho: string, metodo = "GET", corpo?: Record<string, unknown>) => {
+      const resposta = await pedir(caminho, { metodo, email, corpo });
+      return { status: resposta.status, corpo: resposta.corpo };
+    };
+  }
+
+  async function prepararEquipe() {
+    await pedir("/api/eu", { email: "admin@exemplo.test" });
+    for (const [nome, email, papel] of [
+      ["Diretora Exemplo", "diretora@exemplo.test", "diretora"],
+      ["Comercial Exemplo", "comercial@exemplo.test", "comercial"],
+    ] as const) {
+      const resposta = await pedir("/api/pessoas", {
+        metodo: "POST", email: "admin@exemplo.test",
+        corpo: { nome, email, papel },
+      });
+      expect(resposta.status).toBe(201);
+    }
+  }
+
+  return { banco, controle, env, pedir, pedirCliente, prepararEquipe };
+}
+
+type Ambiente = ReturnType<typeof criarAmbiente>;
+
+function arquivoManual(parcial: Partial<ArquivoBackup["dados"]>): ArquivoBackup {
+  return {
+    sistema: "virtusolis-ai-hub",
+    versao: 2,
+    exportadoEm: "2026-12-17T12:00:00.000Z",
+    dados: { rfqs: [], oportunidades: [], workspace: [], autores: [], ...parcial },
+  };
+}
+
+const AUTORIA = {
+  versao: 1,
+  criadoPor: "autor-ausente",
+  criadoEm: "2026-12-01T10:00:00.000Z",
+  atualizadoPor: "autor-ausente",
+  atualizadoEm: "2026-12-01T10:00:00.000Z",
+  apagadoPor: null,
+  apagadoEm: null,
+  restauradoPor: null,
+  restauradoEm: null,
+};
+
+function mensagemManual(id: string, seq: number, texto = "Mensagem do arquivo") {
+  return {
+    id, seq, canal: "#geral-virtusolis", tipo: "mensagem", origem: null,
+    titulo: "", texto, ...AUTORIA,
+  };
+}
+
+async function restaurarArquivo(ambiente: Ambiente, arquivo: ArquivoBackup) {
+  const preparada = await prepararRestauracao(
+    arquivo, () => {}, ambiente.pedirCliente(),
+  );
+  if ("aviso" in preparada) throw new Error(preparada.aviso);
+  return preparada;
+}
+
+describe("Backup compartilhado no banco", () => {
+  let chave: ReturnType<typeof gerarChave>;
+  let ambiente: Ambiente;
+
+  beforeEach(async () => {
+    chave = gerarChave();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ keys: [chave.publica] }), { status: 200 })),
+    );
+    ambiente = criarAmbiente(chave);
+    await ambiente.prepararEquipe();
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function criarDados() {
+    const textoGrande = `Wolf Safety iluminação ${"áéíóú <>&\"' ".repeat(8000)}`;
+    const rfq = await ambiente.pedir("/api/rfqs", {
+      metodo: "POST", email: "comercial@exemplo.test",
+      corpo: {
+        chaveEnvio: randomUUID(), conta: "PRIO", titulo: "Iluminação área classificada",
+        referencia: "7004707427", prazo: "2027-01-04", texto: textoGrande,
+        exclusiva: false,
+      },
+    });
+    expect(rfq.status).toBe(201);
+    const rfqId = (rfq.corpo.item as Corpo).id as string;
+    const editada = await ambiente.pedir(`/api/rfqs/${rfqId}`, {
+      metodo: "PATCH", email: "admin@exemplo.test",
+      corpo: {
+        conta: "PRIO", titulo: "Iluminação área classificada (revisada)",
+        referencia: "7004707427", prazo: "2027-01-04", texto: textoGrande,
+        exclusiva: false, versao: 1,
+      },
+    });
+    expect(editada.status).toBe(200);
+
+    const oportunidade = await ambiente.pedir("/api/oportunidades", {
+      metodo: "POST", email: "comercial@exemplo.test",
+      corpo: {
+        chaveEnvio: randomUUID(), conta: "MODEC", titulo: "Frictape helideck",
+        estagio: "proposta", valorBrl: 123456.78, probabilidade: 0.4,
+        exclusivaFrictape: true, proximaAcao: "Enviar proposta", followUpDate: "2027-01-10",
+      },
+    });
+    expect(oportunidade.status).toBe(201);
+
+    for (const texto of ["Primeira mensagem", "Mensagem que será apagada", "Última mensagem"]) {
+      const msg = await ambiente.pedir("/api/workspace", {
+        metodo: "POST", email: "comercial@exemplo.test",
+        corpo: {
+          chaveEnvio: randomUUID(), canal: "#geral-virtusolis",
+          tipo: "mensagem", texto,
+        },
+      });
+      expect(msg.status).toBe(201);
+      if (texto.includes("apagada")) {
+        const apagada = await ambiente.pedir(
+          `/api/workspace/${(msg.corpo.item as Corpo).id}`,
+          { metodo: "DELETE", email: "admin@exemplo.test", corpo: { versao: 1 } },
+        );
+        expect(apagada.status).toBe(200);
+      }
+    }
+    const card = await ambiente.pedir("/api/workspace", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: {
+        chaveEnvio: randomUUID(), canal: "#bd-operadoras", tipo: "card",
+        origem: "radar",
+        campos: {
+          nome: "Conta Exemplo", prioridade: "A", segmento: "FPSO",
+          maiorAderencia: "Frictape", ofertaAbertura: "Frictape",
+          crossSell: "Roxtec", portal: "Portal Exemplo", proximaAcao: "Validar",
+        },
+      },
+    });
+    expect(card.status).toBe(201);
+    return { textoGrande };
+  }
+
+  it("exporta, zera o banco, restaura e compara item por item", async () => {
+    const { textoGrande } = await criarDados();
+    const exportado = await exportarBackupCompartilhado(ambiente.pedirCliente());
+    if (!exportado.ok) throw new Error(exportado.aviso);
+    const arquivo = exportado.arquivo;
+    expect(arquivo.dados.rfqs).toHaveLength(1);
+    expect(arquivo.dados.rfqs[0].texto).toBe(textoGrande);
+    expect(arquivo.dados.rfqs[0].versao).toBe(2);
+    expect(arquivo.dados.oportunidades).toHaveLength(1);
+    expect(arquivo.dados.workspace).toHaveLength(4);
+    expect(arquivo.dados.workspace.some((item) => item.apagadoEm)).toBe(true);
+    // Sem e-mails, papéis, lista de pessoas nem chave de envio no arquivo.
+    const textoArquivo = JSON.stringify(arquivo);
+    expect(textoArquivo).not.toContain("@exemplo.test");
+    expect(textoArquivo).not.toContain("papel");
+    expect(textoArquivo).not.toContain("chave");
+    expect(arquivo.dados.autores.map((a) => a.nome).sort()).toEqual([
+      "Comercial Exemplo", "admin",
+    ]);
+    // Exportar não grava nada.
+    const staging = ambiente.banco
+      .prepare("SELECT COUNT(*) AS total FROM backup_restauracao")
+      .get() as { total: number };
+    expect(staging.total).toBe(0);
+
+    // Banco zerado: só o administrador nasce de novo, com outro id.
+    const novo = criarAmbiente(chave);
+    await novo.pedir("/api/eu", { email: "admin@exemplo.test" });
+    const preparada = await restaurarArquivo(novo, arquivo);
+    expect(preparada.conferencia.invalidos).toBe(0);
+    expect(preparada.conferencia.totais.rfqs.novos).toBe(1);
+    expect(preparada.conferencia.totais.workspace.novos).toBe(4);
+    const confirmada = await confirmarRestauracao(
+      preparada.restauracaoId, false, novo.pedirCliente(),
+    );
+    expect(confirmada.ok).toBe(true);
+
+    const reexportado = await exportarBackupCompartilhado(novo.pedirCliente());
+    if (!reexportado.ok) throw new Error(reexportado.aviso);
+    const semMarca = (itens: Record<string, unknown>[], conferirMarca = false) =>
+      itens.map((item) => {
+        if (conferirMarca) {
+          expect(item.restauradoPor).toBeTruthy();
+          expect(item.restauradoEm).toBeTruthy();
+        }
+        const resto = { ...item };
+        delete resto.restauradoPor;
+        delete resto.restauradoEm;
+        return resto;
+      });
+    expect(semMarca(reexportado.arquivo.dados.rfqs, true)).toEqual(
+      semMarca(arquivo.dados.rfqs),
+    );
+    expect(semMarca(reexportado.arquivo.dados.oportunidades, true)).toEqual(
+      semMarca(arquivo.dados.oportunidades),
+    );
+    expect(semMarca(reexportado.arquivo.dados.workspace, true)).toEqual(
+      semMarca(arquivo.dados.workspace),
+    );
+    // Autores originais voltam pelo nome, sem virar pessoa nem acesso.
+    const pessoas = await novo.pedir("/api/pessoas", { email: "admin@exemplo.test" });
+    expect((pessoas.corpo.pessoas as unknown[])).toHaveLength(1);
+    const canal = await novo.pedir(
+      "/api/workspace?canal=%23geral-virtusolis",
+      { email: "admin@exemplo.test" },
+    );
+    const itens = canal.corpo.itens as Corpo[];
+    expect(itens.map((i) => i.texto)).toEqual(["Última mensagem", "Primeira mensagem"]);
+    expect(itens[0].criadoPorNome).toBe("Comercial Exemplo");
+    expect(itens[0].restauradoPorNome).toBe("admin");
+    expect(itens[0].restauradoEm).toBeTruthy();
+    const semCadastro = await novo.pedir("/api/eu", { email: "comercial@exemplo.test" });
+    expect(semCadastro.corpo.estado).toBe("sem-cadastro");
+    // Chave reservada gravada; envio normal não pode usá-la.
+    const chaves = novo.banco
+      .prepare("SELECT chave_envio FROM workspace_itens")
+      .all() as { chave_envio: string }[];
+    expect(chaves.every((c) => c.chave_envio.startsWith("backup-restaurado:"))).toBe(true);
+    const forjado = await novo.pedir("/api/workspace", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: {
+        chaveEnvio: chaves[0].chave_envio, canal: "#geral-virtusolis",
+        tipo: "mensagem", texto: "tentativa",
+      },
+    });
+    expect(forjado.status).toBe(400);
+  });
+
+  it("só administrador exporta e restaura, direto na API", async () => {
+    for (const email of ["diretora@exemplo.test", "comercial@exemplo.test"]) {
+      expect((await ambiente.pedir("/api/backup/marca", { email })).status).toBe(403);
+      expect((await ambiente.pedir("/api/backup/exportar?tipo=rfqs", { email })).status).toBe(403);
+      expect((await ambiente.pedir("/api/backup/restaurar/iniciar", {
+        metodo: "POST", email, corpo: { versao: 2, totalPartes: 1 },
+      })).status).toBe(403);
+    }
+  });
+
+  it("arquivo antigo e versão desconhecida são recusados com aviso claro", async () => {
+    const antigo = lerArquivoBackup(JSON.stringify({
+      sistema: "virtusolis-ai-hub", versao: 1, dados: { "workspace-messages": [] },
+    }));
+    expect("aviso" in antigo && antigo.aviso).toContain("arquivo antigo do navegador");
+    const desconhecida = lerArquivoBackup(JSON.stringify({
+      sistema: "virtusolis-ai-hub", versao: 99, dados: {},
+    }));
+    expect("aviso" in desconhecida && desconhecida.aviso).toContain("desconhecida");
+    const viaApi = await ambiente.pedir("/api/backup/restaurar/iniciar", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { versao: 1, totalPartes: 1 },
+    });
+    expect(viaApi.status).toBe(400);
+    expect(String(viaApi.corpo.erro)).toContain("arquivo antigo do navegador");
+  });
+
+  it("seq ocupado entra no fim e é contado; seq gigante bloqueia tudo", async () => {
+    const existente = await ambiente.pedir("/api/workspace", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: {
+        chaveEnvio: randomUUID(), canal: "#geral-virtusolis",
+        tipo: "mensagem", texto: "Já estava aqui",
+      },
+    });
+    const seqExistente = (existente.corpo.item as Corpo).seq as number;
+    const arquivo = arquivoManual({
+      workspace: [mensagemManual("msg-arquivo", seqExistente)],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    expect(preparada.conferencia.seqRemanejados).toBe(1);
+    const confirmada = await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    );
+    expect(confirmada.ok).toBe(true);
+    expect(confirmada.aviso).toContain("fim do canal");
+    const canal = await ambiente.pedir(
+      "/api/workspace?canal=%23geral-virtusolis", { email: "admin@exemplo.test" },
+    );
+    expect((canal.corpo.itens as Corpo[]).map((i) => i.texto)).toEqual([
+      "Mensagem do arquivo", "Já estava aqui",
+    ]);
+
+    const gigante = arquivoManual({
+      workspace: [mensagemManual("msg-gigante", 999_999_999)],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const preparadaGigante = await restaurarArquivo(ambiente, gigante);
+    expect(preparadaGigante.conferencia.invalidos).toBe(1);
+    const confirmadaGigante = await confirmarRestauracao(
+      preparadaGigante.restauracaoId, false, ambiente.pedirCliente(),
+    );
+    expect(confirmadaGigante.ok).toBe(false);
+    const total = ambiente.banco
+      .prepare("SELECT COUNT(*) AS total FROM workspace_itens WHERE id = 'msg-gigante'")
+      .get() as { total: number };
+    expect(total.total).toBe(0);
+  });
+
+  it("regra de negócio diferente não bloqueia e mantém o valor do arquivo", async () => {
+    const arquivo = arquivoManual({
+      rfqs: [{
+        id: "rfq-exclusiva", conta: "MODEC", titulo: "Frictape helideck",
+        referencia: "", prazo: "", texto: "revestimento frictape do helideck",
+        exclusiva: true, produtos: ["Frictape"], ...AUTORIA,
+      }],
+      workspace: [{
+        id: "card-margem", seq: 10, canal: "#comex-importacao", tipo: "card",
+        origem: "translator", titulo: "Minuta fábrica: Wolf Safety",
+        texto: "Please quote. Margem de 30% já incluída.", ...AUTORIA,
+      }],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    expect(preparada.conferencia.invalidos).toBe(0);
+    expect(preparada.conferencia.totais.rfqs.regraDiferente).toBe(1);
+    expect(preparada.conferencia.totais.workspace.regraDiferente).toBe(1);
+    const confirmada = await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    );
+    expect(confirmada.ok).toBe(true);
+    const rfq = ambiente.banco
+      .prepare("SELECT exclusiva, produtos FROM rfqs WHERE id = 'rfq-exclusiva'")
+      .get() as { exclusiva: number; produtos: string };
+    expect(rfq.exclusiva).toBe(1);
+    expect(JSON.parse(rfq.produtos)).toEqual(["Frictape"]);
+  });
+
+  it("formato inválido bloqueia tudo: campo desconhecido, estágio, data e id repetido", async () => {
+    const arquivo = arquivoManual({
+      oportunidades: [{
+        id: "opp-1", conta: "PRIO", titulo: "Oportunidade", estagio: "inventado",
+        valorBrl: null, probabilidade: null, exclusivaFrictape: false,
+        proximaAcao: "", followUp: "", ...AUTORIA,
+      }, {
+        id: "opp-1", conta: "PRIO", titulo: "Repetida", estagio: "proposta",
+        valorBrl: null, probabilidade: null, exclusivaFrictape: false,
+        proximaAcao: "", followUp: "", campoExtra: "x", ...AUTORIA,
+        criadoEm: "não é data",
+      }],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    expect(preparada.conferencia.invalidos).toBeGreaterThanOrEqual(2);
+    const confirmada = await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    );
+    expect(confirmada.ok).toBe(false);
+    const total = ambiente.banco
+      .prepare("SELECT COUNT(*) AS total FROM oportunidades")
+      .get() as { total: number };
+    expect(total.total).toBe(0);
+  });
+
+  it("existente diferente é contado e não alterado; restaurar duas vezes não duplica", async () => {
+    const arquivo = arquivoManual({
+      workspace: [mensagemManual("msg-1", 5)],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const primeira = await restaurarArquivo(ambiente, arquivo);
+    expect((await confirmarRestauracao(
+      primeira.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(true);
+    // Repetir a confirmação após perder a resposta.
+    const repetida = await ambiente.pedir("/api/backup/restaurar/confirmar", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { restauracaoId: primeira.restauracaoId },
+    });
+    expect(repetida.status).toBe(200);
+    expect(repetida.corpo.jaConcluida).toBe(true);
+
+    const alterado = arquivoManual({
+      workspace: [mensagemManual("msg-1", 5, "Texto mudado à mão")],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const segunda = await restaurarArquivo(ambiente, alterado);
+    expect(segunda.conferencia.totais.workspace.diferentes).toBe(1);
+    expect(segunda.conferencia.totais.workspace.novos).toBe(0);
+    expect((await confirmarRestauracao(
+      segunda.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(true);
+    const linha = ambiente.banco
+      .prepare("SELECT texto FROM workspace_itens WHERE id = 'msg-1'")
+      .get() as { texto: string };
+    expect(linha.texto).toBe("Mensagem do arquivo");
+
+    const terceira = await restaurarArquivo(ambiente, arquivo);
+    expect(terceira.conferencia.totais.workspace.iguais).toBe(1);
+    expect((await confirmarRestauracao(
+      terceira.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(true);
+    const total = ambiente.banco
+      .prepare("SELECT COUNT(*) AS total FROM workspace_itens")
+      .get() as { total: number };
+    expect(total.total).toBe(1);
+  });
+
+  it("duas restaurações ao mesmo tempo: começar outra descarta a anterior", async () => {
+    const arquivo = arquivoManual({
+      workspace: [mensagemManual("msg-1", 5)],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const partes = partirArquivo(arquivo);
+    const iniciar = () => ambiente.pedir("/api/backup/restaurar/iniciar", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { versao: 2, totalPartes: partes.length },
+    });
+    const a = await iniciar();
+    const b = await iniciar();
+    const parteA = await ambiente.pedir("/api/backup/restaurar/partes", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { restauracaoId: a.corpo.restauracaoId, numero: 0, bloco: partes[0] },
+    });
+    expect(parteA.status).toBe(409);
+    const parteB = await ambiente.pedir("/api/backup/restaurar/partes", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { restauracaoId: b.corpo.restauracaoId, numero: 0, bloco: partes[0] },
+    });
+    expect(parteB.status).toBe(200);
+  });
+
+  it("restauração é ligada a quem começou: outro administrador não continua", async () => {
+    await ambiente.pedir("/api/pessoas", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { nome: "Admin Dois", email: "admin2@exemplo.test", papel: "administrador" },
+    });
+    const arquivo = arquivoManual({
+      workspace: [mensagemManual("msg-1", 5)],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    const confirmar = await ambiente.pedir("/api/backup/restaurar/confirmar", {
+      metodo: "POST", email: "admin2@exemplo.test",
+      corpo: { restauracaoId: preparada.restauracaoId },
+    });
+    expect(confirmar.status).toBe(409);
+    expect((await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(true);
+  });
+
+  it("cancelar no meio limpa a área temporária e não grava nada", async () => {
+    const arquivo = arquivoManual({
+      workspace: [mensagemManual("msg-1", 5)],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    const cancelada = await ambiente.pedir("/api/backup/restaurar/cancelar", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { restauracaoId: preparada.restauracaoId },
+    });
+    expect(cancelada.status).toBe(200);
+    const confirmar = await ambiente.pedir("/api/backup/restaurar/confirmar", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { restauracaoId: preparada.restauracaoId },
+    });
+    expect(confirmar.status).toBe(409);
+    const partes = ambiente.banco
+      .prepare("SELECT COUNT(*) AS total FROM backup_partes")
+      .get() as { total: number };
+    expect(partes.total).toBe(0);
+    const itens = ambiente.banco
+      .prepare("SELECT COUNT(*) AS total FROM workspace_itens")
+      .get() as { total: number };
+    expect(itens.total).toBe(0);
+  });
+
+  it("banco mudado entre conferência e confirmação pede nova conferência", async () => {
+    const arquivo = arquivoManual({
+      workspace: [mensagemManual("msg-1", 5)],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    await ambiente.pedir("/api/workspace", {
+      metodo: "POST", email: "comercial@exemplo.test",
+      corpo: {
+        chaveEnvio: randomUUID(), canal: "#geral-virtusolis",
+        tipo: "mensagem", texto: "Chegou no meio",
+      },
+    });
+    const confirmada = await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    );
+    expect(confirmada.ok).toBe(false);
+    expect(confirmada.aviso).toContain("banco mudou");
+    const reconferida = await ambiente.pedir("/api/backup/restaurar/conferir", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { restauracaoId: preparada.restauracaoId },
+    });
+    expect(reconferida.status).toBe(200);
+    expect((await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(true);
+  });
+
+  it("falha no meio da confirmação não grava nada e repetir funciona", async () => {
+    const arquivo = arquivoManual({
+      workspace: [mensagemManual("msg-1", 5), mensagemManual("msg-2", 6)],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    ambiente.controle.falharBatch = true;
+    const falhou = await ambiente.pedir("/api/backup/restaurar/confirmar", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { restauracaoId: preparada.restauracaoId },
+    });
+    expect(falhou.status).toBe(500);
+    const total = ambiente.banco
+      .prepare("SELECT COUNT(*) AS total FROM workspace_itens")
+      .get() as { total: number };
+    expect(total.total).toBe(0);
+    ambiente.controle.falharBatch = false;
+    expect((await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(true);
+  });
+
+  it("depois de restaurar: enviar, apagar e carregar anteriores funcionam", async () => {
+    const mensagens = Array.from({ length: 60 }, (_, i) =>
+      mensagemManual(`msg-${i + 1}`, i + 1, `Mensagem ${i + 1}`));
+    const arquivo = arquivoManual({
+      workspace: mensagens,
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    expect((await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(true);
+
+    const primeira = await ambiente.pedir(
+      "/api/workspace?canal=%23geral-virtusolis", { email: "admin@exemplo.test" },
+    );
+    expect((primeira.corpo.itens as unknown[])).toHaveLength(50);
+    expect(primeira.corpo.temMais).toBe(true);
+    const anteriores = await ambiente.pedir(
+      `/api/workspace?canal=%23geral-virtusolis&antes=${primeira.corpo.proximoCursor}`,
+      { email: "admin@exemplo.test" },
+    );
+    expect((anteriores.corpo.itens as Corpo[]).map((i) => i.texto)).toContain("Mensagem 1");
+
+    const nova = await ambiente.pedir("/api/workspace", {
+      metodo: "POST", email: "comercial@exemplo.test",
+      corpo: {
+        chaveEnvio: randomUUID(), canal: "#geral-virtusolis",
+        tipo: "mensagem", texto: "Depois da restauração",
+      },
+    });
+    expect(nova.status).toBe(201);
+    expect((nova.corpo.item as Corpo).seq).toBe(61);
+    const apagada = await ambiente.pedir("/api/workspace/msg-60", {
+      metodo: "DELETE", email: "admin@exemplo.test", corpo: { versao: 1 },
+    });
+    expect(apagada.status).toBe(200);
+  });
+
+  it("exportação refaz quando o banco muda e desiste após três tentativas", async () => {
+    let marca = 0;
+    const pedir = async (caminho: string) => {
+      if (caminho === "/api/backup/marca") {
+        marca += 1;
+        return { status: 200, corpo: { marca: { rfqs: [marca, marca] } } as unknown as Corpo };
+      }
+      return { status: 200, corpo: { itens: [], proximoCursor: null } as unknown as Corpo };
+    };
+    const resultado = await exportarBackupCompartilhado(pedir as never);
+    expect(resultado.ok).toBe(false);
+    if (!resultado.ok) expect(resultado.aviso).toContain("sistema está em uso");
+  });
+
+  it("estimativa acima de 60 mil linhas exige confirmação extra", async () => {
+    const mensagens = Array.from({ length: 16_000 }, (_, i) =>
+      mensagemManual(`msg-${i + 1}`, i + 1, `M${i + 1}`));
+    const arquivo = arquivoManual({
+      workspace: mensagens,
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    expect(preparada.conferencia.estimativaLinhasGravadas).toBeGreaterThan(60_000);
+    expect(preparada.conferencia.exigeConfirmacaoExtra).toBe(true);
+    const semExtra = await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    );
+    expect(semExtra.ok).toBe(false);
+    expect(semExtra.aviso).toContain("00:00 UTC");
+    const comExtra = await confirmarRestauracao(
+      preparada.restauracaoId, true, ambiente.pedirCliente(),
+    );
+    expect(comExtra.ok).toBe(true);
+  }, 60_000);
+
+  it("volume proposto: 500 RFQs, 2.000 Pipeline, 10.000 Workspace", async () => {
+    const inserir = ambiente.banco.prepare(
+      `INSERT INTO pessoas (id, email, nome, papel, ativo, criado_em, atualizado_em)
+       VALUES ('autor-volume', 'volume@exemplo.test', 'Autor Volume', 'comercial', 1,
+               '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`,
+    );
+    inserir.run();
+    const textoRfq = "Wolf Safety iluminação área classificada. ".repeat(50);
+    ambiente.banco.exec("BEGIN");
+    const stmtRfq = ambiente.banco.prepare(
+      `INSERT INTO rfqs (id, chave_envio, conta, titulo, referencia, prazo, texto,
+         exclusiva, produtos, versao, criado_por, criado_em, atualizado_por, atualizado_em)
+       VALUES (?, ?, 'PRIO', ?, 'REF', '2027-01-04', ?, 0, '["Wolf Safety"]', 1,
+               'autor-volume', '2026-12-01T00:00:00.000Z', 'autor-volume',
+               '2026-12-01T00:00:00.000Z')`,
+    );
+    for (let i = 1; i <= 500; i++) stmtRfq.run(`rfq-${i}`, `chave-rfq-${i}`, `RFQ ${i}`, textoRfq);
+    const stmtOpp = ambiente.banco.prepare(
+      `INSERT INTO oportunidades (id, chave_envio, conta, titulo, estagio, valor_brl,
+         probabilidade, exclusiva_frictape, proxima_acao, follow_up, versao,
+         criado_por, criado_em, atualizado_por, atualizado_em)
+       VALUES (?, ?, 'MODEC', ?, 'proposta', 1000, 0.5, 0, 'Acompanhar', '', 1,
+               'autor-volume', '2026-12-01T00:00:00.000Z', 'autor-volume',
+               '2026-12-01T00:00:00.000Z')`,
+    );
+    for (let i = 1; i <= 2_000; i++) stmtOpp.run(`opp-${i}`, `chave-opp-${i}`, `Oportunidade ${i}`);
+    const stmtWs = ambiente.banco.prepare(
+      `INSERT INTO workspace_itens (id, chave_envio, canal, tipo, origem, titulo, texto,
+         versao, criado_por, criado_em, atualizado_por, atualizado_em)
+       VALUES (?, ?, '#geral-virtusolis', 'mensagem', NULL, '', ?, 1,
+               'autor-volume', '2026-12-01T00:00:00.000Z', 'autor-volume',
+               '2026-12-01T00:00:00.000Z')`,
+    );
+    for (let i = 1; i <= 10_000; i++) stmtWs.run(`msg-${i}`, `chave-msg-${i}`, `Mensagem ${i}`);
+    ambiente.banco.exec("COMMIT");
+
+    const inicioExportacao = Date.now();
+    const exportado = await exportarBackupCompartilhado(ambiente.pedirCliente());
+    if (!exportado.ok) throw new Error(exportado.aviso);
+    const tempoExportacao = Date.now() - inicioExportacao;
+    const tamanhoArquivo = new TextEncoder()
+      .encode(JSON.stringify(exportado.arquivo, null, 2)).length;
+    expect(exportado.arquivo.dados.rfqs).toHaveLength(500);
+    expect(exportado.arquivo.dados.oportunidades).toHaveLength(2_000);
+    expect(exportado.arquivo.dados.workspace).toHaveLength(10_000);
+
+    const novo = criarAmbiente(chave);
+    await novo.pedir("/api/eu", { email: "admin@exemplo.test" });
+    const inicioRestauracao = Date.now();
+    const preparada = await restaurarArquivo(novo, exportado.arquivo);
+    expect(preparada.conferencia.invalidos).toBe(0);
+    const confirmacao = await novo.pedir("/api/backup/restaurar/confirmar", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { restauracaoId: preparada.restauracaoId },
+    });
+    const tempoRestauracao = Date.now() - inicioRestauracao;
+    expect(confirmacao.status).toBe(200);
+    const totais = novo.banco.prepare(
+      `SELECT (SELECT COUNT(*) FROM rfqs) AS rfqs,
+              (SELECT COUNT(*) FROM oportunidades) AS oportunidades,
+              (SELECT COUNT(*) FROM workspace_itens) AS workspace`,
+    ).get() as Record<string, number>;
+    expect(totais).toEqual({ rfqs: 500, oportunidades: 2_000, workspace: 10_000 });
+    console.info(
+      `volume backup: arquivo=${tamanhoArquivo} bytes ` +
+      `exportacao=${tempoExportacao}ms restauracao=${tempoRestauracao}ms ` +
+      `estimativaLinhas=${preparada.conferencia.estimativaLinhasGravadas} ` +
+      `linhasGravadasLocal=${confirmacao.corpo.linhasGravadas}`,
+    );
+  }, 120_000);
+});

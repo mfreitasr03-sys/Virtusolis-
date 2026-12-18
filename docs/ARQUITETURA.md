@@ -184,13 +184,15 @@ Bravante Offshore, 1 contato).
 ## 7. Módulos e fluxos principais
 
 1. **Dashboard** → KPIs reais, RFQ real 7004707427, contas A, atalhos.
-   Backup até a etapa (4) **só exporta** mensagens e cards antigos que
-   ainda estiverem neste navegador, em arquivo JSON (versão do formato,
-   data local no nome), sem restauração — nada mostraria esses dados
-   hoje — e sem apagar os dados antigos. RFQs, Pipeline e Workspace
-   atuais estão no banco e fora do arquivo até a etapa (4), e a tela diz
-   isso. Tipo ilegível fica fora e registrado no arquivo. Sem a base de
-   contas/contatos, sem envio e sem nuvem.
+   Backup compartilhado (etapa 4, só administrador) exporta RFQs com
+   texto completo, Pipeline e Workspace do banco em arquivo JSON
+   (versão 2 do formato, data local no nome), incluindo apagados,
+   autoria, datas e versões, sem e-mails, papéis ou lista de pessoas —
+   só id e nome de quem aparece como autor, editor ou quem apagou.
+   Restaurar só acrescenta pelo id, com conferência antes de gravar.
+   Mensagens e cards antigos deste navegador continuam só exportáveis
+   (arquivo versão 1, recusado na restauração compartilhada) e não são
+   apagados. Sem a base de contas/contatos e sem envio.
 2. **BD Radar** → busca/filtro → detalhe da conta → oferta, modalidade,
    margem, portal e contatos. Atalho Radar → Workspace **existe hoje**:
    card da conta em `#bd-operadoras` gravado no banco, sem contatos e
@@ -409,11 +411,51 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   ativo; `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` e esse e-mail são **secrets
   na Cloudflare**, nunca no repositório, e faltando algum a API nega tudo
   com aviso claro. `workers_dev` e prévias continuam desligados.
+- **Backup compartilhado (etapa 4, `migrations/0004_backup.sql`)**: só
+  administrador, conferido no servidor. Exportação sem cópia no banco:
+  lê em páginas por id, não grava nada e compara a marca (contagem e
+  soma de `versao` de cada tabela) no início e no fim; mudou, refaz até
+  três tentativas e depois avisa que o sistema está em uso, sem gerar
+  arquivo. O arquivo não leva e-mails, papéis, lista de pessoas nem
+  `chave_envio`; contém dados da empresa e a tela manda guardar em local
+  seguro. Restauração econômica: área temporária com uma linha por parte
+  (bloco JSON abaixo de 2 MB), uma restauração por vez ligada a quem
+  começou (cancelar, concluir ou começar outra limpa a anterior) e
+  confirmação com `INSERT ... SELECT` sobre `json_each` num único
+  `batch`, tudo ou nada, respeitando os limites do plano gratuito (50
+  consultas por pedido, 100 parâmetros por consulta, 2 MB por linha,
+  30 s por consulta, 10 ms de CPU por pedido e 100 mil linhas gravadas
+  por dia contando índices). A conferência mostra novos, iguais,
+  diferentes e inválidos por tipo e a estimativa de linhas gravadas;
+  acima de 60 mil, avisa que pode parar o sistema até 00:00 UTC e pede
+  confirmação extra. Só acrescenta pelo id: existente diferente é
+  contado e mostrado, nunca alterado. Formato, tamanho, estágio, data
+  ou id inválido e campo desconhecido bloqueiam tudo; diferença de
+  regra de negócio (exclusividade, produtos, trava de margem) não
+  bloqueia, mantém o valor do arquivo e é contada, porque um backup
+  antigo precisa continuar restaurável. Autor ausente não cria pessoa
+  nem atribui ao administrador: id e nome originais ficam em
+  `autores_backup`, só para exibir, sem aparecer em Pessoas, sem acesso
+  e sem papel. Mensagem/card usa o `seq` original se livre; ocupado ou
+  repetido, entra no fim do canal e é contado, com teto de `seq`
+  aceito para um valor gigante não travar o AUTOINCREMENT; a ordenação
+  do histórico não muda. Item restaurado ganha chave reservada
+  (`backup-restaurado:`, que o envio normal não pode usar) e marca de
+  quem restaurou e quando, visível na tela; o arquivo pode ter sido
+  alterado à mão, então a autoria dele não vale como prova. A
+  confirmação compara a marca de novo e repetir após perder a resposta
+  não duplica: informa que já foi concluída. Arquivo antigo do
+  navegador (versão 1) é recusado com aviso claro e a exportação antiga
+  continua. **D1 Time Travel é último recurso, fora do sistema**: no
+  plano gratuito guarda 7 dias e volta o banco inteiro sobrescrevendo o
+  atual; só quem tem acesso à conta Cloudflare faz, exportando o backup
+  antes se possível, porque tudo depois do ponto escolhido se perde.
+  Não é executado pelo sistema.
 - **Base real do Radar só entra depois da etapa (5)**: hoje os arquivos
   do Radar chegam a qualquer pessoa que passe pelo login, inclusive quem
   não pode ver contatos, então a trava da publicação (só base sintética,
   geração falha com base real presente) continua valendo até lá.
-  Backup e Radar seguem como hoje; RFQs, Pipeline e Workspace já estão
+  Radar segue como hoje; RFQs, Pipeline e Workspace já estão
   no banco (etapas 2 e 3, `migrations/0002_rfqs_pipeline.sql` e
   `migrations/0003_workspace.sql`), com chave de envio contra
   duplicidade em queda de conexão, versão contra edição simultânea onde
@@ -450,18 +492,18 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 - **Existe hoje**: Dashboard, BD Radar, RFQ Intelligence manual, Technical
   Translator, Pipeline, guia rápido do portfólio, Workspace e Dicas da
   tela; RFQs, Pipeline e Workspace compartilhados no D1 (etapas 2 e 3)
-  e backup até a etapa (4) só exportando dados antigos do navegador,
-  sem restauração;
+  e backup compartilhado da etapa (4) só para o administrador, com
+  exportação antiga do navegador mantida;
   base real só local e seed sintética no repositório; RFQ Petrobras
   7004707427 de fonte pública. Sistema inteiro gerado como site estático
   e configuração da Cloudflare pronta (Worker de arquivos estáticos +
   API `/api/*` de identidade, papéis, pessoas, RFQs, Pipeline e
-  Workspace no D1,
+  Workspace e backup no D1,
   endereços públicos desligados); nada publicado ainda.
 - **DEMO/assistivo**: análise determinística de RFQ e do guia. Pipeline
   nasce vazio, sem valor de exemplo tratado como real.
 - **Planejado, não existe**: IA embarcada e `LlmProvider`, `Clock`,
   `AuditLog`/log de auditoria, casos de uso em `src/modules`, playbooks
-  versionados, dados compartilhados de backup/Radar (etapas 4 e 5),
+  versionados, base do Radar pelo banco (etapa 5),
   Caçador de portal, envio real,
   abordagem de pessoas, deploy e cobrança.

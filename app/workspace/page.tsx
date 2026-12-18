@@ -481,6 +481,9 @@ export default function WorkspacePage() {
               <pre className="draft">{item.texto}</pre>
               <span className="muted">
                 compartilhado por {item.criadoPorNome} em {quando(item.criadoEm)}
+                {item.restauradoEm
+                  ? ` · restaurado de backup por ${item.restauradoPorNome ?? "administrador"} em ${quando(item.restauradoEm)}`
+                  : ""}
               </span>
               <div className="row-actions">{botoesApagar(item)}</div>
             </article>
@@ -489,6 +492,12 @@ export default function WorkspacePage() {
               <div>
                 <span className="who">{item.criadoPorNome}</span>{" "}
                 <span className="when">{quando(item.criadoEm)}</span>
+                {item.restauradoEm && (
+                  <span className="when">
+                    {" "}· restaurado de backup por {item.restauradoPorNome ?? "administrador"} em{" "}
+                    {quando(item.restauradoEm)}
+                  </span>
+                )}
               </div>
               <div style={{ whiteSpace: "pre-wrap" }}>{item.texto}</div>
               <div className="row-actions">{botoesApagar(item)}</div>

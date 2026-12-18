@@ -12,7 +12,7 @@ export interface LocalStorageLike {
 /**
  * Chaves de dado antigo no navegador. RFQs, Pipeline e Workspace moram no
  * banco; as chaves antigas ficam só para os dados já salvos neste
- * navegador não serem apagados e poderem ser exportados até a etapa (4).
+ * navegador não serem apagados e poderem ser exportados pelo backup antigo.
  */
 export const LOCAL_KEYS = {
   rfqs: "rfqs-manuais",
@@ -24,7 +24,7 @@ export const LOCAL_KEYS = {
 export type LocalDataKey = (typeof LOCAL_KEYS)[keyof typeof LOCAL_KEYS];
 
 /**
- * Tipos que o backup exporta até a etapa (4): só os dados antigos deste
+ * Tipos que o backup antigo exporta: só os dados antigos deste
  * navegador (mensagens e cards do Workspace de antes do banco).
  */
 export const BACKUP_DATA_TYPES = {

@@ -8,10 +8,10 @@ import {
 } from "./localStore";
 
 /**
- * Backup até a etapa (4): só exportar os dados antigos deste navegador
- * (mensagens e cards do Workspace de antes do banco), se existirem. Não há
- * restauração nesta etapa, porque nada mais mostraria esses dados; os
- * dados antigos não são apagados. Nada sai do sistema sozinho.
+ * Backup antigo do navegador: só exportar mensagens e cards do Workspace
+ * de antes do banco, se existirem. Esse arquivo (versão 1) não entra na
+ * restauração compartilhada da etapa (4), porque não tem ids, autoria e
+ * datas do banco; os dados antigos não são apagados.
  */
 const BACKUP_SYSTEM = "virtusolis-ai-hub";
 const BACKUP_VERSION = 1;

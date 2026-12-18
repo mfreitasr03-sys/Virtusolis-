@@ -15,6 +15,8 @@ export interface Autoria {
   atualizadoEm: string;
   apagadoPorNome: string | null;
   apagadoEm: string | null;
+  restauradoPorNome: string | null;
+  restauradoEm: string | null;
 }
 
 export interface RfqBanco extends Autoria {
@@ -94,7 +96,10 @@ export function quando(iso: string): string {
 }
 
 export function linhaAutoria(item: Autoria): string {
-  return `criado por ${item.criadoPorNome} em ${quando(item.criadoEm)} · alterado por ${item.atualizadoPorNome} em ${quando(item.atualizadoEm)}`;
+  const base = `criado por ${item.criadoPorNome} em ${quando(item.criadoEm)} · alterado por ${item.atualizadoPorNome} em ${quando(item.atualizadoEm)}`;
+  return item.restauradoEm
+    ? `${base} · restaurado de backup por ${item.restauradoPorNome ?? "administrador"} em ${quando(item.restauradoEm)}`
+    : base;
 }
 
 /** Data ISO (AAAA-MM-DD) no formato brasileiro; outro texto volta como veio. */
@@ -119,6 +124,8 @@ export interface WorkspaceBanco {
   atualizadoEm: string;
   apagadoPorNome: string | null;
   apagadoEm: string | null;
+  restauradoPorNome: string | null;
+  restauradoEm: string | null;
 }
 
 export interface ListaWorkspace {

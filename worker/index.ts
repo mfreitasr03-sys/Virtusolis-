@@ -12,7 +12,8 @@
  * E-mails e tokens nunca vão para log: este arquivo não registra nada.
  *
  * RFQs, Pipeline (etapa 2) e Workspace (etapa 3) moram no D1 e são da
- * equipe ativa inteira. Card automático é montado aqui a partir de tipo e
+ * equipe ativa inteira; backup compartilhado (etapa 4) é só do
+ * administrador. Card automático é montado aqui a partir de tipo e
  * lista fechada de campos, sem contato nem margem gravados.
  * Produtos e exclusividade são calculados aqui com as mesmas funções de
  * src/domain que a tela usa; autoria e datas vêm sempre do servidor.
@@ -25,9 +26,10 @@ import {
 import { PIPELINE_STAGES } from "../src/domain/types";
 import { UNCONFIRMED_ACCOUNT } from "../src/domain/pipelineLink";
 import { CHANNELS, montarCardWorkspace } from "../src/domain/workspace";
+import { hasMarginLeak } from "../src/domain/translator";
 
 interface D1Result {
-  meta: { changes: number };
+  meta: { changes: number; rows_written?: number };
 }
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
@@ -37,6 +39,7 @@ interface D1Statement {
 }
 interface D1 {
   prepare(sql: string): D1Statement;
+  batch(statements: D1Statement[]): Promise<D1Result[]>;
 }
 
 interface Env {
@@ -71,14 +74,15 @@ const PERMISSOES: Record<
     apagar: "tudo" | "proprio" | "nada";
     restaurar: boolean;
     gerenciarPessoas: boolean;
+    backup: boolean;
   }
 > = {
-  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true },
-  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false },
-  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false },
-  procurement: { verMargem: false, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false },
-  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false },
-  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false },
+  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true },
+  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false },
+  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false },
+  procurement: { verMargem: false, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false },
+  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false },
+  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false },
 };
 
 interface Pessoa {
@@ -464,6 +468,9 @@ interface LinhaItem {
   criado_nome: string | null;
   atualizado_nome: string | null;
   apagado_nome: string | null;
+  restaurado_por: string | null;
+  restaurado_em: string | null;
+  restaurado_nome: string | null;
   // RFQ
   referencia?: string;
   prazo?: string;
@@ -482,15 +489,22 @@ interface LinhaItem {
 const SELECT_ITEM = (tabela: TipoItem, comTexto: boolean) => `
   SELECT i.id, i.conta, i.titulo, i.versao,
     i.criado_por, i.criado_em, i.atualizado_por, i.atualizado_em,
-    i.apagado_por, i.apagado_em,
-    pc.nome AS criado_nome, pa.nome AS atualizado_nome, px.nome AS apagado_nome
+    i.apagado_por, i.apagado_em, i.restaurado_por, i.restaurado_em,
+    COALESCE(pc.nome, ac.nome) AS criado_nome,
+    COALESCE(pa.nome, aa.nome) AS atualizado_nome,
+    COALESCE(px.nome, ax.nome) AS apagado_nome,
+    pr.nome AS restaurado_nome
     ${tabela === "rfqs"
       ? `, i.referencia, i.prazo, i.exclusiva, i.produtos ${comTexto ? ", i.texto" : ""}`
       : ", i.estagio, i.valor_brl, i.probabilidade, i.exclusiva_frictape, i.proxima_acao, i.follow_up"}
   FROM ${tabela} i
   LEFT JOIN pessoas pc ON pc.id = i.criado_por
   LEFT JOIN pessoas pa ON pa.id = i.atualizado_por
-  LEFT JOIN pessoas px ON px.id = i.apagado_por`;
+  LEFT JOIN pessoas px ON px.id = i.apagado_por
+  LEFT JOIN pessoas pr ON pr.id = i.restaurado_por
+  LEFT JOIN autores_backup ac ON ac.id = i.criado_por
+  LEFT JOIN autores_backup aa ON aa.id = i.atualizado_por
+  LEFT JOIN autores_backup ax ON ax.id = i.apagado_por`;
 
 async function buscarItem(
   env: Env,
@@ -513,6 +527,8 @@ function autoria(linha: LinhaItem) {
     atualizadoEm: linha.atualizado_em,
     apagadoPorNome: linha.apagado_nome,
     apagadoEm: linha.apagado_em,
+    restauradoPorNome: linha.restaurado_nome,
+    restauradoEm: linha.restaurado_em,
   };
 }
 
@@ -699,7 +715,10 @@ function validarOportunidade(
 
 function chaveEnvio(corpo: Record<string, unknown>): string | null {
   const chave = corpo.chaveEnvio;
-  return typeof chave === "string" && chave.length >= 8 && chave.length <= 100
+  // "backup-restaurado:" é reservado para item vindo de restauração;
+  // envio normal não pode usar, para nunca colidir com item restaurado.
+  return typeof chave === "string" && chave.length >= 8 && chave.length <= 100 &&
+      !chave.startsWith("backup-restaurado:")
     ? chave
     : null;
 }
@@ -1085,17 +1104,27 @@ interface LinhaWorkspace {
   criado_nome: string | null;
   atualizado_nome: string | null;
   apagado_nome: string | null;
+  restaurado_por: string | null;
+  restaurado_em: string | null;
+  restaurado_nome: string | null;
 }
 
 const SELECT_WORKSPACE = `
   SELECT i.seq, i.id, i.canal, i.tipo, i.origem, i.titulo, i.texto, i.versao,
     i.criado_por, i.criado_em, i.atualizado_por, i.atualizado_em,
-    i.apagado_por, i.apagado_em,
-    pc.nome AS criado_nome, pa.nome AS atualizado_nome, px.nome AS apagado_nome
+    i.apagado_por, i.apagado_em, i.restaurado_por, i.restaurado_em,
+    COALESCE(pc.nome, ac.nome) AS criado_nome,
+    COALESCE(pa.nome, aa.nome) AS atualizado_nome,
+    COALESCE(px.nome, ax.nome) AS apagado_nome,
+    pr.nome AS restaurado_nome
   FROM workspace_itens i
   LEFT JOIN pessoas pc ON pc.id = i.criado_por
   LEFT JOIN pessoas pa ON pa.id = i.atualizado_por
-  LEFT JOIN pessoas px ON px.id = i.apagado_por`;
+  LEFT JOIN pessoas px ON px.id = i.apagado_por
+  LEFT JOIN pessoas pr ON pr.id = i.restaurado_por
+  LEFT JOIN autores_backup ac ON ac.id = i.criado_por
+  LEFT JOIN autores_backup aa ON aa.id = i.atualizado_por
+  LEFT JOIN autores_backup ax ON ax.id = i.apagado_por`;
 
 async function buscarWorkspace(env: Env, id: string): Promise<LinhaWorkspace | null> {
   return env.DB.prepare(`${SELECT_WORKSPACE} WHERE i.id = ?`)
@@ -1120,6 +1149,8 @@ function workspacePublico(linha: LinhaWorkspace) {
     atualizadoEm: linha.atualizado_em,
     apagadoPorNome: linha.apagado_nome,
     apagadoEm: linha.apagado_em,
+    restauradoPorNome: linha.restaurado_nome,
+    restauradoEm: linha.restaurado_em,
   };
 }
 
@@ -1444,6 +1475,903 @@ async function atenderWorkspace(
   return erro("Rota de API não encontrada.", 404);
 }
 
+// --- Backup dos dados compartilhados (etapa 4) -------------------------------
+//
+// Exportar e restaurar são só do administrador, conferido aqui. A
+// exportação lê em páginas por id e não grava nada: quem monta o arquivo
+// compara a marca (contagem e soma de versao de cada tabela) no início e
+// no fim e refaz se mudou, porque nada é apagado de verdade e toda
+// gravação muda a marca. O arquivo leva RFQs com texto completo, Pipeline
+// e Workspace, incluindo apagados, autoria, datas e versões; não leva
+// e-mails, papéis nem a lista de pessoas, só id e nome de quem aparece
+// como autor, editor ou quem apagou. chave_envio não vai no arquivo.
+//
+// Restaurar só acrescenta o que falta, pelo id: nunca sobrescreve nem
+// apaga o que está no banco. As partes ficam numa área temporária (uma
+// linha por parte, bloco JSON abaixo de 2 MB) e a confirmação grava com
+// INSERT ... SELECT sobre json_each em um único batch: tudo ou nada.
+// Item restaurado ganha chave reservada e marca de quem restaurou e
+// quando. O arquivo pode ter sido alterado à mão: a autoria dele é
+// exibida, mas não vale como prova.
+
+const BACKUP_VERSAO = 2;
+const LIMITE_CORPO_PARTE = 1_900_000;
+const LIMITE_BLOCO_BYTES = 2_000_000;
+const MAX_PARTES = 1_000;
+const MAX_ITENS_PARTE = 1_000;
+// Teto do seq aceito do arquivo: valor gigante travaria o AUTOINCREMENT
+// dos próximos itens do Workspace. 10 milhões de itens está muito além
+// do uso de 6 pessoas.
+const TETO_SEQ = 10_000_000;
+const LIMITE_ESTIMATIVA_AVISO = 60_000;
+const PRODUTOS_BACKUP = ["Frictape", "Roxtec", "Dropsafe", "Wolf Safety"];
+const ORIGENS_CARD = ["radar", "rfq", "translator", "dicas"];
+const CANAL_DA_ORIGEM: Record<string, string> = {
+  radar: "#bd-operadoras",
+  rfq: "#cotacoes-rfq",
+  translator: "#comex-importacao",
+};
+
+type TipoBackup = "rfqs" | "oportunidades" | "workspace" | "autores";
+const TIPOS_BACKUP: TipoBackup[] = ["rfqs", "oportunidades", "workspace", "autores"];
+
+interface MarcaBackup {
+  rfqs: [number, number];
+  oportunidades: [number, number];
+  workspace: [number, number];
+}
+
+async function marcaBackup(env: Env): Promise<MarcaBackup> {
+  const linha = await env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM rfqs) AS rfqs_total,
+       (SELECT COALESCE(SUM(versao), 0) FROM rfqs) AS rfqs_versao,
+       (SELECT COUNT(*) FROM oportunidades) AS oport_total,
+       (SELECT COALESCE(SUM(versao), 0) FROM oportunidades) AS oport_versao,
+       (SELECT COUNT(*) FROM workspace_itens) AS ws_total,
+       (SELECT COALESCE(SUM(versao), 0) FROM workspace_itens) AS ws_versao`,
+  )
+    .bind()
+    .first<Record<string, number>>();
+  const l = linha ?? {};
+  return {
+    rfqs: [l.rfqs_total ?? 0, l.rfqs_versao ?? 0],
+    oportunidades: [l.oport_total ?? 0, l.oport_versao ?? 0],
+    workspace: [l.ws_total ?? 0, l.ws_versao ?? 0],
+  };
+}
+
+// O D1 recusa SELECT composto com mais de 5 termos; agrupar por tabela
+// mantém cada composto com no máximo 4 termos, sem mudar o conjunto.
+const AUTORES_UNIAO = ["rfqs", "oportunidades", "workspace_itens"]
+  .map(
+    (tabela) =>
+      `SELECT id FROM (
+         SELECT criado_por AS id FROM ${tabela}
+         UNION SELECT atualizado_por FROM ${tabela}
+         UNION SELECT apagado_por FROM ${tabela} WHERE apagado_por IS NOT NULL
+         UNION SELECT restaurado_por FROM ${tabela} WHERE restaurado_por IS NOT NULL
+       )`,
+  )
+  .join(" UNION ");
+
+function autoriaArquivo(linha: Record<string, unknown>) {
+  return {
+    versao: linha.versao,
+    criadoPor: linha.criado_por,
+    criadoEm: linha.criado_em,
+    atualizadoPor: linha.atualizado_por,
+    atualizadoEm: linha.atualizado_em,
+    apagadoPor: linha.apagado_por ?? null,
+    apagadoEm: linha.apagado_em ?? null,
+    restauradoPor: linha.restaurado_por ?? null,
+    restauradoEm: linha.restaurado_em ?? null,
+  };
+}
+
+async function exportarBackup(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const tipo = url.searchParams.get("tipo") ?? "";
+  if (!TIPOS_BACKUP.includes(tipo as TipoBackup)) {
+    return erro("Tipo de exportação inválido.", 400);
+  }
+  const depois = url.searchParams.get("depois") ?? "";
+  if (depois.length > 100) return erro("Cursor de exportação inválido.", 400);
+  const teto = tipo === "rfqs" ? 20 : tipo === "workspace" ? 100 : 200;
+  const limiteBruto = url.searchParams.get("limite");
+  const limite = limiteBruto === null ? teto : Number(limiteBruto);
+  if (!Number.isInteger(limite) || limite < 1 || limite > teto) {
+    return erro("Tamanho de página de exportação inválido.", 400);
+  }
+  let itens: Record<string, unknown>[];
+  if (tipo === "autores") {
+    const { results } = await env.DB.prepare(
+      `SELECT r.id AS id,
+              COALESCE(p.nome, a.nome, 'pessoa removida') AS nome
+       FROM (${AUTORES_UNIAO}) r
+       LEFT JOIN pessoas p ON p.id = r.id
+       LEFT JOIN autores_backup a ON a.id = r.id
+       WHERE r.id > ? ORDER BY r.id LIMIT ?`,
+    )
+      .bind(depois, limite)
+      .all<Record<string, unknown>>();
+    itens = results.map((linha) => ({ id: linha.id, nome: linha.nome }));
+  } else if (tipo === "rfqs") {
+    const { results } = await env.DB.prepare(
+      "SELECT * FROM rfqs WHERE id > ? ORDER BY id LIMIT ?",
+    )
+      .bind(depois, limite)
+      .all<Record<string, unknown>>();
+    itens = results.map((linha) => {
+      let produtos: unknown = [];
+      try {
+        produtos = JSON.parse(String(linha.produtos ?? "[]"));
+      } catch {
+        produtos = [];
+      }
+      return {
+        id: linha.id, conta: linha.conta, titulo: linha.titulo,
+        referencia: linha.referencia, prazo: linha.prazo, texto: linha.texto,
+        exclusiva: linha.exclusiva === 1, produtos, ...autoriaArquivo(linha),
+      };
+    });
+  } else if (tipo === "oportunidades") {
+    const { results } = await env.DB.prepare(
+      "SELECT * FROM oportunidades WHERE id > ? ORDER BY id LIMIT ?",
+    )
+      .bind(depois, limite)
+      .all<Record<string, unknown>>();
+    itens = results.map((linha) => ({
+      id: linha.id, conta: linha.conta, titulo: linha.titulo,
+      estagio: linha.estagio, valorBrl: linha.valor_brl ?? null,
+      probabilidade: linha.probabilidade ?? null,
+      exclusivaFrictape: linha.exclusiva_frictape === 1,
+      proximaAcao: linha.proxima_acao, followUp: linha.follow_up,
+      ...autoriaArquivo(linha),
+    }));
+  } else {
+    const { results } = await env.DB.prepare(
+      "SELECT * FROM workspace_itens WHERE id > ? ORDER BY id LIMIT ?",
+    )
+      .bind(depois, limite)
+      .all<Record<string, unknown>>();
+    itens = results.map((linha) => ({
+      id: linha.id, seq: linha.seq, canal: linha.canal, tipo: linha.tipo,
+      origem: linha.origem ?? null, titulo: linha.titulo, texto: linha.texto,
+      ...autoriaArquivo(linha),
+    }));
+  }
+  return json({
+    itens,
+    proximoCursor: itens.length === limite ? String(itens[itens.length - 1].id) : null,
+  });
+}
+
+// Validação do arquivo: formato, tamanho, estágio, data ou id inválido e
+// campo desconhecido bloqueiam tudo. Diferença de regra de negócio
+// (exclusividade, produtos, trava de margem) não bloqueia: as regras
+// podem mudar e um backup antigo precisa continuar restaurável; o valor
+// do arquivo é mantido, contado e mostrado na conferência.
+
+const CAMPOS_COMUNS = [
+  "id", "versao", "criadoPor", "criadoEm", "atualizadoPor", "atualizadoEm",
+  "apagadoPor", "apagadoEm", "restauradoPor", "restauradoEm",
+];
+const CAMPOS_BACKUP: Record<TipoBackup, string[]> = {
+  rfqs: [...CAMPOS_COMUNS, "conta", "titulo", "referencia", "prazo", "texto", "exclusiva", "produtos"],
+  oportunidades: [...CAMPOS_COMUNS, "conta", "titulo", "estagio", "valorBrl", "probabilidade", "exclusivaFrictape", "proximaAcao", "followUp"],
+  workspace: [...CAMPOS_COMUNS, "seq", "canal", "tipo", "origem", "titulo", "texto"],
+  autores: ["id", "nome"],
+};
+
+function comprimento(texto: string): number {
+  return texto.length <= 100_000 ? Array.from(texto).length : texto.length;
+}
+
+function textoValido(valor: unknown, limite: number, obrigatorio = false): valor is string {
+  return (
+    typeof valor === "string" &&
+    comprimento(valor) <= limite &&
+    (!obrigatorio || valor.trim().length > 0)
+  );
+}
+
+function dataValida(valor: unknown): valor is string {
+  if (typeof valor !== "string") return false;
+  const partes = valor.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/,
+  );
+  if (!partes || Number.isNaN(Date.parse(valor))) return false;
+  const dia = new Date(Date.UTC(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3])));
+  return (
+    dia.getUTCFullYear() === Number(partes[1]) &&
+    dia.getUTCMonth() === Number(partes[2]) - 1 &&
+    dia.getUTCDate() === Number(partes[3]) &&
+    Number(partes[4]) <= 23 && Number(partes[5]) <= 59 && Number(partes[6]) <= 60
+  );
+}
+
+function idValido(valor: unknown): valor is string {
+  return typeof valor === "string" && valor.length >= 1 && valor.length <= 100;
+}
+
+function autoriaValida(item: Record<string, unknown>): boolean {
+  if (!Number.isInteger(item.versao) || (item.versao as number) < 1 ||
+      (item.versao as number) > 1_000_000) return false;
+  if (!idValido(item.criadoPor) || !idValido(item.atualizadoPor)) return false;
+  if (!dataValida(item.criadoEm) || !dataValida(item.atualizadoEm)) return false;
+  for (const [por, em] of [["apagadoPor", "apagadoEm"], ["restauradoPor", "restauradoEm"]] as const) {
+    const quem = item[por];
+    const quando = item[em];
+    if (quem === null && quando === null) continue;
+    if (!idValido(quem) || !dataValida(quando)) return false;
+  }
+  return true;
+}
+
+interface AvaliacaoItem {
+  invalido: boolean;
+  regraDiferente: boolean;
+}
+
+function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
+  const invalido = { invalido: true, regraDiferente: false };
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return invalido;
+  const registro = item as Record<string, unknown>;
+  const permitidos = CAMPOS_BACKUP[tipo];
+  if (Object.keys(registro).some((campo) => !permitidos.includes(campo))) return invalido;
+  if (permitidos.some((campo) => !(campo in registro))) return invalido;
+  if (!idValido(registro.id)) return invalido;
+
+  if (tipo === "autores") {
+    return textoValido(registro.nome, 120, true)
+      ? { invalido: false, regraDiferente: false }
+      : invalido;
+  }
+  if (!autoriaValida(registro)) return invalido;
+
+  if (tipo === "rfqs") {
+    if (!textoValido(registro.conta, 300, true) || !textoValido(registro.titulo, 500, true) ||
+        !textoValido(registro.referencia, 200) || !textoValido(registro.prazo, 100) ||
+        !textoValido(registro.texto, LIMITE_TEXTO_RFQ) ||
+        typeof registro.exclusiva !== "boolean" ||
+        !Array.isArray(registro.produtos) ||
+        registro.produtos.some((p) => !PRODUTOS_BACKUP.includes(p as string)) ||
+        new Set(registro.produtos).size !== registro.produtos.length) {
+      return invalido;
+    }
+    const produtos = registro.produtos as string[];
+    const classificados = classifyRfqText(`${registro.titulo} ${registro.texto}`);
+    const exclusividade = evaluateRfqExclusivity({
+      exclusiveChecked: registro.exclusiva,
+      singleSourceAccount:
+        modalityForAccount(registro.conta).modality === "single-source-exclusividade",
+      products: classificados,
+    });
+    const regraDiferente =
+      exclusividade.blocked ||
+      produtos.join("|") !== exclusividade.productsToSave.join("|");
+    return { invalido: false, regraDiferente };
+  }
+
+  if (tipo === "oportunidades") {
+    const valor = registro.valorBrl;
+    const probabilidade = registro.probabilidade;
+    if (!textoValido(registro.conta, 300, true) || !textoValido(registro.titulo, 500, true) ||
+        !(PIPELINE_STAGES as readonly string[]).includes(registro.estagio as string) ||
+        (valor !== null && (typeof valor !== "number" || !Number.isFinite(valor) || valor < 0)) ||
+        (probabilidade !== null &&
+          (typeof probabilidade !== "number" || !Number.isFinite(probabilidade) ||
+            probabilidade < 0 || probabilidade > 1)) ||
+        typeof registro.exclusivaFrictape !== "boolean" ||
+        !textoValido(registro.proximaAcao, 500) ||
+        !textoValido(registro.followUp, 20)) {
+      return invalido;
+    }
+    if (registro.followUp) {
+      const partes = (registro.followUp as string).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const data = partes
+        ? new Date(Date.UTC(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3])))
+        : null;
+      if (!partes || !data || data.getUTCFullYear() !== Number(partes[1]) ||
+          data.getUTCMonth() !== Number(partes[2]) - 1 ||
+          data.getUTCDate() !== Number(partes[3])) {
+        return invalido;
+      }
+    }
+    return { invalido: false, regraDiferente: false };
+  }
+
+  // workspace
+  if (!Number.isInteger(registro.seq) || (registro.seq as number) < 1 ||
+      (registro.seq as number) > TETO_SEQ ||
+      !(CHANNELS as readonly string[]).includes(registro.canal as string) ||
+      (registro.tipo !== "mensagem" && registro.tipo !== "card") ||
+      !textoValido(registro.titulo, 1100) ||
+      typeof registro.texto !== "string") {
+    return invalido;
+  }
+  if (registro.tipo === "mensagem") {
+    if (registro.origem !== null || registro.titulo !== "" ||
+        !textoValido(registro.texto, LIMITE_MENSAGEM, true)) {
+      return invalido;
+    }
+    return { invalido: false, regraDiferente: false };
+  }
+  if (!ORIGENS_CARD.includes(registro.origem as string) ||
+      !textoValido(registro.texto, 21_000, true)) {
+    return invalido;
+  }
+  const canalEsperado = CANAL_DA_ORIGEM[registro.origem as string];
+  if (canalEsperado && registro.canal !== canalEsperado) return invalido;
+  return {
+    invalido: false,
+    regraDiferente: hasMarginLeak(`${registro.titulo}\n${registro.texto}`),
+  };
+}
+
+/** Forma interna da área temporária: booleanos e produtos já no formato do banco. */
+function normalizarItemBackup(tipo: TipoBackup, item: Record<string, unknown>) {
+  if (tipo === "rfqs") {
+    const { exclusiva, produtos, ...resto } = item;
+    return { ...resto, exclusiva: exclusiva ? 1 : 0, produtosTexto: JSON.stringify(produtos) };
+  }
+  if (tipo === "oportunidades") {
+    const { exclusivaFrictape, ...resto } = item;
+    return { ...resto, exclusivaFrictape: exclusivaFrictape ? 1 : 0 };
+  }
+  return item;
+}
+
+interface LinhaRestauracao {
+  restauracao_id: string;
+  iniciado_por: string;
+  estado: string;
+  total_partes: number;
+  marca: string | null;
+  conferencia: string | null;
+  resultado: string | null;
+}
+
+async function restauracaoAtual(env: Env): Promise<LinhaRestauracao | null> {
+  return env.DB.prepare("SELECT * FROM backup_restauracao WHERE id = 1")
+    .bind()
+    .first<LinhaRestauracao>();
+}
+
+const AVISO_OUTRA_RESTAURACAO =
+  "Outra restauração foi iniciada e esta foi descartada. Comece de novo se ainda quiser restaurar este arquivo.";
+
+async function iniciarRestauracao(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+): Promise<Response> {
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  if (corpo.versao !== BACKUP_VERSAO) {
+    return erro(
+      corpo.versao === 1
+        ? "Este é o arquivo antigo do navegador, que não entra na restauração compartilhada: ele não tem os ids, a autoria e as datas do banco. Exporte o backup compartilhado e restaure esse arquivo."
+        : "Versão de arquivo de backup desconhecida. Nada foi restaurado.",
+      400,
+    );
+  }
+  if (!Number.isInteger(corpo.totalPartes) || (corpo.totalPartes as number) < 1 ||
+      (corpo.totalPartes as number) > MAX_PARTES) {
+    return erro("Arquivo grande demais para restaurar em partes.", 400);
+  }
+  const restauracaoId = crypto.randomUUID();
+  const agora = new Date().toISOString();
+  try {
+    // Uma restauração por vez: começar outra limpa a anterior.
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM backup_partes").bind(),
+      env.DB.prepare(
+        `INSERT INTO backup_restauracao
+           (id, restauracao_id, iniciado_por, estado, total_partes, marca, conferencia, resultado, atualizado_em)
+         VALUES (1, ?, ?, 'preparando', ?, NULL, NULL, NULL, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           restauracao_id = excluded.restauracao_id,
+           iniciado_por = excluded.iniciado_por,
+           estado = 'preparando',
+           total_partes = excluded.total_partes,
+           marca = NULL, conferencia = NULL, resultado = NULL,
+           atualizado_em = excluded.atualizado_em`,
+      ).bind(restauracaoId, ator.id, corpo.totalPartes, agora),
+    ]);
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  return json({ restauracaoId });
+}
+
+async function receberParte(request: Request, env: Env, ator: Pessoa): Promise<Response> {
+  const corpo = await lerCorpo(request, LIMITE_CORPO_PARTE);
+  if (corpo instanceof Response) return corpo;
+  const atual = await restauracaoAtual(env);
+  if (!atual || atual.restauracao_id !== corpo.restauracaoId ||
+      atual.iniciado_por !== ator.id) {
+    return erro(AVISO_OUTRA_RESTAURACAO, 409);
+  }
+  if (atual.estado === "concluida") {
+    return erro("Esta restauração já foi concluída.", 409);
+  }
+  if (!Number.isInteger(corpo.numero) || (corpo.numero as number) < 0 ||
+      (corpo.numero as number) >= atual.total_partes) {
+    return erro("Número de parte inválido.", 400);
+  }
+  const blocoBruto = corpo.bloco;
+  if (typeof blocoBruto !== "object" || blocoBruto === null || Array.isArray(blocoBruto)) {
+    return erro("Parte do arquivo inválida.", 400);
+  }
+  const bloco = blocoBruto as Record<string, unknown>;
+  if (Object.keys(bloco).some((tipo) => !TIPOS_BACKUP.includes(tipo as TipoBackup))) {
+    return erro("Parte do arquivo com tipo desconhecido. Nada foi restaurado.", 400);
+  }
+  const blocoNormalizado: Record<string, unknown[]> = {};
+  const resumo: Record<string, { invalidos: number; regraDiferente: number }> = {};
+  let totalItens = 0;
+  for (const tipo of TIPOS_BACKUP) {
+    const itens = bloco[tipo] ?? [];
+    if (!Array.isArray(itens)) return erro("Parte do arquivo inválida.", 400);
+    totalItens += itens.length;
+    if (totalItens > MAX_ITENS_PARTE) return erro("Parte do arquivo grande demais.", 413);
+    let invalidos = 0;
+    let regraDiferente = 0;
+    blocoNormalizado[tipo] = itens.map((item) => {
+      const avaliacao = avaliarItemBackup(tipo, item);
+      if (avaliacao.invalido) invalidos += 1;
+      else if (avaliacao.regraDiferente) regraDiferente += 1;
+      return avaliacao.invalido
+        ? item
+        : normalizarItemBackup(tipo, item as Record<string, unknown>);
+    });
+    resumo[tipo] = { invalidos, regraDiferente };
+  }
+  const blocoTexto = JSON.stringify(blocoNormalizado);
+  if (new TextEncoder().encode(blocoTexto).length >= LIMITE_BLOCO_BYTES) {
+    return erro("Parte do arquivo grande demais.", 413);
+  }
+  try {
+    await env.DB.prepare(
+      `INSERT INTO backup_partes (numero, bloco, resumo) VALUES (?, ?, ?)
+       ON CONFLICT(numero) DO UPDATE SET bloco = excluded.bloco, resumo = excluded.resumo`,
+    )
+      .bind(corpo.numero, blocoTexto, JSON.stringify(resumo))
+      .run();
+    // Parte nova depois da conferência invalida a conferência anterior.
+    if (atual.estado === "conferida") {
+      await env.DB.prepare(
+        "UPDATE backup_restauracao SET estado = 'preparando', marca = NULL, conferencia = NULL, atualizado_em = ? WHERE id = 1",
+      )
+        .bind(new Date().toISOString())
+        .run();
+    }
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  return json({ recebida: corpo.numero });
+}
+
+const JE = (campo: string) => `json_extract(f.item, '$.${campo}')`;
+const IGUAL_AUTORIA = `
+  e.versao = ${JE("versao")} AND e.criado_por = ${JE("criadoPor")} AND
+  e.criado_em = ${JE("criadoEm")} AND e.atualizado_por = ${JE("atualizadoPor")} AND
+  e.atualizado_em = ${JE("atualizadoEm")} AND e.apagado_por IS ${JE("apagadoPor")} AND
+  e.apagado_em IS ${JE("apagadoEm")}`;
+const IGUAL_BACKUP: Record<string, string> = {
+  rfqs: `e.conta = ${JE("conta")} AND e.titulo = ${JE("titulo")} AND
+    e.referencia = ${JE("referencia")} AND e.prazo = ${JE("prazo")} AND
+    e.texto = ${JE("texto")} AND e.exclusiva = ${JE("exclusiva")} AND
+    e.produtos = ${JE("produtosTexto")} AND ${IGUAL_AUTORIA}`,
+  oportunidades: `e.conta = ${JE("conta")} AND e.titulo = ${JE("titulo")} AND
+    e.estagio = ${JE("estagio")} AND e.valor_brl IS ${JE("valorBrl")} AND
+    e.probabilidade IS ${JE("probabilidade")} AND
+    e.exclusiva_frictape = ${JE("exclusivaFrictape")} AND
+    e.proxima_acao = ${JE("proximaAcao")} AND e.follow_up = ${JE("followUp")} AND
+    ${IGUAL_AUTORIA}`,
+  // seq e a marca de restauração não entram na igualdade: item que já
+  // existe com o mesmo conteúdo é igual mesmo se entrou com seq novo.
+  workspace: `e.canal = ${JE("canal")} AND e.tipo = ${JE("tipo")} AND
+    e.origem IS ${JE("origem")} AND e.titulo = ${JE("titulo")} AND
+    e.texto = ${JE("texto")} AND ${IGUAL_AUTORIA}`,
+};
+const TABELA_BACKUP: Record<string, string> = {
+  rfqs: "rfqs",
+  oportunidades: "oportunidades",
+  workspace: "workspace_itens",
+};
+const ITENS_ARQUIVO = (tipo: string) =>
+  `(SELECT value AS item FROM backup_partes p, json_each(p.bloco, '$.${tipo}')) f`;
+
+interface TotaisTipo {
+  total: number;
+  novos: number;
+  iguais: number;
+  diferentes: number;
+  invalidos: number;
+  regraDiferente: number;
+}
+
+// Ids de autor citados pelos itens do arquivo, agrupados por tipo pelo
+// mesmo limite de 5 termos do SELECT composto no D1 (ver AUTORES_UNIAO).
+const REFS_ARQUIVO_SQL = ["rfqs", "oportunidades", "workspace"]
+  .map(
+    (tipo) =>
+      `SELECT id FROM (${["criadoPor", "atualizadoPor", "apagadoPor", "restauradoPor"]
+        .map(
+          (campo) =>
+            `SELECT json_extract(value, '$.${campo}') AS id
+             FROM backup_partes p, json_each(p.bloco, '$.${tipo}')
+             WHERE json_extract(value, '$.${campo}') IS NOT NULL`,
+        )
+        .join(" UNION ")})`,
+  )
+  .join(" UNION ");
+
+async function conferirRestauracao(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+): Promise<Response> {
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const atual = await restauracaoAtual(env);
+  if (!atual || atual.restauracao_id !== corpo.restauracaoId ||
+      atual.iniciado_por !== ator.id) {
+    return erro(AVISO_OUTRA_RESTAURACAO, 409);
+  }
+  if (atual.estado === "concluida") {
+    return json({ jaConcluida: true, resultado: JSON.parse(atual.resultado ?? "{}") });
+  }
+  const partes = await env.DB.prepare(
+    "SELECT COUNT(*) AS total, COALESCE(MAX(numero), -1) AS maior FROM backup_partes",
+  )
+    .bind()
+    .first<{ total: number; maior: number }>();
+  if (!partes || partes.total !== atual.total_partes ||
+      partes.maior !== atual.total_partes - 1) {
+    return erro(
+      "Faltam partes do arquivo. Envie o arquivo inteiro de novo; nada foi restaurado.",
+      409,
+    );
+  }
+
+  const totais: Record<string, TotaisTipo> = {};
+  for (const tipo of ["rfqs", "oportunidades", "workspace"] as const) {
+    const linha = await env.DB.prepare(
+      `SELECT COUNT(*) AS total,
+         COALESCE(SUM(CASE WHEN e.id IS NULL THEN 1 ELSE 0 END), 0) AS novos,
+         COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND (${IGUAL_BACKUP[tipo]}) THEN 1 ELSE 0 END), 0) AS iguais,
+         COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND NOT (${IGUAL_BACKUP[tipo]}) THEN 1 ELSE 0 END), 0) AS diferentes,
+         COUNT(*) - COUNT(DISTINCT ${JE("id")}) AS duplicados
+       FROM ${ITENS_ARQUIVO(tipo)}
+       LEFT JOIN ${TABELA_BACKUP[tipo]} e ON e.id = ${JE("id")}`,
+    )
+      .bind()
+      .first<Record<string, number>>();
+    totais[tipo] = {
+      total: linha?.total ?? 0,
+      novos: linha?.novos ?? 0,
+      iguais: linha?.iguais ?? 0,
+      diferentes: linha?.diferentes ?? 0,
+      invalidos: linha?.duplicados ?? 0,
+      regraDiferente: 0,
+    };
+  }
+  const autoresLinha = await env.DB.prepare(
+    `SELECT COUNT(*) AS total,
+       COALESCE(SUM(CASE WHEN p.id IS NULL AND a.id IS NULL THEN 1 ELSE 0 END), 0) AS novos,
+       COALESCE(SUM(CASE WHEN COALESCE(p.nome, a.nome) = ${JE("nome")} THEN 1 ELSE 0 END), 0) AS iguais,
+       COALESCE(SUM(CASE WHEN COALESCE(p.nome, a.nome) IS NOT NULL AND
+         COALESCE(p.nome, a.nome) <> ${JE("nome")} THEN 1 ELSE 0 END), 0) AS diferentes,
+       COUNT(*) - COUNT(DISTINCT ${JE("id")}) AS duplicados
+     FROM ${ITENS_ARQUIVO("autores")}
+     LEFT JOIN pessoas p ON p.id = ${JE("id")}
+     LEFT JOIN autores_backup a ON a.id = ${JE("id")}`,
+  )
+    .bind()
+    .first<Record<string, number>>();
+  totais.autores = {
+    total: autoresLinha?.total ?? 0,
+    novos: autoresLinha?.novos ?? 0,
+    iguais: autoresLinha?.iguais ?? 0,
+    diferentes: autoresLinha?.diferentes ?? 0,
+    invalidos: autoresLinha?.duplicados ?? 0,
+    regraDiferente: 0,
+  };
+
+  // Autor citado por item e ausente da lista de autores do arquivo:
+  // sem nome para exibir, o arquivo está incompleto e bloqueia.
+  const semAutor = await env.DB.prepare(
+    `SELECT COUNT(*) AS total FROM (${REFS_ARQUIVO_SQL}) r
+     WHERE r.id NOT IN (
+       SELECT json_extract(value, '$.id')
+       FROM backup_partes p, json_each(p.bloco, '$.autores'))`,
+  )
+    .bind()
+    .first<{ total: number }>();
+  totais.autores.invalidos += semAutor?.total ?? 0;
+
+  const { results: resumos } = await env.DB.prepare("SELECT resumo FROM backup_partes")
+    .bind()
+    .all<{ resumo: string }>();
+  for (const { resumo } of resumos) {
+    const parsed = JSON.parse(resumo) as Record<
+      string, { invalidos: number; regraDiferente: number }
+    >;
+    for (const tipo of TIPOS_BACKUP) {
+      totais[tipo].invalidos += parsed[tipo]?.invalidos ?? 0;
+      totais[tipo].regraDiferente += parsed[tipo]?.regraDiferente ?? 0;
+    }
+  }
+
+  // seq ocupado por outro item, ou repetido no arquivo: o item novo entra
+  // no fim do canal e isso é contado aqui.
+  const seqLinha = await env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM ${ITENS_ARQUIVO("workspace")}
+        WHERE NOT EXISTS (SELECT 1 FROM workspace_itens e WHERE e.id = ${JE("id")}))
+         AS novos,
+       (SELECT COUNT(DISTINCT ${JE("seq")}) FROM ${ITENS_ARQUIVO("workspace")}
+        WHERE NOT EXISTS (SELECT 1 FROM workspace_itens e WHERE e.id = ${JE("id")})
+          AND NOT EXISTS (SELECT 1 FROM workspace_itens e WHERE e.seq = ${JE("seq")}))
+         AS seqLivres`,
+  )
+    .bind()
+    .first<{ novos: number; seqLivres: number }>();
+  const seqRemanejados = (seqLinha?.novos ?? 0) - (seqLinha?.seqLivres ?? 0);
+
+  const invalidos = TIPOS_BACKUP.reduce((soma, tipo) => soma + totais[tipo].invalidos, 0);
+  // Estimativa de linhas gravadas na confirmação, contando índices:
+  // RFQ/oportunidade gravam tabela + id + chave; Workspace também o
+  // índice do canal; autor, tabela + id. Mais limpar as partes.
+  const estimativaLinhasGravadas =
+    totais.rfqs.novos * 3 + totais.oportunidades.novos * 3 +
+    totais.workspace.novos * 4 + totais.autores.novos * 2 +
+    atual.total_partes + 1;
+  const conferencia = {
+    totais,
+    invalidos,
+    seqRemanejados,
+    estimativaLinhasGravadas,
+    exigeConfirmacaoExtra: estimativaLinhasGravadas > LIMITE_ESTIMATIVA_AVISO,
+  };
+  const marca = JSON.stringify(await marcaBackup(env));
+  await env.DB.prepare(
+    `UPDATE backup_restauracao
+     SET estado = 'conferida', marca = ?, conferencia = ?, atualizado_em = ?
+     WHERE id = 1 AND restauracao_id = ?`,
+  )
+    .bind(marca, JSON.stringify(conferencia), new Date().toISOString(), atual.restauracao_id)
+    .run();
+  return json({ conferencia });
+}
+
+async function confirmarRestauracao(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+): Promise<Response> {
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const atual = await restauracaoAtual(env);
+  if (!atual || atual.restauracao_id !== corpo.restauracaoId ||
+      atual.iniciado_por !== ator.id) {
+    return erro(AVISO_OUTRA_RESTAURACAO, 409);
+  }
+  if (atual.estado === "concluida") {
+    // Repetir a confirmação depois de perder a resposta não duplica.
+    return json({
+      jaConcluida: true,
+      resultado: JSON.parse(atual.resultado ?? "{}"),
+    });
+  }
+  if (atual.estado !== "conferida" || !atual.conferencia || !atual.marca) {
+    return erro("Confira o arquivo antes de confirmar a restauração.", 409);
+  }
+  const conferencia = JSON.parse(atual.conferencia) as {
+    totais: Record<string, TotaisTipo>;
+    invalidos: number;
+    seqRemanejados: number;
+    estimativaLinhasGravadas: number;
+    exigeConfirmacaoExtra: boolean;
+  };
+  if (conferencia.invalidos > 0) {
+    return erro(
+      "O arquivo tem itens inválidos e nada foi restaurado. Confira os totais e corrija o arquivo.",
+      422,
+    );
+  }
+  if (conferencia.exigeConfirmacaoExtra && corpo.confirmacaoExtra !== true) {
+    return json(
+      {
+        erro:
+          "Esta restauração grava linhas demais para um dia do plano gratuito e pode parar o sistema até 00:00 UTC. Confirme de novo, de propósito, se quiser continuar.",
+        exigeConfirmacaoExtra: true,
+      },
+      422,
+    );
+  }
+  const marcaAtual = JSON.stringify(await marcaBackup(env));
+  if (marcaAtual !== atual.marca) {
+    await env.DB.prepare(
+      `UPDATE backup_restauracao
+       SET estado = 'preparando', marca = NULL, conferencia = NULL, atualizado_em = ?
+       WHERE id = 1 AND restauracao_id = ?`,
+    )
+      .bind(new Date().toISOString(), atual.restauracao_id)
+      .run();
+    return erro(
+      "O banco mudou entre a conferência e a confirmação. Nada foi restaurado; confira o arquivo de novo.",
+      409,
+    );
+  }
+
+  const agora = new Date().toISOString();
+  const resultado = {
+    totais: conferencia.totais,
+    seqRemanejados: conferencia.seqRemanejados,
+    estimativaLinhasGravadas: conferencia.estimativaLinhasGravadas,
+    restauradoPorNome: ator.nome,
+    restauradoEm: agora,
+  };
+  const autoriaInsert = `
+    ${JE("versao")}, ${JE("criadoPor")}, ${JE("criadoEm")},
+    ${JE("atualizadoPor")}, ${JE("atualizadoEm")},
+    ${JE("apagadoPor")}, ${JE("apagadoEm")}, ?, ?`;
+  const workspaceCte = `
+    WITH itens AS (
+      SELECT f.item AS item,
+        ROW_NUMBER() OVER (
+          PARTITION BY ${JE("seq")} ORDER BY ${JE("id")}
+        ) AS ordem
+      FROM ${ITENS_ARQUIVO("workspace")}
+      WHERE NOT EXISTS (SELECT 1 FROM workspace_itens e WHERE e.id = ${JE("id")})
+    )`;
+  const workspaceColunas = `
+    id, chave_envio, canal, tipo, origem, titulo, texto, versao,
+    criado_por, criado_em, atualizado_por, atualizado_em,
+    apagado_por, apagado_em, restaurado_por, restaurado_em`;
+  const JEI = (campo: string) => `json_extract(item, '$.${campo}')`;
+  const workspaceValores = `
+    ${JEI("id")}, 'backup-restaurado:workspace:' || ${JEI("id")},
+    ${JEI("canal")}, ${JEI("tipo")}, ${JEI("origem")}, ${JEI("titulo")},
+    ${JEI("texto")},
+    ${JEI("versao")}, ${JEI("criadoPor")}, ${JEI("criadoEm")},
+    ${JEI("atualizadoPor")}, ${JEI("atualizadoEm")},
+    ${JEI("apagadoPor")}, ${JEI("apagadoEm")}, ?, ?`;
+  let resultados: D1Result[];
+  try {
+    // Um único batch: tudo ou nada, mesmo se falhar no meio.
+    resultados = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO autores_backup (id, nome)
+         SELECT ${JE("id")}, ${JE("nome")} FROM ${ITENS_ARQUIVO("autores")}
+         WHERE ${JE("id")} IN (${REFS_ARQUIVO_SQL})
+           AND NOT EXISTS (SELECT 1 FROM pessoas p WHERE p.id = ${JE("id")})
+           AND NOT EXISTS (SELECT 1 FROM autores_backup a WHERE a.id = ${JE("id")})`,
+      ).bind(),
+      env.DB.prepare(
+        `INSERT INTO rfqs (id, chave_envio, conta, titulo, referencia, prazo,
+           texto, exclusiva, produtos, versao, criado_por, criado_em,
+           atualizado_por, atualizado_em, apagado_por, apagado_em,
+           restaurado_por, restaurado_em)
+         SELECT ${JE("id")}, 'backup-restaurado:rfqs:' || ${JE("id")},
+           ${JE("conta")}, ${JE("titulo")}, ${JE("referencia")}, ${JE("prazo")},
+           ${JE("texto")}, ${JE("exclusiva")}, ${JE("produtosTexto")},
+           ${autoriaInsert}
+         FROM ${ITENS_ARQUIVO("rfqs")}
+         WHERE NOT EXISTS (SELECT 1 FROM rfqs e WHERE e.id = ${JE("id")})`,
+      ).bind(ator.id, agora),
+      env.DB.prepare(
+        `INSERT INTO oportunidades (id, chave_envio, conta, titulo, estagio,
+           valor_brl, probabilidade, exclusiva_frictape, proxima_acao, follow_up,
+           versao, criado_por, criado_em, atualizado_por, atualizado_em,
+           apagado_por, apagado_em, restaurado_por, restaurado_em)
+         SELECT ${JE("id")}, 'backup-restaurado:oportunidades:' || ${JE("id")},
+           ${JE("conta")}, ${JE("titulo")}, ${JE("estagio")}, ${JE("valorBrl")},
+           ${JE("probabilidade")}, ${JE("exclusivaFrictape")},
+           ${JE("proximaAcao")}, ${JE("followUp")}, ${autoriaInsert}
+         FROM ${ITENS_ARQUIVO("oportunidades")}
+         WHERE NOT EXISTS (SELECT 1 FROM oportunidades e WHERE e.id = ${JE("id")})`,
+      ).bind(ator.id, agora),
+      // Primeiro quem mantém o seq original livre; depois os remanejados
+      // com seq automático no fim, na ordem do arquivo. Assim um seq
+      // automático nunca ocupa o seq livre de outro item do arquivo.
+      env.DB.prepare(
+        `${workspaceCte}
+         INSERT INTO workspace_itens (seq, ${workspaceColunas})
+         SELECT json_extract(item, '$.seq'), ${workspaceValores}
+         FROM itens
+         WHERE ordem = 1
+           AND NOT EXISTS (
+             SELECT 1 FROM workspace_itens e
+             WHERE e.seq = json_extract(item, '$.seq'))
+         ORDER BY json_extract(item, '$.seq')`,
+      ).bind(ator.id, agora),
+      env.DB.prepare(
+        `${workspaceCte}
+         INSERT INTO workspace_itens (seq, ${workspaceColunas})
+         SELECT NULL, ${workspaceValores}
+         FROM itens
+         WHERE ordem > 1
+            OR EXISTS (
+              SELECT 1 FROM workspace_itens e
+              WHERE e.seq = json_extract(item, '$.seq'))
+         ORDER BY json_extract(item, '$.seq'), json_extract(item, '$.id')`,
+      ).bind(ator.id, agora),
+      env.DB.prepare("DELETE FROM backup_partes").bind(),
+      env.DB.prepare(
+        `UPDATE backup_restauracao
+         SET estado = 'concluida', resultado = ?, atualizado_em = ?
+         WHERE id = 1 AND restauracao_id = ?`,
+      ).bind(JSON.stringify(resultado), agora, atual.restauracao_id),
+    ]);
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  const linhasGravadas = resultados.reduce(
+    (soma, r) => soma + (r.meta.rows_written ?? r.meta.changes),
+    0,
+  );
+  return json({ jaConcluida: false, resultado, linhasGravadas });
+}
+
+async function cancelarRestauracao(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+): Promise<Response> {
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const atual = await restauracaoAtual(env);
+  if (!atual || atual.restauracao_id !== corpo.restauracaoId ||
+      atual.iniciado_por !== ator.id) {
+    return erro(AVISO_OUTRA_RESTAURACAO, 409);
+  }
+  if (atual.estado === "concluida") {
+    return json({ jaConcluida: true, resultado: JSON.parse(atual.resultado ?? "{}") });
+  }
+  try {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM backup_partes").bind(),
+      env.DB.prepare("DELETE FROM backup_restauracao WHERE id = 1").bind(),
+    ]);
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  return json({ cancelada: true });
+}
+
+async function atenderBackup(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  resto: string,
+): Promise<Response> {
+  if (!PERMISSOES[ator.papel].backup) {
+    return erro("Só o administrador exporta e restaura o backup compartilhado.", 403);
+  }
+  if (resto === "/marca") {
+    if (request.method !== "GET") return erro("Método não permitido.", 405);
+    return json({ marca: await marcaBackup(env) });
+  }
+  if (resto === "/exportar") {
+    if (request.method !== "GET") return erro("Método não permitido.", 405);
+    return exportarBackup(request, env);
+  }
+  if (request.method !== "POST") return erro("Método não permitido.", 405);
+  if (resto === "/restaurar/iniciar") return iniciarRestauracao(request, env, ator);
+  if (resto === "/restaurar/partes") return receberParte(request, env, ator);
+  if (resto === "/restaurar/conferir") return conferirRestauracao(request, env, ator);
+  if (resto === "/restaurar/confirmar") return confirmarRestauracao(request, env, ator);
+  if (resto === "/restaurar/cancelar") return cancelarRestauracao(request, env, ator);
+  return erro("Rota de API não encontrada.", 404);
+}
+
+
 // --- Rotas -----------------------------------------------------------------
 
 const worker = {
@@ -1522,6 +2450,11 @@ async function atender(request: Request, env: Env): Promise<Response> {
     const idPessoa = decodificarId(pessoaMatch[1]);
     if (idPessoa === null) return erro("Endereço inválido.", 400);
     return alterarPessoa(request, env, ator, idPessoa);
+  }
+
+  const backup = url.pathname.match(/^\/api\/backup(\/.*)?$/);
+  if (backup) {
+    return atenderBackup(request, env, ator, backup[1] ?? "");
   }
 
   const workspace = url.pathname.match(/^\/api\/workspace(\/.*)?$/);

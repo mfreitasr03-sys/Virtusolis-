@@ -38,7 +38,7 @@ envio. `npm run start` serve essa prévia de publicação localmente;
 uso local com a base real é pelo `npm run dev`. Nada foi publicado ainda: conta, login (Cloudflare Access) e
 publicação dependem de decisão de Marlon.
 
-Identidade, papéis e banco (etapas 1 a 3 de 5 dos dados compartilhados):
+Identidade, papéis, banco e backup (etapas 1 a 4 de 5 dos dados compartilhados):
 um Worker pequeno atende `/api/*`, valida o token do Cloudflare Access e
 guarda pessoas, papéis, RFQs, Pipeline e Workspace no D1 (`migrations/`). RFQs,
 oportunidades, mensagens e cards são da equipe ativa inteira, com
@@ -53,9 +53,32 @@ Translator passa pela trava de margem também no servidor; ela detecta
 palavras, não garante sigilo, e mensagem digitada à mão fica fora dessa
 garantia. RFQ exclusiva é recusada no servidor para `#cotacoes-rfq`.
 Mensagem até 5 mil caracteres, minuta até 20 mil, histórico de 50 em 50.
-Até a etapa (4), o backup só exporta mensagens e cards antigos que ainda
-estiverem neste navegador, sem restauração e sem apagar esses dados; o
-que está no banco fica fora do arquivo até lá. Localmente, o teste de
+Backup compartilhado (etapa 4) é só do administrador, conferido no
+servidor: exporta RFQs com texto completo, Pipeline e Workspace do banco,
+incluindo apagados, autoria, datas e versões, lendo em páginas por id e
+comparando uma marca (contagem e soma de versões) no início e no fim —
+se o banco mudou no meio, refaz até três vezes e depois avisa que o
+sistema está em uso, sem gerar arquivo misturado. O arquivo não leva
+e-mails, papéis nem a lista de pessoas, só id e nome de quem aparece como
+autor, editor ou quem apagou, e contém dados da empresa: guardar em
+local seguro. Restaurar só acrescenta o que falta, pelo id, sem
+sobrescrever nem apagar; existente diferente é contado na conferência e
+não é alterado. As partes ficam numa área temporária (uma linha por
+parte) e a confirmação grava tudo num único batch, tudo ou nada; item
+restaurado fica marcado com quem restaurou e quando, e a autoria do
+arquivo, que pode ter sido alterado à mão, não vale como prova. Autor
+ausente não vira pessoa nem acesso: id e nome ficam numa tabela própria,
+só para exibir. Mensagem/card mantém o `seq` original se estiver livre;
+ocupado, entra no fim do canal e é contado. A conferência mostra a
+estimativa de linhas gravadas e, acima de 60 mil, pede confirmação extra
+porque pode parar o sistema até 00:00 UTC (limite diário do plano
+gratuito). Mensagens e cards antigos deste navegador continuam só
+exportáveis; esse arquivo antigo é recusado na restauração compartilhada,
+com aviso claro, e os dados antigos não são apagados. Último recurso,
+fora do sistema: o D1 Time Travel do plano gratuito guarda 7 dias e
+volta o banco inteiro sobrescrevendo o atual; só quem tem acesso à conta
+Cloudflare faz, exportando o backup antes se possível, porque tudo
+depois do ponto escolhido se perde. Localmente, o teste de
 navegador sobe D1 local e token assinado por chave gerada na hora
 (`scripts/servidor-e2e.mjs`), sem conta. Nenhum e-mail ou nome da equipe
 entra no repositório: o primeiro administrador e a configuração do Access
