@@ -143,7 +143,7 @@ for (const width of [1280, 390]) {
       page.getByRole("button", { name: "Confirmar importação" }),
     ).toBeDisabled();
     await page
-      .getByLabel(/Confirmo remover 1 de 1 contas ativas/)
+      .getByLabel(/Entendo que 1 conta\(s\) sairão da base/)
       .check();
     await page.getByRole("button", { name: "Confirmar importação" }).click();
     await expect(page.getByText("Base do Radar atualizada a partir da planilha.")).toBeVisible();
