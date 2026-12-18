@@ -67,14 +67,14 @@ for (const width of WIDTHS) {
           workspace: [{
             id: idRestaurado, seq: 900_000 + width, canal: "#geral-virtusolis",
             tipo: "mensagem", origem: null, titulo: "", texto: textoRestaurado,
-            versao: 1, criadoPor: "autor-ausente-e2e",
+            versao: 1, criadoPor: `autor-ausente-e2e-${width}`,
             criadoEm: "2026-12-01T10:00:00.000Z",
-            atualizadoPor: "autor-ausente-e2e",
+            atualizadoPor: `autor-ausente-e2e-${width}`,
             atualizadoEm: "2026-12-01T10:00:00.000Z",
             apagadoPor: null, apagadoEm: null,
             restauradoPor: null, restauradoEm: null,
           }],
-          autores: [{ id: "autor-ausente-e2e", nome: "Autor Ausente E2E" }],
+          autores: [{ id: `autor-ausente-e2e-${width}`, nome: `Autor Ausente E2E ${width}` }],
         },
       };
       await page.locator('input[type="file"]').setInputFiles({
@@ -90,8 +90,13 @@ for (const width of WIDTHS) {
 
       await page.goto("/workspace");
       await expect(page.getByText(textoRestaurado)).toBeVisible();
-      await expect(page.getByText(/Autor Ausente E2E/)).toBeVisible();
-      await expect(page.getByText(/restaurado de backup por/)).toBeVisible();
+      await expect(page.getByText(`Autor Ausente E2E ${width}`)).toBeVisible();
+      await expect(
+        page
+          .locator("article.msg")
+          .filter({ hasText: textoRestaurado })
+          .getByText(/restaurado de backup por/),
+      ).toBeVisible();
     });
 
     test("arquivo antigo é recusado e não-administrador não vê a seção", async ({
