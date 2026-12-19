@@ -56,42 +56,56 @@ primeira.
 
 ### Etapa 2 — IA embarcada
 
-- **Leitura de RFQ com IA (existe no código, não publicada)**: rota
-  `POST /api/rfq/ia/ler` no Worker chama a Groq
-  (`openai/gpt-oss-120b`, raciocínio baixo, teto de resposta) só com o
-  texto colado pela pessoa, com aviso na tela antes do clique. Nada de
-  margem, contatos ou dados da base no pedido. A IA sugere título,
-  referência, prazo como texto e lacunas; nada grava sozinho, a pessoa
-  revisa e salva como hoje. A resposta da leitura não leva produtos nem
-  exclusividade: a prévia da RFQ os calcula no servidor com a conta.
-  Se o texto colado mudar depois da leitura, as sugestões somem. Texto colado é dado, nunca
-  instrução: resposta passa por lista fechada de campos, tamanhos e
-  formatos no servidor e campo extra é descartado. Prazo fora do
-  formato de data continua texto editável até a pessoa validar.
+- **Leitura de RFQ com IA**: rota `POST /api/rfq/ia/ler` no Worker chama
+  o Workers AI pelo binding `AI` (`wrangler.jsonc`, sem chave nem
+  Secret; "configurada" é o binding existir), modelo
+  `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, JSON por `response_format`
+  com schema, saída máxima de 800 tokens, só com o texto colado pela
+  pessoa. A tela avisa antes do clique que o texto vai para a
+  Cloudflare, quantas leituras restam para a pessoa e se a cota da
+  equipe acabou hoje. Nada de margem, contatos ou dados da base no
+  pedido. A IA sugere título, referência, prazo como texto e lacunas;
+  nada grava sozinho, a pessoa revisa e salva como hoje. A resposta da
+  leitura não leva produtos nem exclusividade: a prévia da RFQ os
+  calcula no servidor com a conta. Se o texto colado mudar depois da
+  leitura, as sugestões somem. Texto colado é dado, nunca instrução:
+  resposta passa por lista fechada de campos, tamanhos e formatos no
+  servidor e campo extra é descartado. Prazo fora do formato de data
+  continua texto editável até a pessoa validar. Resposta cortada ou
+  JSON inválido vira "A IA não conseguiu ler este texto; preencha à
+  mão", nunca sugestão parcial, e conta nos limites porque gastou cota.
 - Limites em um lugar só (`src/domain/leituraIa.ts`): 12 mil caracteres
-  (conta para caber nos 8 mil tokens por pedido do plano gratuito com
-  folga; acima, recusa pedindo encurtar, nunca corta), 10 leituras por
-  pessoa por dia e 180 mil tokens reais da equipe por dia
-  (`migrations/0007_ia_uso.sql`, só totais do dia, sem texto nem
-  resposta). Conta a leitura que chegou à Groq e consumiu tokens
-  (`usage`), mesmo fora do formato; não contam 429, 413, demora sem
-  resposta nem falha de rede. 413 com texto abaixo do limite fica
-  registrado só como contagem da equipe por dia (`casos_413` em
-  `ia_equipe_dia`, sem texto e sem pessoa), mostrada no estado da IA
-  para acompanhar e ajustar o limite depois de publicar. Uma leitura por
-  pessoa por vez (reserva no banco); a segunda simultânea é recusada
-  sem furar a cota. Todos os papéis que criam RFQ usam, inclusive
+  (acima, recusa pedindo encurtar, nunca corta), 5 leituras por pessoa
+  por dia e teto local de 9.000 neurons da equipe por dia, abaixo dos
+  10.000 gratuitos diários da conta no Workers AI. O contador é por dia
+  de São Paulo e não controla outro uso na conta nem a janela UTC da
+  Cloudflare; sem Workers Paid, passar da cota gratuita vira recusa da
+  Cloudflare, não cobrança. Antes da chamada, reserva
+  pelo pior caso (entrada estimada do texto mais instruções, mais os
+  800 tokens de saída, pelas taxas do modelo: 26.668 neurons por milhão
+  de tokens de entrada e 204.805 por milhão de saída, conferidas na
+  tabela oficial em 2026-12-19; no texto máximo, 503 neurons). Depois,
+  ajuste pelo consumo real quando a resposta traz `usage.neurons` ou
+  tokens de entrada/saída; sem consumo utilizável, fica a reserva.
+  Contadores em `migrations/0007_ia_uso.sql` +
+  `migrations/0008_ia_neurons.sql` (leituras preservadas, totais antigos
+  zerados porque token do provedor anterior não se converte em neuron),
+  só totais do dia, sem texto nem resposta, com contador diário de
+  recusas por cota. Uma leitura por pessoa por vez (reserva no banco);
+  a segunda simultânea é recusada com 409 sem furar a cota; cota
+  esgotada é 429. Todos os papéis que criam RFQ usam, inclusive
   processos e estagiária.
-- Chave só como Secret do Worker (`GROQ_API_KEY`), cadastrada na
-  publicação pelo painel da Cloudflare (Workers & Pages > o Worker >
-  Settings > Variables and Secrets > Add > Secret) ou por
-  `wrangler secret put GROQ_API_KEY`, digitada por Marlon; nunca no
-  código, em teste, em PR, em chat ou em log. Sem chave, o botão
-  aparece desativado com explicação e o resto funciona igual. Erro,
-  demora ou limite da Groq viram aviso claro sem perder o texto colado.
-  Testes usam Groq simulada; a Groq real só será testada depois de
-  publicar. Não há porta `LlmProvider` nem segundo provedor: um uso só,
-  sem estrutura para o futuro.
+- Sem binding `AI`, o botão aparece desativado com explicação e o resto
+  funciona igual. Erro ou limite do Workers AI viram aviso claro sem
+  perder o texto colado; demora acima do prazo conta a reserva, porque
+  a chamada pode terminar depois e gastar cota. Testes usam binding
+  simulado/injetado; o servidor e2e injeta o simulado e roda o wrangler
+  com `--local`, e `npm run start` também é `--local`: nenhum teste ou
+  e2e chama o Workers AI real, pede login ou gasta cota. `wrangler dev`
+  sem `--local` é proibido neste projeto: o binding AI é remoto por
+  natureza, pede login e chama o modelo real gastando cota. O Workers AI real ainda não foi testado nesta troca, e o
+  plano Workers Paid não é ativado. Não há porta `LlmProvider` nem
+  segundo provedor: um uso só, sem estrutura para o futuro.
 - Technical Knowledge com recuperação sobre manuais/documentos aprovados
   e Dicas da tela com IA continuam planejados, não existem.
 - Toda saída de IA continua **assistiva**: humano aprova antes de qualquer
@@ -146,7 +160,7 @@ primeira.
 | UI | CSS próprio com tokens da identidade | Controle total, sem dependência de design system | Componentes construídos à mão |
 | Dados do Radar | Base no D1 (etapa 5), carregada da planilha oficial só pelo administrador | Nenhum dado da base nos arquivos publicados; resposta da API cortada por papel no servidor | Importação manual da planilha a cada atualização |
 | Dados compartilhados | **Cloudflare D1** (plano gratuito, decisão de Marlon 2026-12-17) atrás do Worker de API | 6 pessoas, mesmo endereço, sem servidor próprio | Migração em etapas: (1) identidade/papéis/banco, (2) RFQs e Pipeline, (3) Workspace, (4) backup, (5) base do Radar |
-| IA (Etapa 2, planejado) | Porta `LlmProvider` a criar; hoje análise determinística sem IA | Troca de provedor sem reescrever módulo | Qualidade depende de provedor/chave aprovados |
+| IA (leitura de RFQ) | Workers AI pelo binding `AI`, sem chave nem porta de provedor | Mesma conta Cloudflare, plano gratuito, sem conta nova | Cota diária de neurons; modelo real só testável depois de publicar |
 | Testes | Vitest (regras/domínio) + typecheck + build | Rápido, roda local e em CI futura | E2E de navegador entra quando houver fluxo crítico |
 | Qualidade | ESLint + TypeScript estrito | Pega erro antes da tela | Configuração inicial |
 
@@ -480,8 +494,8 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   exatamente 64 caracteres, só `0-9` e `a-f`; fora desse padrão é
   `variavel-invalida`, nomeando `ACCESS_AUD`. Regra de Marlon (2026-12-19):
   `ACCESS_TEAM_DOMAIN` e `ACCESS_AUD` podem ser gravados pelo agente,
-  porque sozinhos não dão acesso; `PRIMEIRO_ADMIN_EMAIL` e
-  `GROQ_API_KEY` só Marlon digita. Quando a identidade é recusada,
+  porque sozinhos não dão acesso; `PRIMEIRO_ADMIN_EMAIL` só Marlon
+  digita. A leitura com IA não usa Secret: é o binding `AI`. Quando a identidade é recusada,
   `/api/eu` devolve motivo de lista fixa, a variável inválida quando
   for o caso e três sim/não (cabeçalho do Access chegou, `ctx.access`
   existe e `ctx.access.aud` confere), nunca token, e-mail, AUD, domínio
@@ -575,7 +589,7 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 ## 15. Decisões pendentes de Marlon (não travam o scaffold)
 
 1. Banco/autenticação: decidido em 2026-12-17 (Cloudflare D1 + Access); falta criar conta, banco, login e secrets.
-2. Leitura de RFQ com IA: Groq no plano gratuito decidida; falta publicar e cadastrar a chave como Secret para testar a Groq real.
+2. Leitura de RFQ com IA: Workers AI no plano gratuito decidido por Marlon em 2026-12-19, sem conta nem chave de outro provedor; falta publicar a troca e testar o Workers AI real depois do merge autorizado.
 3. Papéis/permissões: definidos em 2026-12-17 para 6 pessoas (ver identidade, papéis e banco).
 4. Contato órfão Bravante Offshore: criar conta, anexar a outra ou remover?
 5. Portal piloto da Etapa 3, quando chegar a hora.

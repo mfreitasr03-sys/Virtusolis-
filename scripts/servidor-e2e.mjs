@@ -15,7 +15,6 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const EQUIPE = "equipe-exemplo.cloudflareaccess.com";
 const AUD = "0123456789abcdef".repeat(4);
 const PORTA_CHAVES = 3101;
-const PORTA_GROQ_SIMULADA = 3102;
 
 const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = publicKey.export({ format: "jwk" });
@@ -39,27 +38,6 @@ function token(email) {
   const assinatura = createSign("RSA-SHA256").update(corpo).sign(privateKey);
   return `${corpo}.${assinatura.toString("base64url")}`;
 }
-
-// Groq simulada do teste de navegador: nenhuma chamada real, nenhuma
-// chave de verdade. Devolve sugestão fixa e usage fictício.
-createServer((request, response) => {
-  let corpo = "";
-  request.on("data", (parte) => { corpo += parte; });
-  request.on("end", () => {
-    const comHtml = corpo.includes("HTML-EXEMPLO");
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({
-      choices: [{ message: { content: JSON.stringify({
-        titulo: "Iluminação sugerida pela IA",
-        referencia: "7004/2027",
-        prazoTexto: "início de janeiro, a confirmar",
-        lacunas: comHtml ? ["<script>alert(1)</script>"] : ["Quantidade não informada"],
-        campoExtra: "descartar",
-      }) } }],
-      usage: { total_tokens: 900 },
-    }));
-  });
-}).listen(PORTA_GROQ_SIMULADA, "127.0.0.1");
 
 writeFileSync(
   resolve(root, "tests/e2e/.identidade-e2e.json"),
@@ -90,6 +68,10 @@ const wrangler = spawn(
   resolve(root, "node_modules/.bin/wrangler"),
   [
     "dev",
+    // Entrada de teste injeta o binding AI simulado; --local impede
+    // qualquer ligação remota (Workers AI real, login ou cota).
+    "tests/e2e/worker-e2e.ts",
+    "--local",
     "--port", "3100",
     "--ip", "127.0.0.1",
     "--persist-to", estado,
@@ -97,8 +79,6 @@ const wrangler = spawn(
     "--var", `ACCESS_AUD:${AUD}`,
     "--var", "PRIMEIRO_ADMIN_EMAIL:admin@exemplo.test",
     "--var", `ACCESS_CERTS_URL:http://127.0.0.1:${PORTA_CHAVES}/certs`,
-    "--var", "GROQ_API_KEY:chave-ficticia-e2e",
-    "--var", `GROQ_API_URL:http://127.0.0.1:${PORTA_GROQ_SIMULADA}/chat/completions`,
   ],
   { cwd: root, stdio: "inherit", env: ambiente },
 );
