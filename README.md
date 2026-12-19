@@ -8,9 +8,11 @@ Frictape, Roxtec, Dropsafe e Wolf Safety em contas offshore/navais.
 ## Estado real
 
 Etapa 1 pronta e no GitHub (repositório público por decisão de Marlon):
-humano caça RFQ e alimenta o sistema; análise é determinística/assistiva,
-sem IA externa. Caçador de portal (Etapa 3) e IA embarcada (Etapa 2) não
-existem ainda. Arquitetura e o que é planejado:
+humano caça RFQ e alimenta o sistema; análise é determinística/assistiva.
+A leitura de RFQ com IA (Groq) existe no código, mas nada foi publicado
+e nenhuma chave foi cadastrada: sem a chave, o botão fica desativado e o
+preenchimento manual funciona igual. Caçador de portal (Etapa 3) não
+existe ainda. Arquitetura e o que é planejado:
 [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
 Dados reais de contatos nomeados nunca entram neste repositório nem nos
@@ -123,6 +125,27 @@ depois publica; se a migration falhar, não publica) e comando de build
 vazio, porque a geração segura roda na publicação. O token de build que
 a Cloudflare gera não inclui D1: em My Profile > API Tokens, adicionar
 Account > D1 > Edit a esse token antes da primeira publicação.
+
+Leitura de RFQ com IA: o botão "Ler com IA" envia só o texto colado à
+Groq (Estados Unidos), com aviso na tela antes do clique; nada de
+margem, contatos ou dados da base vai no pedido. A IA só sugere título,
+referência, prazo como texto e lacunas — nada grava sozinho, produtos e
+exclusividade continuam calculados pelas regras do servidor, e prazo
+fora do formato de data fica como texto editável até a pessoa validar.
+Limites em um lugar só (`src/domain/leituraIa.ts`): texto até 12 mil
+caracteres (acima, recusa pedindo encurtar, nunca corta), 10 leituras
+por pessoa por dia e teto de 180 mil tokens reais da equipe por dia,
+conferidos no servidor; conta a leitura que chegou à Groq e consumiu
+tokens, mesmo com resposta fora do formato, e não contam limite de
+pedidos, texto grande demais, demora sem resposta nem falha de rede.
+Texto colado e resposta da IA não são gravados em log nem no banco, só
+a contagem do dia. A chave fica só como Secret do Worker
+(`GROQ_API_KEY`), cadastrada na publicação pelo painel da Cloudflare
+(Workers & Pages > o Worker > Settings > Variables and Secrets > Add >
+Secret) ou por `wrangler secret put GROQ_API_KEY`, digitada por Marlon
+direto na tela/terminal; nunca no código, em teste, em PR ou em chat.
+Nos testes a Groq é simulada; a Groq real só será testada depois de
+publicar, com a chave cadastrada.
 
 Verificação: `npm run check` e `npm run test:e2e` (o teste de navegador
 roda sobre os arquivos de publicação servidos pelo wrangler).
