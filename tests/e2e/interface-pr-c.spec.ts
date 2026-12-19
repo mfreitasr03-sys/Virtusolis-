@@ -104,7 +104,7 @@ test("telas da apresentação usam painéis e Pipeline em colunas sem arrastar",
 
   await page.goto("/workspace?canal=%23bd-operadoras", { waitUntil: "networkidle" });
   await expect(page.getByLabel("Canais e regra do Workspace")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "#bd-operadoras" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "#bd-operadoras", exact: true })).toBeVisible();
   await expect(page.getByText("Mensagem fictícia da apresentação.")).toBeVisible();
 });
 
