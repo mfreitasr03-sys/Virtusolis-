@@ -241,7 +241,7 @@ function decodificarBase64Url(texto: string): Uint8Array {
 
 type ResultadoToken =
   | { email: string }
-  | { motivo: MotivoIdentidade; variavel?: string };
+  | { motivo: MotivoIdentidade; variavel?: string; destinosComprovante?: string[] };
 
 /** Devolve o e-mail do token válido ou o motivo fixo da recusa. Só RS256 é aceito. */
 async function emailDoToken(request: Request, env: Env): Promise<ResultadoToken> {
@@ -273,7 +273,12 @@ async function emailDoToken(request: Request, env: Env): Promise<ResultadoToken>
   }
   if (dados.iss !== `https://${env.ACCESS_TEAM_DOMAIN}`) return { motivo: "emissor-diferente" };
   const destinos = Array.isArray(dados.aud) ? dados.aud : [dados.aud];
-  if (!destinos.includes(env.ACCESS_AUD)) return { motivo: "destino-diferente" };
+  if (!destinos.includes(env.ACCESS_AUD)) {
+    return {
+      motivo: "destino-diferente",
+      destinosComprovante: destinos.filter((destino): destino is string => typeof destino === "string"),
+    };
+  }
   if (typeof dados.email !== "string" || !dados.email.includes("@")) return { motivo: "sem-email" };
 
   const urlChaves =
@@ -303,15 +308,32 @@ async function emailDoToken(request: Request, env: Env): Promise<ResultadoToken>
   return { email: dados.email.trim().toLowerCase() };
 }
 
-function diagnosticoIdentidade(
+async function hashCurto(valor: string): Promise<string> {
+  const resumo = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(valor));
+  return Array.from(new Uint8Array(resumo).slice(0, 4), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+async function diagnosticoIdentidade(
   request: Request,
   env: Env,
   ctx: ContextoWorker | undefined,
   resultado: Extract<ResultadoToken, { motivo: MotivoIdentidade }>,
 ) {
+  const destinos = resultado.destinosComprovante ?? [];
+  const compararDestinos = resultado.motivo === "destino-diferente" && Boolean(env.ACCESS_AUD);
   return {
     motivo: resultado.motivo,
     ...(resultado.variavel ? { variavel: resultado.variavel } : {}),
+    ...(compararDestinos
+      ? {
+          audComprovante: await Promise.all(destinos.map(hashCurto)),
+          audSecret: await hashCurto(env.ACCESS_AUD as string),
+          tamanhoAudSecret: (env.ACCESS_AUD as string).length,
+          tamanhoAudComprovante: destinos.map((destino) => destino.length),
+        }
+      : {}),
     cabecalhoAccessChegou: Boolean(request.headers.get("cf-access-jwt-assertion")),
     ctxAccessExiste: Boolean(ctx?.access),
     ctxAccessAudConfere: Boolean(ctx?.access && env.ACCESS_AUD && ctx.access.aud === env.ACCESS_AUD),
@@ -355,7 +377,7 @@ async function garantirPrimeiroAdmin(env: Env, email: string): Promise<void> {
 
 type Acesso =
   | { estado: "ok"; pessoa: Pessoa }
-  | { estado: "sem-identidade"; diagnostico: ReturnType<typeof diagnosticoIdentidade> }
+  | { estado: "sem-identidade"; diagnostico: Awaited<ReturnType<typeof diagnosticoIdentidade>> }
   | { estado: "sem-cadastro"; email: string }
   | { estado: "desativada"; email: string };
 
@@ -368,7 +390,7 @@ async function acesso(
   if (!("email" in resultadoToken)) {
     return {
       estado: "sem-identidade",
-      diagnostico: diagnosticoIdentidade(request, env, ctx, resultadoToken),
+      diagnostico: await diagnosticoIdentidade(request, env, ctx, resultadoToken),
     };
   }
   const email = resultadoToken.email;
@@ -3993,7 +4015,7 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
       return json({
         estado: faltando.length > 0 ? "configuracao-faltando" : "configuracao-invalida",
         aviso,
-        diagnostico: diagnosticoIdentidade(request, env, ctx, {
+        diagnostico: await diagnosticoIdentidade(request, env, ctx, {
           motivo: "variavel-invalida",
           variavel: faltando[0] ?? invalida ?? undefined,
         }),

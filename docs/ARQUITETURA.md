@@ -478,10 +478,14 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   `ACCESS_TEAM_DOMAIN` e `ACCESS_AUD` podem ser gravados pelo agente,
   porque sozinhos não dão acesso; `PRIMEIRO_ADMIN_EMAIL` e
   `GROQ_API_KEY` só Marlon digita. Quando a identidade é recusada,
-  `/api/eu` devolve só motivo de lista fixa, a variável inválida quando
+  `/api/eu` devolve motivo de lista fixa, a variável inválida quando
   for o caso e três sim/não (cabeçalho do Access chegou, `ctx.access`
   existe e `ctx.access.aud` confere), nunca token, e-mail, AUD, domínio
-  ou parte deles. Motivo de emissor/destino é pista de diagnóstico, não
+  ou parte deles. Só em `destino-diferente`, o diagnóstico acrescenta os
+  8 primeiros caracteres hexadecimais do SHA-256 de cada `aud` do
+  comprovante, na ordem, e do `ACCESS_AUD`, com o tamanho do Secret e a
+  lista de tamanhos dos `aud` do comprovante na mesma ordem; nenhum valor
+  bruto ou parte dele aparece. Motivo de emissor/destino é pista de diagnóstico, não
   prova de origem do token, porque essas conferências antecedem a da
   assinatura. Proposta registrada e **não ativada**: se o diagnóstico
   mostrar cabeçalho ausente com `ctx.access` presente, Marlon decide se
