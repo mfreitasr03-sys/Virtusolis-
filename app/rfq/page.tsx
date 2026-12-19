@@ -525,7 +525,7 @@ export default function RfqPage() {
             <button
               type="button"
               className="btn"
-              disabled={lendoIa || !text.trim() || estadoIa?.configurada === false}
+              disabled={lendoIa || !text.trim() || estadoIa?.configurada !== true}
               onClick={() => void lerComIa()}
             >
               {lendoIa ? "Lendo com IA…" : "Ler com IA"}
@@ -535,6 +535,8 @@ export default function RfqPage() {
             Ao clicar, só o texto colado acima é enviado à Groq (Estados Unidos) para sugerir título,
             referência, prazo e lacunas. Nada de margem, contatos ou dados da base vai no pedido, e
             nada é gravado sem você revisar e salvar.
+            {!estadoIa &&
+              " A leitura com IA ainda não foi confirmada pelo servidor; o botão fica desativado."}
             {estadoIa && !estadoIa.configurada &&
               " A leitura com IA não está configurada neste sistema; preencha à mão, como hoje."}
             {estadoIa?.configurada &&

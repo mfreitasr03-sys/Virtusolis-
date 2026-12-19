@@ -471,7 +471,23 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   ativo; `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` e esse e-mail são **secrets
   na Cloudflare**, nunca no repositório, e faltando algum a API nega tudo
   com aviso claro. As prévias continuam desligadas
-  (`preview_urls: false`).
+  (`preview_urls: false`). `ACCESS_TEAM_DOMAIN` é só o host terminado em
+  `.cloudflareaccess.com`, sem `https://`, barra final ou espaços;
+  `ACCESS_AUD` é a AUD tag exata da aplicação que protege o Worker, sem
+  aspas ou espaços. Regra de Marlon (2026-12-19):
+  `ACCESS_TEAM_DOMAIN` e `ACCESS_AUD` podem ser gravados pelo agente,
+  porque sozinhos não dão acesso; `PRIMEIRO_ADMIN_EMAIL` e
+  `GROQ_API_KEY` só Marlon digita. Quando a identidade é recusada,
+  `/api/eu` devolve só motivo de lista fixa, a variável inválida quando
+  for o caso e três sim/não (cabeçalho do Access chegou, `ctx.access`
+  existe e `ctx.access.aud` confere), nunca token, e-mail, AUD, domínio
+  ou parte deles. Motivo de emissor/destino é pista de diagnóstico, não
+  prova de origem do token, porque essas conferências antecedem a da
+  assinatura. Proposta registrada e **não ativada**: se o diagnóstico
+  mostrar cabeçalho ausente com `ctx.access` presente, Marlon decide se
+  uma PR futura usa `ctx.access.getIdentity()` como fonte do e-mail,
+  conferindo antes `ctx.access.aud` contra `ACCESS_AUD`; até lá a
+  validação atual continua recusando tudo que recusa hoje.
 - **Backup compartilhado (etapa 4, `migrations/0004_backup.sql`)**: só
   administrador, conferido no servidor. Exportação sem cópia no banco:
   lê em páginas por id, não grava nada e compara a marca (contagem e

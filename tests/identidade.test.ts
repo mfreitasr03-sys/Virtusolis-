@@ -119,6 +119,7 @@ describe("identidade, papéis e banco", () => {
     caminho: string,
     opcoes: { metodo?: string; token?: string; corpo?: unknown; cabecalhos?: Record<string, string> } = {},
     ambiente: Record<string, unknown> = env,
+    ctx?: Record<string, unknown>,
   ) {
     const request = new Request(`https://sistema.exemplo.test${caminho}`, {
       method: opcoes.metodo ?? "GET",
@@ -131,7 +132,7 @@ describe("identidade, papéis e banco", () => {
       },
       body: opcoes.corpo !== undefined ? JSON.stringify(opcoes.corpo) : undefined,
     });
-    const resposta = await worker.fetch(request, ambiente as never);
+    const resposta = await worker.fetch(request, ambiente as never, ctx as never);
     return { status: resposta.status, corpo: (await resposta.json()) as Record<string, never> };
   }
 
@@ -239,6 +240,50 @@ describe("identidade, papéis e banco", () => {
     chavesPublicadas = null;
     const eu = await pedir("/api/eu", { token: tokenAdmin() });
     expect(eu.corpo).toMatchObject({ estado: "sem-identidade" });
+  });
+
+  it("diagnóstico informa motivo fixo e presença do Access sem devolver valores", async () => {
+    const agora = Math.floor(Date.now() / 1000);
+    const dados = { iss: `https://${EQUIPE}`, aud: AUD, exp: agora + 3600, email: "admin@exemplo.test" };
+    const casos: [string, string | undefined, Record<string, unknown>, Record<string, unknown> | undefined][] = [
+      ["sem-cabecalho", undefined, env, undefined],
+      ["formato", "token-invalido", env, undefined],
+      ["algoritmo", assinar(chave, dados, { alg: "HS256" }), env, undefined],
+      ["emissor-diferente", tokenPara(chave, dados.email, { iss: "https://outra.cloudflareaccess.com" }), env, undefined],
+      ["destino-diferente", tokenPara(chave, dados.email, { aud: "outro" }), env, undefined],
+      ["expirado", tokenPara(chave, dados.email, { exp: agora - 1 }), env, undefined],
+      ["chave-nao-encontrada", assinar(gerarChave("desconhecida"), dados), env, undefined],
+      ["assinatura-invalida", tokenPara(gerarChave("chave-1"), dados.email), env, undefined],
+      ["sem-email", assinar(chave, { iss: dados.iss, aud: AUD, exp: dados.exp }), env, undefined],
+      ["variavel-invalida", tokenAdmin(), { ...env, ACCESS_TEAM_DOMAIN: `https://${EQUIPE}/` }, undefined],
+    ];
+    for (const [motivo, token, ambiente, ctx] of casos) {
+      const eu = await pedir("/api/eu", token ? { token } : {}, ambiente, ctx);
+      expect(eu.corpo).toMatchObject({
+        estado: motivo === "variavel-invalida" ? "configuracao-invalida" : "sem-identidade",
+        diagnostico: {
+          motivo,
+          cabecalhoAccessChegou: Boolean(token),
+          ctxAccessExiste: false,
+          ctxAccessAudConfere: false,
+        },
+      });
+      expect(JSON.stringify(eu.corpo)).not.toContain(EQUIPE);
+      expect(JSON.stringify(eu.corpo)).not.toContain(AUD);
+      expect(JSON.stringify(eu.corpo)).not.toContain(dados.email);
+      if (token) expect(JSON.stringify(eu.corpo)).not.toContain(token);
+    }
+    const variavel = await pedir("/api/eu", { token: tokenAdmin() }, { ...env, ACCESS_AUD: " aud " });
+    expect(variavel.corpo).toMatchObject({ diagnostico: { motivo: "variavel-invalida", variavel: "ACCESS_AUD" } });
+    const comCtx = await pedir("/api/eu", {}, env, { access: { aud: AUD } });
+    expect(comCtx.corpo).toMatchObject({
+      diagnostico: { motivo: "sem-cabecalho", cabecalhoAccessChegou: false, ctxAccessExiste: true, ctxAccessAudConfere: true },
+    });
+    expect(JSON.stringify(comCtx.corpo)).not.toContain(AUD);
+    const ctxAudErrada = await pedir("/api/eu", {}, env, { access: { aud: "outra" } });
+    expect(ctxAudErrada.corpo).toMatchObject({
+      diagnostico: { ctxAccessExiste: true, ctxAccessAudConfere: false },
+    });
   });
 
   it("troca periódica de chaves não derruba o acesso", async () => {
