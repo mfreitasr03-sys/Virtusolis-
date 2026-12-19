@@ -35,12 +35,14 @@ O sistema inteiro é gerado como site estático, sem dado da base nos
 arquivos. A geração para publicação (`npm run build:publicacao`, pasta
 `out-publicacao/`) falha se qualquer nome de contato — da base de
 exemplo ou da base real local, quando ela existe no ambiente — aparecer
-em qualquer arquivo publicado. A configuração da Cloudflare (`wrangler.jsonc`,
-Worker só de arquivos estáticos, endereços públicos desligados) aponta
-só para a pasta de publicação e roda a geração segura antes de qualquer
-envio. `npm run start` serve essa prévia de publicação localmente;
- Nada foi publicado ainda: conta, login (Cloudflare Access) e
-publicação dependem de decisão de Marlon.
+em qualquer arquivo publicado. A configuração da Cloudflare (`wrangler.jsonc`)
+aponta só para a pasta de publicação e roda a geração segura antes de
+qualquer envio. O endereço `workers.dev` está ligado na configuração
+para a publicação protegida pelo Cloudflare Access em todo o tráfego
+(All traffic), com as prévias desligadas (`preview_urls: false`), e o
+`database_id` é o do D1 `virtusolis` já criado (o id não é segredo).
+`npm run start` serve essa prévia de publicação localmente. Nada foi
+publicado ainda: publicar só depois de conferir a proteção ativa.
 
 Identidade, papéis, banco, backup e base do Radar (etapas 1 a 5 dos dados compartilhados):
 um Worker pequeno atende `/api/*`, valida o token do Cloudflare Access e
