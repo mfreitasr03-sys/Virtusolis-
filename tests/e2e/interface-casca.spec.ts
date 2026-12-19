@@ -66,6 +66,42 @@ test("casca celular tem cinco itens, Mais abre o restante e nada transborda", as
   expect((await mais.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
   await expect(menu.getByRole("link", { name: "Workspace", exact: true })).toBeHidden();
 
+  const rotulosBarra = await menu.evaluate((nav) =>
+    [...nav.querySelectorAll(".nav-principal .nav-rotulo, .nav-mais-botao > span:last-child")]
+      .sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x)
+      .map((rotulo) => {
+      const elemento = rotulo as HTMLElement;
+      const estilo = getComputedStyle(elemento);
+      return {
+        texto: elemento.innerText.trim(),
+        linhas: elemento.getClientRects().length,
+        altura: elemento.getBoundingClientRect().height,
+        alturaLinha: Number.parseFloat(estilo.lineHeight),
+        quebra: estilo.whiteSpace,
+      };
+    }),
+  );
+  expect(rotulosBarra.map((rotulo) => rotulo.texto)).toEqual(["Início", "Radar", "RFQ", "Pipeline", "Mais"]);
+  for (const rotulo of rotulosBarra) {
+    expect(rotulo.linhas, rotulo.texto).toBe(1);
+    expect(rotulo.altura, rotulo.texto).toBeLessThanOrEqual(rotulo.alturaLinha * 1.5);
+    expect(rotulo.quebra, rotulo.texto).toBe("nowrap");
+  }
+
+  await mais.click();
+  const fundoPainel = await menu.evaluate((nav) => getComputedStyle(nav).backgroundColor);
+  expect(fundoPainel).toMatch(/^rgb\(/);
+  const camada = page.locator(".nav-fundo");
+  await expect(camada).toBeVisible();
+  const fundoCamada = await camada.evaluate((elemento) => getComputedStyle(elemento).backgroundColor);
+  expect(fundoCamada).toMatch(/^rgba\(0, 0, 0, 0\.[1-9]/);
+  await camada.click({ position: { x: 20, y: 20 } });
+  await expect(menu.getByRole("link", { name: "Workspace", exact: true })).toBeHidden();
+
+  await mais.click();
+  await page.keyboard.press("Escape");
+  await expect(menu.getByRole("link", { name: "Workspace", exact: true })).toBeHidden();
+
   await mais.click();
   for (const nome of [
     "Caçador de RFQs, manual",
@@ -89,6 +125,7 @@ test("casca celular tem cinco itens, Mais abre o restante e nada transborda", as
   await expect(page).toHaveURL(/\/workspace\?canal=%23bd-operadoras/);
   await expect(page.getByRole("button", { name: "#bd-operadoras" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Mensagem em #bd-operadoras")).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Workspace", exact: true })).toBeHidden();
 
   await page.getByRole("button", { name: "Mais" }).click();
   await menu.getByRole("link", { name: "#cotacoes-rfq", exact: true }).click();

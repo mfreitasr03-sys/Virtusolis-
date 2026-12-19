@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { CHANNELS } from "../domain/workspace";
 
 export interface PermissoesCasca {
@@ -22,7 +22,7 @@ interface ItemMenu {
 }
 
 const ITENS: ItemMenu[] = [
-  { href: "/", rotulo: "Dashboard", icone: "▦", principal: 1 },
+  { href: "/", rotulo: "Dashboard", rotuloCurto: "Início", icone: "▦", principal: 1 },
   { href: "/cacador", rotulo: "Caçador de RFQs", nomeAcessivel: "Caçador de RFQs, manual", icone: "◎", selo: "Manual" },
   { href: "/rfq", rotulo: "RFQ Intelligence", rotuloCurto: "RFQ", icone: "▤", principal: 3 },
   { href: "/radar", rotulo: "BD Radar", rotuloCurto: "Radar", icone: "⌁", principal: 2 },
@@ -81,8 +81,19 @@ function NavConteudo({
 
   const fecharMais = () => setMaisAberto(false);
 
+  useEffect(() => {
+    if (!maisAberto) return;
+    const aoTeclar = (evento: KeyboardEvent) => {
+      if (evento.key === "Escape") setMaisAberto(false);
+    };
+    document.addEventListener("keydown", aoTeclar);
+    return () => document.removeEventListener("keydown", aoTeclar);
+  }, [maisAberto]);
+
   return (
-    <nav
+    <>
+      {maisAberto && <div className="nav-fundo" aria-hidden="true" onClick={fecharMais} />}
+      <nav
       id="menu-modulos"
       className={`nav${maisAberto ? " aberto" : ""}`}
       aria-label="Módulos"
@@ -167,7 +178,8 @@ function NavConteudo({
           </span>
         </div>
       )}
-    </nav>
+      </nav>
+    </>
   );
 }
 
