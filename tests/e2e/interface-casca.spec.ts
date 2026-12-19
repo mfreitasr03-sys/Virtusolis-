@@ -107,7 +107,7 @@ test("atalhos de importar, backup e pessoas só aparecem para quem pode usar", a
   await page.goto("/", { waitUntil: "networkidle" });
 
   const menu = page.getByRole("navigation", { name: "Módulos" });
-  await expect(menu.getByRole("link", { name: "Dashboard" })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
   await expect(menu.getByRole("link", { name: "Importar base" })).toHaveCount(0);
   await expect(menu.getByRole("link", { name: "Backup" })).toHaveCount(0);
   await expect(menu.getByRole("link", { name: "Pessoas e papéis" })).toHaveCount(0);
