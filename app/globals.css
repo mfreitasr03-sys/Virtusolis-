@@ -314,3 +314,70 @@ button, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), sel
     background: #0d1015;
   }
 }
+
+/* Dashboard (PR B): cards e gráficos SVG/CSS, sem biblioteca nova. */
+.dashboard-top h1 { font-size: clamp(2rem, 5vw, 3rem); }
+.dashboard-cards {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px; margin-bottom: 16px;
+}
+.dashboard-card { border-left: 5px solid var(--gold); min-width: 0; }
+.dashboard-card-1 { border-left-color: var(--success); }
+.dashboard-card-2 { border-left-color: #38bdf8; }
+.dashboard-card-label {
+  color: var(--muted); font-size: 0.78rem; font-weight: 800;
+  letter-spacing: 0.05em; text-transform: uppercase;
+}
+.dashboard-card-value {
+  font-size: clamp(1.55rem, 3vw, 2.1rem); font-weight: 850;
+  line-height: 1.15; margin-top: 7px; overflow-wrap: anywhere;
+}
+.dashboard-card-detail { color: var(--muted); font-size: 0.84rem; margin-top: 5px; }
+.dashboard-charts {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px; margin-bottom: 16px;
+}
+.dashboard-chart h2, .dashboard-deadlines h2, .dashboard-actions h2 { margin-top: 0; }
+.bar-list { display: grid; gap: 17px; }
+.bar-label {
+  display: flex; justify-content: space-between; gap: 12px;
+  font-size: 0.9rem; margin-bottom: 7px;
+}
+.bar-label span:first-child { font-weight: 750; }
+.bar-label span:last-child { color: var(--muted); text-align: right; }
+.bar-track { display: block; width: 100%; height: 10px; }
+.bar-background { fill: #2a303b; }
+.bar-fill-0 { fill: var(--gold); }
+.bar-fill-1 { fill: #38bdf8; }
+.bar-fill-2 { fill: var(--success); }
+.dashboard-margin {
+  border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 12px;
+  background: var(--gold-soft); padding: 12px 14px;
+}
+.dashboard-bottom {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
+  gap: 14px; align-items: start;
+}
+.dashboard-deadlines ul { list-style: none; display: grid; gap: 9px; margin: 0; padding: 0; }
+.dashboard-deadlines li {
+  display: grid; grid-template-columns: minmax(110px, auto) minmax(0, 1fr) auto;
+  gap: 14px; align-items: center; border: 1px solid var(--border);
+  border-radius: 11px; padding: 12px; min-height: 52px;
+}
+.dashboard-deadlines strong { color: var(--gold); overflow-wrap: anywhere; }
+.dashboard-deadlines span { min-width: 0; overflow-wrap: anywhere; }
+.dashboard-deadlines time { color: var(--muted); font-weight: 750; white-space: nowrap; }
+.dashboard-actions { display: grid; gap: 10px; }
+.dashboard-actions .btn { width: 100%; min-height: 50px; text-decoration: none; }
+
+@media (max-width: 980px) {
+  .dashboard-charts { grid-template-columns: 1fr; }
+  .dashboard-bottom { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  .dashboard-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .dashboard-card { padding: 14px; }
+  .dashboard-card-value { font-size: 1.55rem; }
+  .dashboard-deadlines li { grid-template-columns: 1fr auto; gap: 5px 12px; }
+  .dashboard-deadlines li span { grid-column: 1 / -1; grid-row: 2; }
+}
