@@ -20,6 +20,7 @@
  */
 import {
   classifyRfqText,
+  forecast,
   evaluateRfqExclusivity,
   modalityForAccount,
 } from "../src/domain/rules";
@@ -3077,31 +3078,169 @@ async function listarRadar(request: Request, env: Env, ator: Pessoa): Promise<Re
   return json({ ...base, contas: lista, selecionada, orfaos });
 }
 
+const ROTULOS_ESTAGIO_DASHBOARD: Record<string, string> = {
+  qualificacao: "Qualificação",
+  proposta: "Proposta",
+  negociacao: "Negociação",
+  fechamento: "Fechamento",
+  ganha: "Ganha",
+  perdida: "Perdida",
+};
+
+function instantePrazo(prazo: string): number | null {
+  const iso = prazo.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const br = prazo.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const partes = iso
+    ? [Number(iso[1]), Number(iso[2]), Number(iso[3])]
+    : br ? [Number(br[3]), Number(br[2]), Number(br[1])] : null;
+  if (!partes) return null;
+  const instante = Date.UTC(partes[0], partes[1] - 1, partes[2]);
+  const data = new Date(instante);
+  return data.getUTCFullYear() === partes[0] &&
+      data.getUTCMonth() === partes[1] - 1 && data.getUTCDate() === partes[2]
+    ? instante
+    : null;
+}
+
 async function dashboardRadar(env: Env, ator: Pessoa): Promise<Response> {
   const permissoes = PERMISSOES[ator.papel];
   const carregada = await baseRadarCarregada(env);
-  if (!carregada) {
-    return json({ carregada, podeImportar: permissoes.importarBase, kpis: null });
-  }
-  const accounts = analisarDados<SeedData["accounts"][number]>(
-    await linhasRadarAtivas(env, "contas"),
-  );
-  const contacts = analisarDados<SeedData["contacts"][number]>(
-    await linhasRadarAtivas(env, "contatos"),
-  );
-  const offers = analisarDados<SeedData["offers"][number]>(
-    await linhasRadarAtivas(env, "ofertas"),
-  );
+  const accounts = carregada
+    ? analisarDados<SeedData["accounts"][number]>(await linhasRadarAtivas(env, "contas"))
+    : [];
+  const offers = carregada
+    ? analisarDados<SeedData["offers"][number]>(await linhasRadarAtivas(env, "ofertas"))
+    : [];
+  // Quem não pode ver contatos não recebe nem a contagem: a consulta nem
+  // roda e os campos de contato saem da resposta, não só da tela.
+  const contacts = carregada && permissoes.verContatos
+    ? analisarDados<SeedData["contacts"][number]>(await linhasRadarAtivas(env, "contatos"))
+    : [];
   const seed: SeedData = {
     accounts,
     contacts,
     offers,
     orphanContacts: contacts.filter((contato) => contato.accountId === null),
   };
+  const kpisCompletos = carregada ? dashboardKpis(seed) : null;
+  const kpis: Record<string, number> | null = kpisCompletos ? { ...kpisCompletos } : null;
+  if (kpis && !permissoes.verContatos) {
+    delete kpis.contacts;
+    delete kpis.directBuyers;
+    delete kpis.orphanContacts;
+  }
+
+  const { results: rfqs } = await env.DB.prepare(
+    `SELECT conta, titulo, referencia, prazo FROM rfqs
+     WHERE apagado_em IS NULL ORDER BY criado_em DESC, rowid DESC`,
+  ).bind().all<{ conta: string; titulo: string; referencia: string | null; prazo: string | null }>();
+  const { results: oportunidades } = await env.DB.prepare(
+    `SELECT conta, titulo, estagio, valor_brl, probabilidade, exclusiva_frictape
+     FROM oportunidades WHERE apagado_em IS NULL ORDER BY criado_em DESC, rowid DESC`,
+  ).bind().all<{
+    conta: string; titulo: string; estagio: string;
+    valor_brl: number | null; probabilidade: number | null; exclusiva_frictape: number;
+  }>();
+  const abertas = oportunidades.filter((opp) => opp.estagio !== "ganha" && opp.estagio !== "perdida");
+  const totais = forecast(abertas.map((opp, indice) => ({
+    id: String(indice), accountName: opp.conta, title: opp.titulo, stage: opp.estagio,
+    valueBrl: opp.valor_brl, probability: opp.probabilidade,
+    exclusiveFrictape: opp.exclusiva_frictape === 1,
+  })));
+  const porEstagio = PIPELINE_STAGES
+    .filter((estagio) => estagio !== "ganha" && estagio !== "perdida")
+    .map((estagio) => {
+      const doEstagio = abertas.filter((opp) => opp.estagio === estagio);
+      return {
+        estagio,
+        rotulo: ROTULOS_ESTAGIO_DASHBOARD[estagio] ?? estagio,
+        quantidade: doEstagio.length,
+        quantidadeComValor: doEstagio.filter((opp) => opp.valor_brl !== null).length,
+        totalBrl: doEstagio.reduce((soma, opp) => soma + Math.max(0, opp.valor_brl ?? 0), 0),
+      };
+    });
+  // Oportunidade não guarda produto: o gráfico usa o produto de abertura
+  // da conta no Radar, e exclusiva Frictape manda sobre a aderência.
+  const produtoPorConta = new Map(accounts.map((conta) => {
+    const oferta = offers.find((item) => item.accountId === conta.id);
+    const aderencia = foldText(oferta?.strongestFit ?? "");
+    const produto = ["Wolf Safety", "Frictape", "Roxtec", "Dropsafe"].find(
+      (nome) => aderencia.includes(foldText(nome)),
+    ) ?? "A validar";
+    return [foldText(conta.name), produto];
+  }));
+  const produtos = ["Wolf Safety", "Frictape", "Roxtec", "Dropsafe", "A validar"]
+    .map((produto) => {
+      const doProduto = abertas.filter((opp) =>
+        (opp.exclusiva_frictape === 1
+          ? "Frictape"
+          : produtoPorConta.get(foldText(opp.conta)) ?? "A validar") === produto);
+      return {
+        produto,
+        quantidade: doProduto.length,
+        quantidadeComValor: doProduto.filter((opp) => opp.valor_brl !== null).length,
+        totalBrl: doProduto.reduce((soma, opp) => soma + Math.max(0, opp.valor_brl ?? 0), 0),
+      };
+    })
+    .filter((item) => item.quantidade > 0);
+  const modalidades = accounts.map((conta) => modalityForAccount(conta.name));
+
   return json({
     carregada,
     podeImportar: permissoes.importarBase,
-    kpis: dashboardKpis(seed),
+    podeBackup: permissoes.backup,
+    kpis,
+    dashboard: {
+      contasAtivas: accounts.length,
+      prioridades: (["A", "B", "C"] as const).map((prioridade) => ({
+        prioridade,
+        total: accounts.filter((conta) => conta.priority === prioridade).length,
+      })),
+      ...(permissoes.verContatos
+        ? {
+            contatos: {
+              total: contacts.length,
+              compradoresDiretos: contacts.filter((contato) =>
+                contato.buyingRole.startsWith("Comprador direto")).length,
+            },
+          }
+        : {}),
+      // Margem só existe na resposta de quem pode ver margem; para os
+      // outros papéis o campo nem é montado.
+      ...(permissoes.verMargem
+        ? {
+            margem: {
+              contasComModalidadeConfirmada: modalidades.filter(
+                (modalidade) => modalidade.modality !== "a-confirmar").length,
+              contasAConfirmar: modalidades.filter(
+                (modalidade) => modalidade.modality === "a-confirmar").length,
+            },
+          }
+        : {}),
+      rfqsAbertas: rfqs.length,
+      proximosPrazos: rfqs
+        .map((rfq) => ({ rfq, instante: instantePrazo((rfq.prazo ?? "").trim()) }))
+        .filter((item) => item.instante !== null &&
+          item.instante >= instantePrazo(diaHojeSaoPaulo())!)
+        .sort((a, b) => a.instante! - b.instante!)
+        .slice(0, 3)
+        .map((item) => item.rfq)
+        .map((rfq) => ({
+          conta: rfq.conta,
+          titulo: rfq.titulo,
+          referencia: rfq.referencia ?? "",
+          prazo: rfq.prazo ?? "",
+        })),
+      pipeline: {
+        brutoBrl: Math.round(totais.grossBrl * 100) / 100,
+        ponderadoBrl: Math.round(totais.weightedBrl * 100) / 100,
+        oportunidadesAbertas: abertas.length,
+        oportunidadesComValor: totais.counted,
+        porEstagio,
+        porProduto: produtos,
+      },
+      ia: await dadosEstadoIa(env, ator),
+    },
   });
 }
 
@@ -3136,7 +3275,7 @@ async function usoIaPessoa(env: Env, dia: string, pessoaId: string) {
   return linha ?? { leituras: 0 };
 }
 
-async function estadoIa(env: Env, ator: Pessoa): Promise<Response> {
+async function dadosEstadoIa(env: Env, ator: Pessoa) {
   const dia = diaHojeSaoPaulo();
   const uso = await usoIaPessoa(env, dia, ator.id);
   const equipe = await env.DB.prepare(
@@ -3146,7 +3285,7 @@ async function estadoIa(env: Env, ator: Pessoa): Promise<Response> {
     "SELECT COALESCE(SUM(estimativa), 0) AS total FROM ia_reserva WHERE dia = ? AND criado_em >= ?",
   ).bind(dia, new Date(Date.now() - IA_RESERVA_VALIDADE_MS).toISOString())
     .first<{ total: number }>();
-  return json({
+  return {
     configurada: iaConfigurada(env),
     limiteCaracteres: LIMITE_CARACTERES_IA,
     leiturasPorDia: LEITURAS_POR_PESSOA_DIA,
@@ -3154,7 +3293,11 @@ async function estadoIa(env: Env, ator: Pessoa): Promise<Response> {
     cotaEquipeAcabouHoje:
       (equipe?.neurons ?? 0) + (reservas?.total ?? 0) >= NEURONS_EQUIPE_DIA,
     recusasCotaHoje: equipe?.recusas_cota ?? 0,
-  });
+  };
+}
+
+async function estadoIa(env: Env, ator: Pessoa): Promise<Response> {
+  return json(await dadosEstadoIa(env, ator));
 }
 
 async function registrarUsoIa(env: Env, dia: string, pessoaId: string, neurons: number) {

@@ -27,7 +27,7 @@ primeira.
 
 ### Etapa 1 — Estrutura comercial sem Caçador (agora)
 
-- **Dashboard primeiro**: KPIs reais da base, RFQ real em destaque, atalhos.
+- **Dashboard primeiro**: cards e gráficos SVG/CSS de contas, RFQs, Pipeline, prazos e leituras de IA, com corte de contatos/margem por papel no servidor, RFQ real em destaque e atalhos.
 - **BD Radar entra**: consulta da base real (busca/filtros por prioridade,
   maior aderência, portal), detalhe da conta com oferta, cross-sell, portal,
   contatos comprador/especificador e modalidade de compra. Radar nesta etapa
@@ -237,7 +237,7 @@ aparece na conferência como removido + novo.
 
 ## 7. Módulos e fluxos principais
 
-1. **Dashboard** → KPIs reais, RFQ real 7004707427, contas A, atalhos.
+1. **Dashboard** → leitura agregada do banco (contas/prioridades, RFQs/prazos, Pipeline por estágio/produto, forecast e IA), cortada por papel no servidor; gráficos SVG/CSS sem biblioteca nova, RFQ real 7004707427 e atalhos.
    Backup compartilhado (etapa 4, só administrador) exporta RFQs com
    texto completo, Pipeline, Workspace e vínculos de autor restaurado
    do banco em arquivo JSON
