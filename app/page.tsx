@@ -42,18 +42,17 @@ function dataPrazo(prazo: string): string {
   return iso ? `${iso[3]}/${iso[2]}/${iso[1]}` : prazo;
 }
 
-function GraficoBarras({ titulo, barras }: { titulo: string; barras: Barra[] }) {
+function GraficoBarras({ titulo, barras, href }: { titulo: string; barras: Barra[]; href: string }) {
   const maior = Math.max(1, ...barras.map((barra) => barra.valor));
   return (
-    <article className="card dashboard-chart">
+    <Link className="card dashboard-chart dashboard-card-link" href={href}>
       <h2>{titulo}</h2>
       {barras.length === 0 ? <p className="muted">Nada para mostrar ainda.</p> : (
         <div className="bar-list">
           {barras.map((barra, indice) => (
             <div className="bar-row" key={`${barra.rotulo}-${indice}`}>
               <div className="bar-label"><span>{barra.rotulo}</span><span>{barra.detalhe}</span></div>
-              <svg className="bar-track" viewBox="0 0 100 8" preserveAspectRatio="none" role="img"
-                aria-label={`${barra.rotulo}: ${barra.detalhe}`}>
+              <svg className="bar-track" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true">
                 <rect width="100" height="8" rx="4" className="bar-background" />
                 <rect width={Math.max(barra.valor > 0 ? 2 : 0, (barra.valor / maior) * 100)}
                   height="8" rx="4" className={`bar-fill bar-fill-${indice % 3}`} />
@@ -62,7 +61,7 @@ function GraficoBarras({ titulo, barras }: { titulo: string; barras: Barra[] }) 
           ))}
         </div>
       )}
-    </article>
+    </Link>
   );
 }
 
@@ -91,16 +90,16 @@ export default function DashboardPage() {
 
   const dashboard = dados?.dashboard;
   const cards = dashboard ? [
-    { rotulo: "Contas ativas", valor: String(dashboard.contasAtivas), detalhe: dados.carregada ? "base no banco" : "base não carregada" },
+    { rotulo: "Contas ativas", href: "/radar", valor: String(dashboard.contasAtivas), detalhe: dados.carregada ? "base no banco" : "base não carregada" },
     ...(dashboard.contatos ? [{
-      rotulo: "Contatos", valor: String(dashboard.contatos.total),
+      rotulo: "Contatos", href: "/radar", valor: String(dashboard.contatos.total),
       detalhe: dados.carregada ? `${dashboard.contatos.compradoresDiretos} compradores diretos` : "base não carregada",
     }] : []),
-    { rotulo: "RFQs abertas", valor: String(dashboard.rfqsAbertas), detalhe: "registradas pela equipe" },
-    { rotulo: "Pipeline bruto", valor: brlCurto(dashboard.pipeline.brutoBrl), detalhe: `${dashboard.pipeline.oportunidadesComValor} de ${dashboard.pipeline.oportunidadesAbertas} com valor informado` },
-    { rotulo: "Forecast ponderado", valor: brlCurto(dashboard.pipeline.ponderadoBrl), detalhe: brl(dashboard.pipeline.ponderadoBrl) },
+    { rotulo: "RFQs abertas", href: "/rfq", valor: String(dashboard.rfqsAbertas), detalhe: "registradas pela equipe" },
+    { rotulo: "Pipeline bruto", href: "/pipeline", valor: brlCurto(dashboard.pipeline.brutoBrl), detalhe: `${dashboard.pipeline.oportunidadesComValor} de ${dashboard.pipeline.oportunidadesAbertas} com valor informado` },
+    { rotulo: "Forecast ponderado", href: "/pipeline", valor: brlCurto(dashboard.pipeline.ponderadoBrl), detalhe: brl(dashboard.pipeline.ponderadoBrl) },
     {
-      rotulo: "Leituras IA", valor: dashboard.ia.configurada ? String(dashboard.ia.restantesHoje) : "—",
+      rotulo: "Leituras IA", href: "/rfq", valor: dashboard.ia.configurada ? String(dashboard.ia.restantesHoje) : "—",
       detalhe: dashboard.ia.configurada
         ? dashboard.ia.cotaEquipeAcabouHoje ? "cota da equipe acabou hoje" : "restantes para você hoje"
         : "não configurada",
@@ -139,26 +138,27 @@ export default function DashboardPage() {
 
             <div className="dashboard-cards">
               {cards.map((card, indice) => (
-                <article className={`card dashboard-card dashboard-card-${indice % 3}`} key={card.rotulo}>
+                <Link className={`card dashboard-card dashboard-card-link dashboard-card-${indice % 3}`}
+                  href={card.href} key={card.rotulo}>
                   <div className="dashboard-card-label">{card.rotulo}</div>
                   <div className="dashboard-card-value">{card.valor}</div>
                   <div className="dashboard-card-detail">{card.detalhe}</div>
-                </article>
+                </Link>
               ))}
             </div>
 
             <div className="dashboard-charts">
-              <GraficoBarras titulo="Contas por prioridade" barras={dashboard.prioridades.map((item) => ({
+              <GraficoBarras titulo="Contas por prioridade" href="/radar" barras={dashboard.prioridades.map((item) => ({
                 rotulo: `Prioridade ${item.prioridade}`,
                 valor: item.total,
                 detalhe: `${item.total} ${item.total === 1 ? "conta" : "contas"}`,
               }))} />
-              <GraficoBarras titulo="Pipeline por estágio" barras={dashboard.pipeline.porEstagio.map((item) => ({
+              <GraficoBarras titulo="Pipeline por estágio" href="/pipeline" barras={dashboard.pipeline.porEstagio.map((item) => ({
                 rotulo: item.rotulo,
                 valor: item.totalBrl,
                 detalhe: item.quantidadeComValor === 0 && item.quantidade > 0 ? "sem valor informado" : `${brl(item.totalBrl)} · ${item.quantidade} ${item.quantidade === 1 ? "oportunidade" : "oportunidades"}`,
               }))} />
-              <GraficoBarras titulo="Oportunidades por produto de abertura" barras={dashboard.pipeline.porProduto.map((item) => ({
+              <GraficoBarras titulo="Oportunidades por produto de abertura" href="/pipeline" barras={dashboard.pipeline.porProduto.map((item) => ({
                 rotulo: item.produto,
                 valor: item.totalBrl,
                 detalhe: item.quantidadeComValor === 0 && item.quantidade > 0 ? "sem valor informado" : `${brl(item.totalBrl)} · ${item.quantidade} ${item.quantidade === 1 ? "oportunidade" : "oportunidades"}`,
@@ -174,7 +174,7 @@ export default function DashboardPage() {
             )}
 
             <div className="dashboard-bottom">
-              <article className="card dashboard-deadlines">
+              <Link className="card dashboard-deadlines dashboard-card-link" href="/rfq">
                 <h2>Próximos prazos de RFQ</h2>
                 {dashboard.proximosPrazos.length === 0 ? (
                   <p className="muted">Nenhuma RFQ com prazo futuro válido informado.</p>
@@ -189,7 +189,7 @@ export default function DashboardPage() {
                     ))}
                   </ul>
                 )}
-              </article>
+              </Link>
 
               <article className="card dashboard-actions">
                 <h2>Ações rápidas</h2>

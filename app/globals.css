@@ -326,6 +326,20 @@ button:disabled:hover, button:disabled:focus,
   gap: 12px; margin-bottom: 16px;
 }
 .dashboard-card { border-left: 5px solid var(--gold); min-width: 0; }
+.dashboard-card-link {
+  display: block; color: var(--text); text-decoration: none; cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease;
+}
+.dashboard-card-link:hover, .dashboard-card-link:active {
+  border-top-color: rgba(245, 158, 11, 0.72); border-right-color: rgba(245, 158, 11, 0.72);
+  border-bottom-color: rgba(245, 158, 11, 0.72); background: #202733;
+}
+.dashboard-card-link:active { transform: translateY(1px); }
+.dashboard-card-link:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-card-link { transition: none; }
+  .dashboard-card-link:active { transform: none; }
+}
 .dashboard-card-1 { border-left-color: var(--success); }
 .dashboard-card-2 { border-left-color: #38bdf8; }
 .dashboard-card-label {

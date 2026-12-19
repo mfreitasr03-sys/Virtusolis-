@@ -87,6 +87,60 @@ test("Dashboard corta contatos e margem dos papéis sem permissão", async ({ pa
   }
 });
 
+const cardsClicaveis = [
+  ["Contas ativas", "/radar"],
+  ["Contatos", "/radar"],
+  ["RFQs abertas", "/rfq"],
+  ["Pipeline bruto", "/pipeline"],
+  ["Forecast ponderado", "/pipeline"],
+  ["Leituras IA", "/rfq"],
+  ["Contas por prioridade", "/radar"],
+  ["Pipeline por estágio", "/pipeline"],
+  ["Oportunidades por produto de abertura", "/pipeline"],
+  ["Próximos prazos de RFQ", "/rfq"],
+] as const;
+
+for (const largura of [1280, 390]) {
+  test(`Dashboard em ${largura}px abre a tela de cada card clicável e volta`, async ({ page }) => {
+    await page.setViewportSize({ width: largura, height: largura === 390 ? 844 : 900 });
+    await entrarComo(page, tokens().admin);
+
+    for (const [nome, destino] of cardsClicaveis) {
+      await page.goto("/", { waitUntil: "networkidle" });
+      const indicadores = page.getByLabel("Indicadores da base");
+      const card = indicadores.getByRole("link", { name: new RegExp(`^${nome}`) });
+      await expect(card).toHaveAttribute("href", destino);
+      await card.click();
+      await expect(page).toHaveURL(new RegExp(`${destino}$`));
+      await page.goBack({ waitUntil: "networkidle" });
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+    }
+  });
+}
+
+test("Cards do Dashboard respeitam procurement e estagiária", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  await entrarComo(page, tokens().procurement);
+  await page.goto("/", { waitUntil: "networkidle" });
+  let indicadores = page.getByLabel("Indicadores da base");
+  await expect(indicadores.getByRole("link", { name: /^Contatos/ })).toHaveAttribute("href", "/radar");
+  await expect(indicadores.getByText(/^Margem:/)).toHaveCount(0);
+  await indicadores.getByRole("link", { name: /^Contatos/ }).click();
+  await expect(page).toHaveURL(/\/radar$/);
+
+  await entrarComo(page, tokens().estagiaria);
+  await page.goto("/", { waitUntil: "networkidle" });
+  indicadores = page.getByLabel("Indicadores da base");
+  await expect(indicadores.getByRole("link", { name: /^Contatos/ })).toHaveCount(0);
+  await expect(indicadores.getByText(/^Margem:/)).toHaveCount(0);
+  await indicadores.getByRole("link", { name: /^Contas ativas/ }).click();
+  await expect(page).toHaveURL(/\/radar$/);
+  await expect(page.getByText(/conta\(s\) ativa\(s\)/)).toBeVisible();
+  await expect(page.getByText("Contatos", { exact: true })).toHaveCount(0);
+});
+
 test("Dashboard celular em 390px não transborda e ações têm toque de 44px", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await entrarComo(page, tokens().admin);

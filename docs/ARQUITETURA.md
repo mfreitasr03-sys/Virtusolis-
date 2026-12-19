@@ -27,7 +27,7 @@ primeira.
 
 ### Etapa 1 — Estrutura comercial sem Caçador (agora)
 
-- **Dashboard primeiro**: cards e gráficos SVG/CSS de contas, RFQs, Pipeline, prazos e leituras de IA, com corte de contatos/margem por papel no servidor, RFQ real em destaque e atalhos, sem repetir a lista de módulos do menu nem o bloco de Backup.
+- **Dashboard primeiro**: cards e gráficos SVG/CSS de contas, RFQs, Pipeline, prazos e leituras de IA, clicáveis para a tela correspondente sem filtro pré-aplicado, com corte de contatos/margem por papel no servidor, RFQ real em destaque e atalhos, sem repetir a lista de módulos do menu nem o bloco de Backup.
 - **BD Radar entra**: consulta da base real (busca/filtros por prioridade,
   maior aderência, portal), detalhe da conta com oferta, cross-sell, portal,
   contatos comprador/especificador e modalidade de compra. Radar nesta etapa
