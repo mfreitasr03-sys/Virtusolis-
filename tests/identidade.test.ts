@@ -1,4 +1,4 @@
-import { generateKeyPairSync, createSign, randomUUID } from "node:crypto";
+import { generateKeyPairSync, createHash, createSign, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -284,6 +284,49 @@ describe("identidade, papéis e banco", () => {
     expect(ctxAudErrada.corpo).toMatchObject({
       diagnostico: { ctxAccessExiste: true, ctxAccessAudConfere: false },
     });
+  });
+
+  it("destino diferente compara hashes curtos e tamanhos sem devolver os AUDs", async () => {
+    const audsComprovante = ["aud-ficticio-um", "aud-ficticio-dois-mais-longo"];
+    const hashCurto = (valor: string) =>
+      createHash("sha256").update(valor).digest("hex").slice(0, 8);
+    const eu = await pedir("/api/eu", {
+      token: tokenPara(chave, "admin@exemplo.test", { aud: audsComprovante }),
+    });
+    expect(eu.corpo).toMatchObject({
+      estado: "sem-identidade",
+      diagnostico: {
+        motivo: "destino-diferente",
+        audComprovante: audsComprovante.map(hashCurto),
+        audSecret: hashCurto(AUD),
+        tamanhoAudSecret: AUD.length,
+        tamanhoAudComprovante: audsComprovante.map((aud) => aud.length),
+      },
+    });
+    const resposta = JSON.stringify(eu.corpo);
+    for (const valor of [AUD, ...audsComprovante]) expect(resposta).not.toContain(valor);
+
+    const outroMotivo = await pedir("/api/eu", {
+      token: tokenPara(chave, "admin@exemplo.test", { iss: "https://outra.cloudflareaccess.com" }),
+    });
+    const diagnosticoOutro = (outroMotivo.corpo as unknown as { diagnostico: Record<string, unknown> }).diagnostico;
+    for (const campo of ["audComprovante", "audSecret", "tamanhoAudSecret", "tamanhoAudComprovante"]) {
+      expect(diagnosticoOutro).not.toHaveProperty(campo);
+    }
+
+    const unico = await pedir("/api/eu", {
+      token: tokenPara(chave, "admin@exemplo.test", { aud: "aud-ficticio-unico" }),
+    });
+    expect(unico.corpo).toMatchObject({
+      diagnostico: {
+        audComprovante: [hashCurto("aud-ficticio-unico")],
+        tamanhoAudComprovante: ["aud-ficticio-unico".length],
+      },
+    });
+    const comCorreto = await pedir("/api/eu", {
+      token: tokenPara(chave, "admin@exemplo.test", { aud: ["aud-ficticio-um", AUD] }),
+    });
+    expect(comCorreto.corpo).toMatchObject({ estado: "ok" });
   });
 
   it("troca periódica de chaves não derruba o acesso", async () => {
