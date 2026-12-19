@@ -1,22 +1,26 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
+import { Nav, type PermissoesCasca } from "./Nav";
 
 interface Eu {
   estado: string;
   aviso?: string;
   email?: string;
-  pessoa?: { nome: string; email: string; papel: string };
+  pessoa?: {
+    nome: string;
+    papel: string;
+    permissoes?: PermissoesCasca;
+  };
 }
 
 const ROTULO_PAPEL: Record<string, string> = {
-  administrador: "administrador",
-  diretora: "diretora",
-  comercial: "comercial",
-  procurement: "procurement",
-  processos: "processos",
-  estagiaria: "estagiária",
+  administrador: "Administrador",
+  diretora: "Diretora",
+  comercial: "Comercial",
+  procurement: "Procurement",
+  processos: "Processos",
+  estagiaria: "Estagiária",
 };
 
 /**
@@ -52,7 +56,7 @@ export function Sessao({ children }: { children: ReactNode }) {
 
   if (!eu) {
     return (
-      <main>
+      <main className="aviso-shell">
         <p className="muted">Conferindo acesso…</p>
       </main>
     );
@@ -60,7 +64,7 @@ export function Sessao({ children }: { children: ReactNode }) {
 
   if (eu.estado === "sem-cadastro" || eu.estado === "desativada") {
     return (
-      <main>
+      <main className="aviso-shell">
         <h1>Virtusolis AI Hub</h1>
         <p className="warn">{eu.aviso}</p>
         {eu.email && <p className="muted">Login: {eu.email}</p>}
@@ -68,26 +72,26 @@ export function Sessao({ children }: { children: ReactNode }) {
     );
   }
 
+  const papel = eu.pessoa ? (ROTULO_PAPEL[eu.pessoa.papel] ?? eu.pessoa.papel) : undefined;
+
   return (
-    <>
-      <div className="sessao-barra">
-        {eu.estado === "ok" && eu.pessoa ? (
-          <>
-            <span>
-              Conectado: <strong>{eu.pessoa.nome}</strong> (
-              {ROTULO_PAPEL[eu.pessoa.papel] ?? eu.pessoa.papel})
+    <div className="app-shell">
+      <Nav nome={eu.pessoa?.nome} papel={papel} permissoes={eu.pessoa?.permissoes} />
+      <div className="app-content">
+        <header className="sessao-barra">
+          <span className="sessao-sistema">
+            <strong aria-hidden="true">V</strong> <span>Virtusolis AI Hub</span>
+          </span>
+          {eu.estado === "ok" && eu.pessoa ? (
+            <span className="sessao-usuario">
+              Conectado: <strong>{eu.pessoa.nome}</strong> ({papel})
             </span>
-            {eu.pessoa.papel === "administrador" && (
-              <Link className="nav-link" href="/pessoas">
-                Pessoas e papéis
-              </Link>
-            )}
-          </>
-        ) : (
-          <span className="warn">{eu.aviso}</span>
-        )}
+          ) : (
+            <span className="warn">{eu.aviso}</span>
+          )}
+        </header>
+        {children}
       </div>
-      {children}
-    </>
+    </div>
   );
 }

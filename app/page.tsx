@@ -16,7 +16,7 @@ const MODULES: { name: string; description: string; status: string; live: boolea
   { name: "Technical Knowledge", description: "Conhecimento técnico assistivo e cross-sell do portfólio.", status: "Assistivo", live: true },
   { name: "Workspace", description: "#geral-virtusolis · #cotacoes-rfq · #comex-importacao · #bd-operadoras", status: "Compartilhado com a equipe", live: true },
   { name: "Dicas da tela", description: "Sugestões contextuais por tela, sem ação externa. IA só na Etapa 2.", status: "Assistivo", live: true },
-  { name: "Caçador de RFQs", description: "Somente leitura em portal piloto, com humano no login.", status: "Fora agora", live: false },
+  { name: "Caçador de RFQs", description: "Fluxo manual: humano encontra a RFQ e o sistema organiza.", status: "Manual", live: true },
 ];
 
 interface RespostaDashboard {

@@ -11,8 +11,10 @@ Etapa 1 pronta e no GitHub (repositório público por decisão de Marlon):
 humano caça RFQ e alimenta o sistema; análise é determinística/assistiva.
 A leitura de RFQ com IA usa o Workers AI da própria Cloudflare, sem
 chave nem Secret: sem o binding `AI`, o botão fica desativado e o
-preenchimento manual funciona igual. Caçador de portal (Etapa 3) não
-existe ainda. Arquitetura e o que é planejado:
+preenchimento manual funciona igual. A casca visual segue o protótipo:
+sidebar no desktop e barra inferior com “Mais” no celular. O item
+Caçador de RFQs é só orientação do fluxo manual; Caçador de portal
+(Etapa 3), busca automática, monitoramento e conector não existem. Arquitetura e o que é planejado:
 [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
 Dados reais de contatos nomeados nunca entram neste repositório nem nos

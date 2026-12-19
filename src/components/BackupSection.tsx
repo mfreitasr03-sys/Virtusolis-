@@ -65,6 +65,12 @@ export default function BackupSection() {
     };
   }, []);
 
+  useEffect(() => {
+    if (administrador && window.location.hash === "#backup") {
+      document.getElementById("backup")?.scrollIntoView();
+    }
+  }, [administrador]);
+
   function exportBackupAntigo() {
     const result = collectBackup(new Date());
     if (!result.ok) {
@@ -188,7 +194,7 @@ export default function BackupSection() {
   }
 
   return (
-    <section aria-label="Backup dos dados">
+    <section id="backup" aria-label="Backup dos dados">
       <h2>Backup dos dados</h2>
       {administrador && (
         <article className="card">

@@ -1,32 +1,196 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { CHANNELS } from "../domain/workspace";
 
-const LINKS = [
-  { href: "/", label: "Dashboard" },
-  { href: "/radar", label: "BD Radar" },
-  { href: "/rfq", label: "RFQ Intelligence" },
-  { href: "/tradutor", label: "Translator" },
-  { href: "/pipeline", label: "Pipeline" },
-  { href: "/conhecimento", label: "Knowledge" },
-  { href: "/workspace", label: "Workspace" },
+export interface PermissoesCasca {
+  gerenciarPessoas?: boolean;
+  importarBase?: boolean;
+  backup?: boolean;
+}
+
+interface ItemMenu {
+  href: string;
+  rotulo: string;
+  rotuloCurto?: string;
+  nomeAcessivel?: string;
+  icone: string;
+  principal?: number;
+  selo?: string;
+}
+
+const ITENS: ItemMenu[] = [
+  { href: "/", rotulo: "Dashboard", rotuloCurto: "Início", icone: "▦", principal: 1 },
+  { href: "/cacador", rotulo: "Caçador de RFQs", nomeAcessivel: "Caçador de RFQs, manual", icone: "◎", selo: "Manual" },
+  { href: "/rfq", rotulo: "RFQ Intelligence", rotuloCurto: "RFQ", icone: "▤", principal: 3 },
+  { href: "/radar", rotulo: "BD Radar", rotuloCurto: "Radar", icone: "⌁", principal: 2 },
+  { href: "/tradutor", rotulo: "Technical Translator", icone: "文" },
+  { href: "/pipeline", rotulo: "Pipeline Intelligence", rotuloCurto: "Pipeline", icone: "▥", principal: 4 },
+  { href: "/conhecimento", rotulo: "Technical Knowledge", icone: "▧" },
+  { href: "/workspace", rotulo: "Workspace", icone: "◩" },
 ];
 
-export function Nav() {
-  const pathname = usePathname();
+function LinkMenu({
+  item,
+  ativo,
+  aoNavegar,
+}: {
+  item: ItemMenu;
+  ativo: boolean;
+  aoNavegar: () => void;
+}) {
   return (
-    <nav className="nav" aria-label="Módulos">
-      {LINKS.map((link) => (
-        <Link
-          key={link.href}
-          href={link.href}
-          className={pathname === link.href ? "nav-link active" : "nav-link"}
-          aria-current={pathname === link.href ? "page" : undefined}
-        >
-          {link.label}
-        </Link>
+    <Link
+      href={item.href}
+      aria-label={item.nomeAcessivel ?? item.rotulo}
+      aria-current={ativo ? "page" : undefined}
+      className={`nav-link${ativo ? " active" : ""}${item.principal ? ` nav-principal nav-principal-${item.principal}` : " nav-secundario"}`}
+      onClick={aoNavegar}
+    >
+      <span className="nav-icone" aria-hidden="true">{item.icone}</span>
+      <span className="nav-rotulo" aria-hidden="true">
+        <span className="nav-rotulo-longo">{item.rotulo}</span>
+        {item.rotuloCurto && <span className="nav-rotulo-curto">{item.rotuloCurto}</span>}
+      </span>
+      {item.selo && <span className="nav-selo">{item.selo}</span>}
+    </Link>
+  );
+}
+
+function NavConteudo({
+  nome,
+  papel,
+  permissoes,
+}: {
+  nome?: string;
+  papel?: string;
+  permissoes?: PermissoesCasca;
+}) {
+  const pathname = usePathname();
+  const search = useSearchParams();
+  const canal = search.get("canal");
+  const canalAtual = canal && (CHANNELS as readonly string[]).includes(canal) ? canal : CHANNELS[0];
+  const [maisAberto, setMaisAberto] = useState(false);
+  const [ultimoPathname, setUltimoPathname] = useState(pathname);
+  if (pathname !== ultimoPathname) {
+    setUltimoPathname(pathname);
+    setMaisAberto(false);
+  }
+
+  const fecharMais = () => setMaisAberto(false);
+
+  useEffect(() => {
+    if (!maisAberto) return;
+    const aoTeclar = (evento: KeyboardEvent) => {
+      if (evento.key === "Escape") setMaisAberto(false);
+    };
+    document.addEventListener("keydown", aoTeclar);
+    return () => document.removeEventListener("keydown", aoTeclar);
+  }, [maisAberto]);
+
+  return (
+    <>
+      {maisAberto && <div className="nav-fundo" aria-hidden="true" onClick={fecharMais} />}
+      <nav
+      id="menu-modulos"
+      className={`nav${maisAberto ? " aberto" : ""}`}
+      aria-label="Módulos"
+      onKeyDown={(evento) => {
+        if (evento.key === "Escape") fecharMais();
+      }}
+    >
+      <Link href="/" className="marca" aria-label="Virtusolis AI Hub, Dashboard" onClick={fecharMais}>
+        <span className="marca-simbolo" aria-hidden="true">V</span>
+        <span>
+          <strong>Virtusolis</strong>
+          <small>AI Hub &amp; Workspace</small>
+        </span>
+      </Link>
+
+      {ITENS.map((item) => (
+        <div key={item.href} className="nav-grupo">
+          <LinkMenu
+            item={item}
+            ativo={pathname === item.href}
+            aoNavegar={fecharMais}
+          />
+          {item.href === "/workspace" && (
+            <div className="nav-canais" role="group" aria-label="Canais do Workspace">
+              {CHANNELS.map((canal) => (
+                <Link
+                  key={canal}
+                  href={`/workspace?canal=${encodeURIComponent(canal)}`}
+                  className={`nav-canal${pathname === "/workspace" && canalAtual === canal ? " active" : ""}`}
+                  aria-current={pathname === "/workspace" && canalAtual === canal ? "true" : undefined}
+                  onClick={fecharMais}
+                >
+                  {canal}
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
       ))}
-    </nav>
+
+      {permissoes?.gerenciarPessoas && (
+        <LinkMenu
+          item={{ href: "/pessoas", rotulo: "Pessoas", nomeAcessivel: "Pessoas e papéis", icone: "♟" }}
+          ativo={pathname === "/pessoas"}
+          aoNavegar={fecharMais}
+        />
+      )}
+      {permissoes?.importarBase && (
+        <LinkMenu
+          item={{ href: "/radar#importar-base", rotulo: "Importar base", icone: "⇪" }}
+          ativo={false}
+          aoNavegar={fecharMais}
+        />
+      )}
+      {permissoes?.backup && (
+        <LinkMenu
+          item={{ href: "/#backup", rotulo: "Backup", icone: "▣" }}
+          ativo={false}
+          aoNavegar={fecharMais}
+        />
+      )}
+
+      <button
+        type="button"
+        className={`nav-mais-botao${maisAberto ? " active" : ""}`}
+        aria-expanded={maisAberto}
+        aria-controls="menu-modulos"
+        onClick={() => setMaisAberto((aberto) => !aberto)}
+      >
+        <span className="nav-icone" aria-hidden="true">•••</span>
+        <span>Mais</span>
+      </button>
+
+      {(nome || papel) && (
+        <div className="nav-usuario">
+          <span className="nav-usuario-avatar" aria-hidden="true">
+            {(nome ?? papel ?? "V").slice(0, 1).toUpperCase()}
+          </span>
+          <span>
+            <strong>{nome ?? papel}</strong>
+            <small>{papel ? `${papel} · acesso protegido` : "Acesso protegido"}</small>
+          </span>
+        </div>
+      )}
+      </nav>
+    </>
+  );
+}
+
+export function Nav(props: {
+  nome?: string;
+  papel?: string;
+  permissoes?: PermissoesCasca;
+}) {
+  return (
+    <Suspense fallback={null}>
+      <NavConteudo {...props} />
+    </Suspense>
   );
 }

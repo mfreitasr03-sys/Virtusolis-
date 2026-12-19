@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { converterPlanilhaRadar } from "../domain/planilhaRadar";
 import {
   cancelarImportacaoRadar,
@@ -34,6 +34,13 @@ export function ImportarBaseSection({ aoConcluir }: { aoConcluir: () => void }) 
   const [confirmacaoRemocao, setConfirmacaoRemocao] = useState(false);
   const trava = useRef(createSubmitGuard());
   const arquivoRef = useRef<HTMLInputElement>(null);
+  const secaoRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (window.location.hash === "#importar-base") {
+      secaoRef.current?.scrollIntoView();
+    }
+  }, []);
 
   async function escolherArquivo(arquivo: File | undefined) {
     if (!arquivo || !trava.current.tryAcquire()) return;
@@ -123,7 +130,7 @@ export function ImportarBaseSection({ aoConcluir }: { aoConcluir: () => void }) 
   }
 
   return (
-    <section className="card card-bottom-space" aria-label="Importar base do Radar">
+    <section ref={secaoRef} id="importar-base" className="card card-bottom-space" aria-label="Importar base do Radar">
       <h2>Base do Radar</h2>
       <p className="muted">
         Só o administrador carrega e atualiza a base, a partir da planilha

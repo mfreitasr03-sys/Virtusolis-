@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { CHANNELS } from "../../src/domain/workspace";
 import { AvisoLista } from "../../src/components/AvisoLista";
 import {
@@ -33,8 +34,14 @@ const ordenarApagados = (itens: WorkspaceBanco[]) =>
   [...itens].sort((a, b) =>
     (b.apagadoEm ?? "").localeCompare(a.apagadoEm ?? "") || b.seq - a.seq);
 
-export default function WorkspacePage() {
-  const [channel, setChannel] = useState<string>(CHANNELS[0]);
+function WorkspaceConteudo() {
+  const router = useRouter();
+  const search = useSearchParams();
+  const canalInformado = search.get("canal") ?? "";
+  const canalValido = (CHANNELS as readonly string[]).includes(canalInformado);
+  const channel = canalValido ? canalInformado : CHANNELS[0];
+  const setChannel = (canal: string) =>
+    router.push(`/workspace?canal=${encodeURIComponent(canal)}`, { scroll: false });
   const [rascunhos, setRascunhos] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
   const [avisoLista, setAvisoLista] = useState("");
@@ -42,7 +49,7 @@ export default function WorkspacePage() {
   const [permissoes, setPermissoes] = useState<ListaWorkspace["permissoes"] | null>(null);
   const [euId, setEuId] = useState("");
   const [autoresVinculados, setAutoresVinculados] = useState<string[]>([]);
-  const [confirmandoApagar, setConfirmandoApagar] = useState<string | null>(null);
+  const [confirmandoApagar, setConfirmandoApagar] = useState<{ canal: string; id: string } | null>(null);
   const [carregandoAntigas, setCarregandoAntigas] = useState(false);
   const [carregandoApagados, setCarregandoApagados] = useState(false);
   const submitGuard = useRef(createSubmitGuard());
@@ -57,6 +64,7 @@ export default function WorkspacePage() {
   useEffect(() => {
     paginasRef.current = paginas;
   }, [paginas]);
+
 
   const text = rascunhos[channel] ?? "";
   const pagina = paginas[channel];
@@ -412,9 +420,9 @@ export default function WorkspacePage() {
 
   function botoesApagar(item: WorkspaceBanco) {
     if (!podeApagar(item)) return null;
-    if (confirmandoApagar !== item.id) {
+    if (confirmandoApagar?.canal !== channel || confirmandoApagar.id !== item.id) {
       return (
-        <button type="button" className="btn" onClick={() => setConfirmandoApagar(item.id)}>
+        <button type="button" className="btn" onClick={() => setConfirmandoApagar({ canal: channel, id: item.id })}>
           Apagar
         </button>
       );
@@ -439,7 +447,10 @@ export default function WorkspacePage() {
         <p>Canais compartilhados com a equipe · autor é a pessoa conectada · nada sai do sistema</p>
       </header>
 
-      <div className="nav" role="group" aria-label="Canais">
+      {canalInformado && !canalValido && (
+        <p className="warn">Canal informado não existe; mostrando {CHANNELS[0]}.</p>
+      )}
+      <div className="canais-tabs" role="group" aria-label="Canais">
         {CHANNELS.map((c) => (
           <button
             key={c}
@@ -561,5 +572,13 @@ export default function WorkspacePage() {
         </>
       )}
     </main>
+  );
+}
+
+export default function WorkspacePage() {
+  return (
+    <Suspense fallback={<main><p className="muted">Carregando o Workspace…</p></main>}>
+      <WorkspaceConteudo />
+    </Suspense>
   );
 }
