@@ -181,8 +181,14 @@ async function prepararBaseConhecida(request: APIRequestContext) {
   expect(confirmacao.ok()).toBeTruthy();
 }
 
+// Contas novas por largura e execução: reutilizar o mesmo nome faria a
+// segunda largura reativar uma conta inativa, não importar uma nova.
+const execucao = Date.now().toString(36);
+
 for (const width of [1280, 390]) {
   test(`administrador importa a planilha e a conta aparece no Radar em ${width}px`, async ({ page, request }) => {
+    const contaNova = `Operadora da Planilha ${width} ${execucao}`;
+    const contaSubstituta = `Operadora Substituta ${width} ${execucao}`;
     await cadastrarEquipe(request);
     await prepararBaseConhecida(request);
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -193,7 +199,7 @@ for (const width of [1280, 390]) {
     await page.getByLabel("Planilha oficial da base do Radar").setInputFiles({
       name: "planilha-ficticia.xlsx",
       mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      buffer: planilhaXlsx(),
+      buffer: planilhaXlsx([contaNova, ...CONTAS_COMUNS]),
     });
     await expect(page.getByText("Conferência da importação")).toBeVisible();
     await expect(page.getByText(
@@ -206,14 +212,14 @@ for (const width of [1280, 390]) {
     await page.getByRole("button", { name: "Confirmar importação" }).click();
     await expect(page.getByText("Base do Radar atualizada a partir da planilha.")).toBeVisible();
     await expect(
-      page.locator(".account-list article.card a", { hasText: "Operadora da Planilha" }),
+      page.locator(".account-list article.card a", { hasText: contaNova }),
     ).toBeVisible();
 
     // Teste próprio da confirmação extra: trocar a base removendo 5 de 5 contas (100%).
     await page.getByLabel("Planilha oficial da base do Radar").setInputFiles({
       name: "planilha-substituta.xlsx",
       mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      buffer: planilhaXlsx(["Operadora Substituta"]),
+      buffer: planilhaXlsx([contaSubstituta]),
     });
     await expect(page.getByText(/remove 5 de 5 contas ativas \(100%\)/)).toBeVisible();
     await expect(
@@ -225,13 +231,13 @@ for (const width of [1280, 390]) {
     await page.getByRole("button", { name: "Confirmar importação" }).click();
     await expect(page.getByText("Base do Radar atualizada a partir da planilha.")).toBeVisible();
     await expect(
-      page.locator(".account-list article.card a", { hasText: "Operadora Substituta" }),
+      page.locator(".account-list article.card a", { hasText: contaSubstituta }),
     ).toBeVisible();
 
     // Quem não pode ver contatos nem margem não vê os dois no detalhe.
     await entrarComo(page, tokens().processos);
-    await page.goto("/radar?conta=operadora-substituta", { waitUntil: "networkidle" });
-    await expect(page.locator("article.card h2").first()).toHaveText("Operadora Substituta");
+    await page.goto(`/radar?conta=${slug(contaSubstituta)}`, { waitUntil: "networkidle" });
+    await expect(page.locator("article.card h2").first()).toHaveText(contaSubstituta);
     await expect(page.getByText("Compradora da Planilha")).toHaveCount(0);
     await expect(page.getByText("Estratégia de margem:")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Escolher planilha oficial" })).toHaveCount(0);
