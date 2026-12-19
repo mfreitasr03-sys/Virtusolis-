@@ -840,6 +840,9 @@ function validarRfq(corpo: Record<string, unknown>): DadosRfq | Response {
       413,
     );
   }
+  if ("exclusiva" in corpo && typeof corpo.exclusiva !== "boolean") {
+    return erro("Exclusiva deve ser verdadeiro ou falso.", 400);
+  }
   const contaFinal = conta.trim() || UNCONFIRMED_ACCOUNT;
   const produtos = classifyRfqText(`${titulo} ${texto}`);
   const exclusividade = evaluateRfqExclusivity({
@@ -3352,6 +3355,9 @@ async function avaliarRfq(request: Request, env: Env, ator: Pessoa): Promise<Res
       `Texto da RFQ longo demais: o limite é ${LIMITE_TEXTO_RFQ} caracteres e nada foi cortado.`,
       413,
     );
+  }
+  if ("exclusiva" in corpo && typeof corpo.exclusiva !== "boolean") {
+    return erro("Exclusiva deve ser verdadeiro ou falso.", 400);
   }
   const contaNome = conta.trim();
   const produtos = classifyRfqText(`${titulo} ${texto}`);
