@@ -424,11 +424,13 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   OpenNext/vinext. Dashboard e Radar calculam no navegador o que depende
   de data ou de endereço, substituindo a decisão anterior de manter os
   dois no servidor.
-- `wrangler.jsonc` configura um **Worker só de arquivos estáticos** (sem
-  código de Worker), apontando apenas para a pasta de publicação
-  (`out-publicacao/`), com `workers_dev: false` e `preview_urls: false`
-  até o login existir. `/radar/` redireciona para `/radar` mantendo a
-  query; endereço inexistente mostra a página de erro.
+- `wrangler.jsonc` aponta apenas para a pasta de publicação
+  (`out-publicacao/`), com `workers_dev: true` para a publicação
+  protegida pelo Cloudflare Access em todo o tráfego (All traffic) e
+  `preview_urls: false`. O `database_id` é o do D1 `virtusolis` já
+  criado na Cloudflare; o id não é segredo. `/radar/` redireciona para
+  `/radar` mantendo a query; endereço inexistente mostra a página de
+  erro.
 - **Pastas separadas**: geração local (`out-local/`) e geração para
   publicação (`out-publicacao/`) nunca usam a mesma pasta; as duas ficam
   no `.gitignore`. A configuração da Cloudflare roda a geração segura
@@ -436,9 +438,9 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   pasta antiga, gera o site sem dado da base e **falha se qualquer nome
   de contato — da base de exemplo ou da base real local, quando ela
   existe no ambiente — aparecer em qualquer arquivo publicado**.
-- Nesta etapa: **sem conta criada, sem login e nada publicado**. A leitura
-  de RFQ com IA, quando vier, será um Worker pequeno separado, não uma
-  rota do Next.
+- Nesta etapa: **nada publicado ainda**; publicar só depois de conferir
+  a proteção do Access ativa em All traffic. A leitura de RFQ com IA é
+  uma rota do Worker pequeno, com a chave só como Secret.
 
 ### Identidade, papéis e banco (etapa 1 de 5, ainda não publicado)
 
@@ -468,7 +470,8 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   da configuração (`PRIMEIRO_ADMIN_EMAIL`) se não houver administrador
   ativo; `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` e esse e-mail são **secrets
   na Cloudflare**, nunca no repositório, e faltando algum a API nega tudo
-  com aviso claro. `workers_dev` e prévias continuam desligados.
+  com aviso claro. As prévias continuam desligadas
+  (`preview_urls: false`).
 - **Backup compartilhado (etapa 4, `migrations/0004_backup.sql`)**: só
   administrador, conferido no servidor. Exportação sem cópia no banco:
   lê em páginas por id, não grava nada e compara a marca (contagem e

@@ -5,8 +5,9 @@
   "name": "virtusolis-ai-hub",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-17",
-  // Endereços públicos desligados até o login (Cloudflare Access) existir.
-  "workers_dev": false,
+  // Endereço workers.dev ligado para a publicação protegida pelo
+  // Cloudflare Access (All traffic); prévias continuam desligadas.
+  "workers_dev": true,
   "preview_urls": false,
   "assets": {
     // Só a pasta de publicação; a geração local nunca é publicada.
@@ -22,9 +23,9 @@
     {
       "binding": "DB",
       "database_name": "virtusolis",
-      // Preencher com o id real ao criar o D1 na Cloudflare. Localmente o
-      // wrangler usa um banco local e este valor não é usado.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // Id do D1 `virtusolis` criado na Cloudflare; não é segredo.
+      // Localmente o wrangler usa um banco local e este valor não é usado.
+      "database_id": "4b7fe30d-e4d1-467b-95bd-62d016c8003b",
       "migrations_dir": "migrations"
     }
   ],
