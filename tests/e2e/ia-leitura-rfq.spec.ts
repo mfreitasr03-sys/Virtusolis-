@@ -43,3 +43,14 @@ for (const width of [1280, 390]) {
     await expect(page.getByLabel("Prazo de submissão")).toHaveValue("04/01/2027");
   });
 }
+
+for (const width of [1280, 390]) {
+  test(`ler com IA fica desativado sem confirmação do servidor em ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await entrarComo(page, width === 390 ? tokens().estagiaria : tokens().processos);
+    await page.route("**/api/rfq/ia/estado", (route) => route.abort());
+    await page.goto("/rfq", { waitUntil: "networkidle" });
+    await page.getByLabel(/Texto da RFQ/).fill("Texto fictício de RFQ.");
+    await expect(page.getByRole("button", { name: "Ler com IA" })).toBeDisabled();
+  });
+}

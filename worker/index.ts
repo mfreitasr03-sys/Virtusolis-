@@ -132,6 +132,24 @@ function erro(mensagem: string, status: number): Response {
   return json({ erro: mensagem }, status);
 }
 
+type MotivoIdentidade =
+  | "sem-cabecalho" | "formato" | "algoritmo" | "emissor-diferente"
+  | "destino-diferente" | "expirado" | "chave-nao-encontrada"
+  | "assinatura-invalida" | "sem-email" | "variavel-invalida";
+
+interface ContextoWorker {
+  access?: { aud?: unknown };
+}
+
+function variavelInvalida(env: Env): string | null {
+  if (env.ACCESS_TEAM_DOMAIN && !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.cloudflareaccess\.com$/.test(env.ACCESS_TEAM_DOMAIN)) {
+    return "ACCESS_TEAM_DOMAIN";
+  }
+  if (env.ACCESS_AUD && /[\s"']/.test(env.ACCESS_AUD)) return "ACCESS_AUD";
+  if (certsUrlInvalida(env)) return "ACCESS_CERTS_URL";
+  return null;
+}
+
 function configFaltando(env: Env): string[] {
   const faltando: string[] = [];
   if (!env.ACCESS_TEAM_DOMAIN) faltando.push("ACCESS_TEAM_DOMAIN");
@@ -221,33 +239,49 @@ function decodificarBase64Url(texto: string): Uint8Array {
   return Uint8Array.from(binario, (letra) => letra.charCodeAt(0));
 }
 
-/** Devolve o e-mail do token válido, ou null. Só RS256 é aceito. */
-async function emailDoToken(request: Request, env: Env): Promise<string | null> {
+type ResultadoToken =
+  | { email: string }
+  | { motivo: MotivoIdentidade; variavel?: string };
+
+/** Devolve o e-mail do token válido ou o motivo fixo da recusa. Só RS256 é aceito. */
+async function emailDoToken(request: Request, env: Env): Promise<ResultadoToken> {
+  const invalida = variavelInvalida(env);
+  if (invalida) return { motivo: "variavel-invalida", variavel: invalida };
   const token = request.headers.get("cf-access-jwt-assertion");
-  if (!token) return null;
+  if (!token) return { motivo: "sem-cabecalho" };
   const partes = token.split(".");
-  if (partes.length !== 3) return null;
+  if (partes.length !== 3 || partes.some((parte) => !parte)) return { motivo: "formato" };
   let cabecalho: { alg?: string; kid?: string };
   let dados: { iss?: string; aud?: string | string[]; exp?: number; nbf?: number; email?: string };
   try {
     cabecalho = JSON.parse(new TextDecoder().decode(decodificarBase64Url(partes[0])));
     dados = JSON.parse(new TextDecoder().decode(decodificarBase64Url(partes[1])));
+    if (!cabecalho || typeof cabecalho !== "object" || !dados || typeof dados !== "object") {
+      return { motivo: "formato" };
+    }
   } catch {
-    return null;
+    return { motivo: "formato" };
   }
-  if (cabecalho.alg !== "RS256" || !cabecalho.kid) return null;
+  if (cabecalho.alg !== "RS256") return { motivo: "algoritmo" };
+  if (!cabecalho.kid || typeof dados.exp !== "number" ||
+      (dados.nbf !== undefined && typeof dados.nbf !== "number")) {
+    return { motivo: "formato" };
+  }
   const agora = Math.floor(Date.now() / 1000);
-  if (typeof dados.exp !== "number" || dados.exp <= agora) return null;
-  if (typeof dados.nbf === "number" && dados.nbf > agora) return null;
-  if (dados.iss !== `https://${env.ACCESS_TEAM_DOMAIN}`) return null;
+  if (dados.exp <= agora || (typeof dados.nbf === "number" && dados.nbf > agora)) {
+    return { motivo: "expirado" };
+  }
+  if (dados.iss !== `https://${env.ACCESS_TEAM_DOMAIN}`) return { motivo: "emissor-diferente" };
   const destinos = Array.isArray(dados.aud) ? dados.aud : [dados.aud];
-  if (!destinos.includes(env.ACCESS_AUD)) return null;
-  if (typeof dados.email !== "string" || !dados.email.includes("@")) return null;
+  if (!destinos.includes(env.ACCESS_AUD)) return { motivo: "destino-diferente" };
+  if (typeof dados.email !== "string" || !dados.email.includes("@")) return { motivo: "sem-email" };
 
   const urlChaves =
     env.ACCESS_CERTS_URL || `https://${env.ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs`;
   const chave = await chaveDoToken(urlChaves, cabecalho.kid);
-  if (!chave || chave.kty !== "RSA" || !chave.n || !chave.e) return null;
+  if (!chave || chave.kty !== "RSA" || !chave.n || !chave.e) {
+    return { motivo: "chave-nao-encontrada" };
+  }
   try {
     const chaveImportada = await crypto.subtle.importKey(
       "jwk",
@@ -262,11 +296,26 @@ async function emailDoToken(request: Request, env: Env): Promise<string | null> 
       decodificarBase64Url(partes[2]) as BufferSource,
       new TextEncoder().encode(`${partes[0]}.${partes[1]}`) as BufferSource,
     );
-    if (!assinaturaOk) return null;
+    if (!assinaturaOk) return { motivo: "assinatura-invalida" };
   } catch {
-    return null;
+    return { motivo: "assinatura-invalida" };
   }
-  return dados.email.trim().toLowerCase();
+  return { email: dados.email.trim().toLowerCase() };
+}
+
+function diagnosticoIdentidade(
+  request: Request,
+  env: Env,
+  ctx: ContextoWorker | undefined,
+  resultado: Extract<ResultadoToken, { motivo: MotivoIdentidade }>,
+) {
+  return {
+    motivo: resultado.motivo,
+    ...(resultado.variavel ? { variavel: resultado.variavel } : {}),
+    cabecalhoAccessChegou: Boolean(request.headers.get("cf-access-jwt-assertion")),
+    ctxAccessExiste: Boolean(ctx?.access),
+    ctxAccessAudConfere: Boolean(ctx?.access && env.ACCESS_AUD && ctx.access.aud === env.ACCESS_AUD),
+  };
 }
 
 // --- Pessoas ---------------------------------------------------------------
@@ -306,13 +355,23 @@ async function garantirPrimeiroAdmin(env: Env, email: string): Promise<void> {
 
 type Acesso =
   | { estado: "ok"; pessoa: Pessoa }
-  | { estado: "sem-identidade" }
+  | { estado: "sem-identidade"; diagnostico: ReturnType<typeof diagnosticoIdentidade> }
   | { estado: "sem-cadastro"; email: string }
   | { estado: "desativada"; email: string };
 
-async function acesso(request: Request, env: Env): Promise<Acesso> {
-  const email = await emailDoToken(request, env);
-  if (!email) return { estado: "sem-identidade" };
+async function acesso(
+  request: Request,
+  env: Env,
+  ctx?: ContextoWorker,
+): Promise<Acesso> {
+  const resultadoToken = await emailDoToken(request, env);
+  if (!("email" in resultadoToken)) {
+    return {
+      estado: "sem-identidade",
+      diagnostico: diagnosticoIdentidade(request, env, ctx, resultadoToken),
+    };
+  }
+  const email = resultadoToken.email;
   await garantirPrimeiroAdmin(env, email);
   const pessoa = await pessoaPorEmail(env, email);
   if (!pessoa) return { estado: "sem-cadastro", email };
@@ -3906,9 +3965,9 @@ async function atenderRadar(
 // --- Rotas -----------------------------------------------------------------
 
 const worker = {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ContextoWorker): Promise<Response> {
     try {
-      return await atender(request, env);
+      return await atender(request, env, ctx);
     } catch {
       // Qualquer exceção vira aviso claro em JSON, sem detalhe interno.
       return erro("Não foi possível concluir por uma falha no servidor. Nada foi alterado.", 500);
@@ -3916,23 +3975,28 @@ const worker = {
   },
 };
 
-async function atender(request: Request, env: Env): Promise<Response> {
+async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promise<Response> {
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/api/")) {
     return erro("Rota não encontrada.", 404);
   }
   const faltando = configFaltando(env);
-  if (faltando.length > 0 || certsUrlInvalida(env)) {
+  const invalida = variavelInvalida(env);
+  if (faltando.length > 0 || invalida) {
     const aviso =
       faltando.length > 0
         ? `Configuração incompleta no servidor (falta: ${faltando.join(", ")}). Acesso negado.`
-        : "Configuração inválida no servidor (ACCESS_CERTS_URL só pode apontar para endereço local). Acesso negado.";
+        : `Configuração inválida no servidor (${invalida}). Acesso negado.`;
     // /api/eu é a pergunta "quem sou eu" da tela: responde o estado para
     // a tela avisar sem quebrar; nenhuma outra rota libera nada.
     if (url.pathname === "/api/eu" && request.method === "GET") {
       return json({
         estado: faltando.length > 0 ? "configuracao-faltando" : "configuracao-invalida",
         aviso,
+        diagnostico: diagnosticoIdentidade(request, env, ctx, {
+          motivo: "variavel-invalida",
+          variavel: faltando[0] ?? invalida ?? undefined,
+        }),
       });
     }
     return erro(aviso, 503);
@@ -3940,12 +4004,13 @@ async function atender(request: Request, env: Env): Promise<Response> {
 
   if (url.pathname === "/api/eu") {
     if (request.method !== "GET") return erro("Método não permitido.", 405);
-    const resultado = await acesso(request, env);
+    const resultado = await acesso(request, env, ctx);
     if (resultado.estado !== "ok") {
       return json({
         estado: resultado.estado,
         aviso: AVISOS[resultado.estado],
         ...("email" in resultado ? { email: resultado.email } : {}),
+        ...("diagnostico" in resultado ? { diagnostico: resultado.diagnostico } : {}),
       });
     }
     return json({ estado: "ok", pessoa: pessoaPublica(resultado.pessoa) });
