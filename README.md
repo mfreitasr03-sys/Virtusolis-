@@ -49,7 +49,11 @@ não), a partir da planilha oficial convertida no navegador com
 minificada) e a mesma conversão do `seed:import`: ao servidor vão só os
 campos permitidos, contato sem LinkedIn, e-mail ou telefone. A
 conferência mostra novos, alterados, reativados, removidos e iguais com
-a estimativa de linhas gravadas; a confirmação grava só as linhas que
+a estimativa de linhas gravadas; remover mais de 20% das contas ativas
+exige confirmação extra, com removidas, total e percentual em destaque,
+e contato citando conta que não existe na planilha é recusado nomeando o
+contato e a conta citada (órfão de verdade, sem conta, continua listado
+como pendência). A confirmação grava só as linhas que
 mudaram, tudo ou nada. O identificador vem do nome, porque a planilha
 não tem id: conta ou contato renomeado aparece como removido + novo.
 Quem sai da planilha fica inativo e some do Radar, do Dashboard e das
@@ -65,7 +69,9 @@ O backup não leva a base: ela se recupera reimportando a planilha. RFQs,
 oportunidades, mensagens e cards são da equipe ativa inteira, com
 autoria da pessoa conectada (sem seletor de autor DEMO), conflito de
 edição avisado onde há edição e apagar recuperável por administrador ou
-diretora. Card automático é montado no servidor a partir de tipo e lista
+diretora. No conflito de RFQ e Pipeline, salvar e reaplicar ficam
+desabilitados durante um salvamento em andamento e resposta atrasada
+nunca desfaz um estado mais novo. Card automático é montado no servidor a partir de tipo e lista
 fechada de campos: campo extra é recusado e contato/margem não são
 gravados nele, então todos leem o mesmo card, sem filtro de leitura por
 papel. Dicas da tela são textos fixos e genéricos, visíveis a todos, e o
@@ -75,7 +81,8 @@ palavras, não garante sigilo, e mensagem digitada à mão fica fora dessa
 garantia. RFQ exclusiva é recusada no servidor para `#cotacoes-rfq`.
 Mensagem até 5 mil caracteres, minuta até 20 mil, histórico de 50 em 50.
 Backup compartilhado (etapa 4) é só do administrador, conferido no
-servidor: exporta RFQs com texto completo, Pipeline e Workspace do banco,
+servidor: exporta RFQs com texto completo, Pipeline, Workspace e os
+vínculos de autor restaurado do banco,
 incluindo apagados, autoria, datas e versões, lendo em páginas por id e
 comparando uma marca (contagem e soma de versões) no início e no fim —
 se o banco mudou no meio, refaz até três vezes e depois avisa que o
@@ -89,7 +96,13 @@ parte) e a confirmação grava tudo num único batch, tudo ou nada; item
 restaurado fica marcado com quem restaurou e quando, e a autoria do
 arquivo, que pode ter sido alterado à mão, não vale como prova. Autor
 ausente não vira pessoa nem acesso: id e nome ficam numa tabela própria,
-só para exibir. Mensagem/card mantém o `seq` original se estiver livre;
+só para exibir. A conferência conta inválido só como inválido (a soma
+fecha com o arquivo) e autor citado ausente da lista de autores bloqueia
+dizendo nome, id e quantos itens citam. Num banco zerado, o administrador
+pode vincular o autor antigo à pessoa recadastrada, sem trocar o id de
+ninguém e podendo desfazer: os itens antigos mostram o nome atual e o
+"apagar o próprio" volta a valer, conferido no servidor. O backup
+exporta e restaura esses vínculos, sem e-mail. Mensagem/card mantém o `seq` original se estiver livre;
 ocupado, entra no fim do canal e é contado. A conferência mostra a
 estimativa de linhas gravadas e, acima de 60 mil, pede confirmação extra
 porque pode parar o sistema até 00:00 UTC (limite diário do plano

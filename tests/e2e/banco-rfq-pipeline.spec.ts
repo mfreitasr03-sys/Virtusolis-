@@ -438,7 +438,13 @@ for (const width of WIDTHS) {
         await expect(page.getByText(/primeiro envio já tinha sido gravado/)).toBeVisible();
 
         // Salvar antes de reaplicar não grava por cima da versão da colega.
-        await page.getByRole("button", { name: "Salvar alterações" }).click();
+        // Esperar a resposta 409: conferir texto já visível não sincroniza.
+        await Promise.all([
+          page.waitForResponse((resposta) =>
+            resposta.request().method() === "PATCH" &&
+            resposta.url().includes("/api/oportunidades/") && resposta.status() === 409),
+          page.getByRole("button", { name: "Salvar alterações" }).click(),
+        ]);
         await expect(painel).toContainText("777");
         const depois = await request.get("/api/oportunidades", {
           headers: { "cf-access-jwt-assertion": tokens().diretora },
@@ -500,7 +506,12 @@ for (const width of WIDTHS) {
         await expect(painel).toContainText("texto revisado pela diretora");
         await expect(page.getByText(/primeiro envio já tinha sido gravado/)).toBeVisible();
 
-        await page.getByRole("button", { name: "Salvar alterações" }).click();
+        await Promise.all([
+          page.waitForResponse((resposta) =>
+            resposta.request().method() === "PATCH" &&
+            resposta.url().includes("/api/rfqs/") && resposta.status() === 409),
+          page.getByRole("button", { name: "Salvar alterações" }).click(),
+        ]);
         await expect(painel).toContainText("texto revisado pela diretora");
         await page.getByRole("button", { name: "Reaplicar minhas mudanças" }).click();
         await expect(page.getByLabel("Título da RFQ")).toHaveValue(`Reenvio RFQ revisada ${width} ${mudou}`);
@@ -512,5 +523,119 @@ for (const width of WIDTHS) {
         }
       });
     }
+
+    test("corrida no conflito da RFQ: salvar e reaplicar desabilitados com resposta segurada", async ({ page, request }) => {
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/rfq", { waitUntil: "networkidle" });
+      await page.getByLabel("Conta", { exact: true }).fill("PRIO");
+      await page.getByLabel("Título da RFQ").fill(`Corrida RFQ ${width}`);
+      await page.getByLabel(/Texto da RFQ/).fill("texto original com luminária");
+      await page.getByRole("button", { name: "Salvar RFQ" }).click();
+      await expect(page.getByText(/RFQ salva e compartilhada/)).toBeVisible();
+      const card = page.locator("article.card", { hasText: `Corrida RFQ ${width}` });
+      await card.getByRole("button", { name: "Editar" }).click();
+      await expect(page.getByLabel(/Texto da RFQ/)).toHaveValue("texto original com luminária");
+      const lista = await request.get("/api/rfqs", {
+        headers: { "cf-access-jwt-assertion": tokens().diretora },
+      });
+      const item = ((await lista.json()) as { itens: { id: string; title: string; versao: number }[] })
+        .itens.find((i) => i.title === `Corrida RFQ ${width}`)!;
+      const alterada = await request.patch(`/api/rfqs/${item.id}`, {
+        headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+        data: {
+          conta: "PRIO", titulo: `Corrida RFQ revisada ${width}`, referencia: "REF-DIRETORA",
+          prazo: "10/02/2027", texto: "texto revisado pela diretora com luminária",
+          exclusiva: false, versao: item.versao,
+        },
+      });
+      expect(alterada.ok()).toBeTruthy();
+      await page.getByLabel("Referência do processo").fill("MINHA-REF");
+      await Promise.all([
+        page.waitForResponse((resposta) =>
+          resposta.request().method() === "PATCH" && resposta.status() === 409),
+        page.getByRole("button", { name: "Salvar alterações" }).click(),
+      ]);
+      await expect(page.getByRole("button", { name: "Reaplicar minhas mudanças" })).toBeVisible();
+
+      // Segura a resposta do próximo salvamento: nada de reaplicar/salvar
+      // no meio, nenhum segundo PATCH, e a resposta atrasada não desfaz.
+      let liberar!: () => void;
+      const segurada = new Promise<void>((resolve) => { liberar = resolve; });
+      let patches = 0;
+      await page.route("**/api/rfqs/*", async (route) => {
+        if (route.request().method() !== "PATCH") return route.continue();
+        patches += 1;
+        const resposta = await route.fetch();
+        await segurada;
+        await route.fulfill({ response: resposta });
+      });
+      await page.getByRole("button", { name: "Salvar alterações" }).click();
+      await expect(page.getByRole("button", { name: "Salvar alterações" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Reaplicar minhas mudanças" })).toBeDisabled();
+      expect(patches).toBe(1);
+      liberar();
+      await expect(page.getByRole("button", { name: "Reaplicar minhas mudanças" })).toBeEnabled();
+      await expect(page.getByLabel("Referência do processo")).toHaveValue("MINHA-REF");
+      await page.getByRole("button", { name: "Reaplicar minhas mudanças" }).click();
+      await expect(page.getByLabel("Título da RFQ")).toHaveValue(`Corrida RFQ revisada ${width}`);
+      await page.getByRole("button", { name: "Salvar alterações" }).click();
+      await expect(page.getByText(/RFQ salva e compartilhada/)).toBeVisible();
+    });
+
+    test("corrida no conflito do Pipeline: salvar e reaplicar desabilitados com resposta segurada", async ({ page, request }) => {
+      await entrarComo(page, tokens().comercial);
+      await page.goto("/pipeline", { waitUntil: "networkidle" });
+      await page.getByLabel("Conta", { exact: true }).fill("PRIO");
+      await page.getByLabel("Título", { exact: true }).fill(`Corrida Pipeline ${width}`);
+      await page.getByLabel(/Valor/).fill("100");
+      await page.getByRole("button", { name: "Adicionar ao Pipeline" }).click();
+      await expect(page.getByText(/Oportunidade salva e compartilhada/)).toBeVisible();
+      const card = page.locator("article.card", { hasText: `Corrida Pipeline ${width}` });
+      await card.getByRole("button", { name: "Editar" }).click();
+      await expect(page.getByLabel(/Valor/)).toHaveValue("100");
+      const lista = await request.get("/api/oportunidades", {
+        headers: { "cf-access-jwt-assertion": tokens().diretora },
+      });
+      const item = ((await lista.json()) as { itens: { id: string; title: string; versao: number }[] })
+        .itens.find((i) => i.title === `Corrida Pipeline ${width}`)!;
+      const alterada = await request.patch(`/api/oportunidades/${item.id}`, {
+        headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+        data: {
+          conta: "PRIO", titulo: item.title, estagio: "ganha", valorBrl: 777,
+          probabilidade: null, exclusivaFrictape: true, proximaAcao: "assinar",
+          followUpDate: "2027-03-01", versao: item.versao,
+        },
+      });
+      expect(alterada.ok()).toBeTruthy();
+      await page.getByLabel(/Probabilidade/).fill("50");
+      await Promise.all([
+        page.waitForResponse((resposta) =>
+          resposta.request().method() === "PATCH" && resposta.status() === 409),
+        page.getByRole("button", { name: "Salvar alterações" }).click(),
+      ]);
+      await expect(page.getByRole("button", { name: "Reaplicar minhas mudanças" })).toBeVisible();
+
+      let liberar!: () => void;
+      const segurada = new Promise<void>((resolve) => { liberar = resolve; });
+      let patches = 0;
+      await page.route("**/api/oportunidades/*", async (route) => {
+        if (route.request().method() !== "PATCH") return route.continue();
+        patches += 1;
+        const resposta = await route.fetch();
+        await segurada;
+        await route.fulfill({ response: resposta });
+      });
+      await page.getByRole("button", { name: "Salvar alterações" }).click();
+      await expect(page.getByRole("button", { name: "Salvar alterações" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Reaplicar minhas mudanças" })).toBeDisabled();
+      expect(patches).toBe(1);
+      liberar();
+      await expect(page.getByRole("button", { name: "Reaplicar minhas mudanças" })).toBeEnabled();
+      await expect(page.getByLabel(/Probabilidade/)).toHaveValue("50");
+      await page.getByRole("button", { name: "Reaplicar minhas mudanças" }).click();
+      await expect(page.getByLabel(/Valor/)).toHaveValue("777");
+      await page.getByRole("button", { name: "Salvar alterações" }).click();
+      await expect(page.getByText(/Oportunidade salva e compartilhada/)).toBeVisible();
+    });
   });
 }

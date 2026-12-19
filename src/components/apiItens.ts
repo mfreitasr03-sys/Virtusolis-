@@ -53,6 +53,7 @@ export interface ListaItens<T> {
   apagados?: T[];
   permissoes: PermissoesItens;
   euId: string;
+  autoresVinculados: string[];
 }
 
 export interface RespostaApi<T> {
@@ -138,6 +139,7 @@ export interface ListaWorkspace {
   proximoCursor: number | null;
   permissoes: { apagar: "tudo" | "proprio" | "nada"; restaurar: boolean };
   euId: string;
+  autoresVinculados: string[];
 }
 
 export interface TentativaEnvio {

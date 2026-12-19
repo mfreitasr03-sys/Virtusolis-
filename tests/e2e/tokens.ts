@@ -113,7 +113,9 @@ export async function importarBaseExemplo(request: APIRequestContext) {
   });
   if (!conferencia.ok()) throw new Error(`importar base exemplo: conferir ${conferencia.status}`);
   const confirmacao = await request.post("/api/radar/importar/confirmar", {
-    headers: cabecalhos, data: { importacaoId, confirmacaoExtra: true },
+    // Base fictícia de teste: trocar a base anterior é a intenção aqui.
+    headers: cabecalhos,
+    data: { importacaoId, confirmacaoExtra: true, confirmacaoRemocao: true },
   });
   if (!confirmacao.ok()) throw new Error(`importar base exemplo: confirmar ${confirmacao.status}`);
 }

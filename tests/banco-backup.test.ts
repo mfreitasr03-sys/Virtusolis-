@@ -35,7 +35,7 @@ type Corpo = Record<string, never>;
 function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
   const banco = new DatabaseSync(":memory:");
   for (const migration of [
-    "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace", "0004_backup", "0005_radar",
+    "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace", "0004_backup", "0005_radar", "0006_vinculos_autor",
   ]) {
     banco.exec(readFileSync(`migrations/${migration}.sql`, "utf8"));
   }
@@ -197,7 +197,7 @@ function arquivoManual(parcial: Partial<ArquivoBackup["dados"]>): ArquivoBackup 
     sistema: "virtusolis-ai-hub",
     versao: 2,
     exportadoEm: "2026-12-17T12:00:00.000Z",
-    dados: { rfqs: [], oportunidades: [], workspace: [], autores: [], ...parcial },
+    dados: { rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [], ...parcial } as ArquivoBackup["dados"],
   };
 }
 
@@ -391,6 +391,161 @@ describe("Backup compartilhado no banco", () => {
       },
     });
     expect(forjado.status).toBe(400);
+  });
+
+
+  it("conferência: inválido aparece só como inválido e a soma fecha com o arquivo", async () => {
+    const arquivo = arquivoManual({
+      oportunidades: [{
+        id: "opp-valida", conta: "PRIO", titulo: "Válida", estagio: "proposta",
+        valorBrl: null, probabilidade: null, exclusivaFrictape: false,
+        proximaAcao: "", followUp: "", ...AUTORIA,
+      }, {
+        id: "opp-valida", conta: "PRIO", titulo: "Duplicada", estagio: "proposta",
+        valorBrl: null, probabilidade: null, exclusivaFrictape: false,
+        proximaAcao: "", followUp: "", ...AUTORIA,
+      }, {
+        id: "opp-invalida", conta: "PRIO", titulo: "Inválida", estagio: "inventado",
+        valorBrl: null, probabilidade: null, exclusivaFrictape: false,
+        proximaAcao: "", followUp: "", ...AUTORIA,
+      }],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    });
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    const totais = preparada.conferencia.totais.oportunidades;
+    expect(totais).toMatchObject({ total: 3, novos: 1, iguais: 0, diferentes: 0, invalidos: 2 });
+    expect(totais.novos + totais.iguais + totais.diferentes + totais.invalidos).toBe(totais.total);
+  });
+
+  it("autor citado ausente da lista bloqueia dizendo nome, id e quantidade", async () => {
+    const arquivo = arquivoManual({
+      workspace: [mensagemManual("msg-sem-autor-1", 5), mensagemManual("msg-sem-autor-2", 6)],
+      autores: [],
+    });
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    const conferencia = preparada.conferencia as unknown as Corpo;
+    expect(conferencia.autoresAusentes).toEqual([
+      expect.objectContaining({ id: "autor-ausente", itens: 2 }),
+    ]);
+    expect(JSON.stringify(conferencia.problemas)).toContain("autor-ausente");
+    expect(JSON.stringify(conferencia.problemas)).toContain("2 item");
+    expect(preparada.conferencia.totais.autores).toMatchObject({ total: 0, novos: 0, invalidos: 0 });
+    const confirmada = await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    );
+    expect(confirmada.ok).toBe(false);
+    expect(confirmada.aviso).toContain("autor");
+  });
+
+  it("vínculo de autor restaurado devolve apagar o próprio e nome atual, sem trocar id", async () => {
+    const arquivo = arquivoManual({
+      workspace: [
+        mensagemManual("msg-do-autor-antigo", 5, "Mensagem do autor antigo"),
+        { ...mensagemManual("msg-de-outro-autor", 6, "Mensagem de outro autor"),
+          criadoPor: "outro-autor", atualizadoPor: "outro-autor" },
+      ],
+      autores: [
+        { id: "autor-ausente", nome: "Nome Antigo" },
+        { id: "outro-autor", nome: "Outro Autor" },
+      ],
+    });
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    expect((await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(true);
+
+    const pessoas = await ambiente.pedir("/api/pessoas", { email: "admin@exemplo.test" });
+    const lista = pessoas.corpo.pessoas as Corpo[];
+    const comercial = lista.find((p) => p.email === "comercial@exemplo.test")!;
+    const diretora = lista.find((p) => p.email === "diretora@exemplo.test")!;
+    expect((pessoas.corpo.autoresBackup as Corpo[]).map((a) => a.id).sort())
+      .toEqual(["autor-ausente", "outro-autor"]);
+
+    // Outro papel não vincula nem desfaz, direto na API.
+    for (const metodo of ["POST", "DELETE"] as const) {
+      const negado = await ambiente.pedir(
+        metodo === "POST" ? "/api/pessoas/vinculos" : "/api/pessoas/vinculos/autor-ausente",
+        { metodo, email: "diretora@exemplo.test",
+          corpo: metodo === "POST" ? { autorId: "autor-ausente", pessoaId: comercial.id } : {} },
+      );
+      expect(negado.status).toBe(403);
+    }
+    // Autor que já é pessoa cadastrada não vincula.
+    ambiente.banco.prepare("INSERT INTO autores_backup (id, nome) VALUES (?, ?)")
+      .run(diretora.id, "Diretora Exemplo");
+    const ativa = await ambiente.pedir("/api/pessoas/vinculos", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { autorId: diretora.id, pessoaId: comercial.id },
+    });
+    expect(ativa.status).toBe(422);
+
+    const vinculado = await ambiente.pedir("/api/pessoas/vinculos", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { autorId: "autor-ausente", pessoaId: comercial.id },
+    });
+    expect(vinculado.status).toBe(201);
+    const segundaPessoa = await ambiente.pedir("/api/pessoas/vinculos", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { autorId: "autor-ausente", pessoaId: diretora.id },
+    });
+    expect(segundaPessoa.status).toBe(409);
+
+    const canal = await ambiente.pedir(
+      "/api/workspace?canal=%23geral-virtusolis", { email: "comercial@exemplo.test" },
+    );
+    const minha = (canal.corpo.itens as Corpo[])
+      .find((i) => i.id === "msg-do-autor-antigo")!;
+    expect(minha.criadoPorId).toBe("autor-ausente");
+    expect(minha.criadoPorNome).toBe("Comercial Exemplo");
+    expect(canal.corpo.autoresVinculados).toContain("autor-ausente");
+
+    // Vinculada não apaga item de outro autor.
+    const outro = await ambiente.pedir("/api/workspace/msg-de-outro-autor", {
+      metodo: "DELETE", email: "comercial@exemplo.test", corpo: { versao: 1 },
+    });
+    expect(outro.status).toBe(403);
+
+    // Desfazer perde o apagar o próprio; vincular de novo devolve.
+    const desfeito = await ambiente.pedir("/api/pessoas/vinculos/autor-ausente", {
+      metodo: "DELETE", email: "admin@exemplo.test", corpo: {},
+    });
+    expect(desfeito.status).toBe(200);
+    const semVinculo = await ambiente.pedir("/api/workspace/msg-do-autor-antigo", {
+      metodo: "DELETE", email: "comercial@exemplo.test", corpo: { versao: 1 },
+    });
+    expect(semVinculo.status).toBe(403);
+    expect((await ambiente.pedir("/api/pessoas/vinculos", {
+      metodo: "POST", email: "admin@exemplo.test",
+      corpo: { autorId: "autor-ausente", pessoaId: comercial.id },
+    })).status).toBe(201);
+    const apagada = await ambiente.pedir("/api/workspace/msg-do-autor-antigo", {
+      metodo: "DELETE", email: "comercial@exemplo.test", corpo: { versao: 1 },
+    });
+    expect(apagada.status).toBe(200);
+
+    // Backup exporta o vínculo sem e-mail e restaura em outro banco.
+    const exportado = await exportarBackupCompartilhado(ambiente.pedirCliente());
+    if (!exportado.ok) throw new Error(exportado.aviso);
+    expect(exportado.arquivo.dados.vinculos).toEqual([
+      expect.objectContaining({ autorId: "autor-ausente", pessoaId: comercial.id }),
+    ]);
+    expect(JSON.stringify(exportado.arquivo.dados.vinculos)).not.toContain("@exemplo.test");
+    const novo = criarAmbiente(chave);
+    await novo.pedir("/api/eu", { email: "admin@exemplo.test" });
+    novo.banco.prepare(
+      `INSERT INTO pessoas (id, email, nome, papel, ativo, criado_em, atualizado_em)
+       VALUES (?, 'comercial@exemplo.test', 'Comercial Exemplo', 'comercial', 1, ?, ?)`,
+    ).run(comercial.id, "2026-12-18T10:00:00.000Z", "2026-12-18T10:00:00.000Z");
+    const preparadaNova = await restaurarArquivo(novo, exportado.arquivo);
+    expect(preparadaNova.conferencia.invalidos).toBe(0);
+    expect(preparadaNova.conferencia.totais.vinculos.novos).toBe(1);
+    expect((await confirmarRestauracao(
+      preparadaNova.restauracaoId, false, novo.pedirCliente(),
+    )).ok).toBe(true);
+    const canalNovo = await novo.pedir(
+      "/api/workspace?canal=%23geral-virtusolis", { email: "comercial@exemplo.test" },
+    );
+    expect(canalNovo.corpo.autoresVinculados).toContain("autor-ausente");
   });
 
   it("só administrador exporta e restaura, direto na API", async () => {

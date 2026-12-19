@@ -10,12 +10,13 @@
  * servidor confere o papel em cada pedido.
  */
 
-export type TipoBackup = "rfqs" | "oportunidades" | "workspace" | "autores";
+export type TipoBackup = "rfqs" | "oportunidades" | "workspace" | "autores" | "vinculos";
 export const TIPOS_BACKUP: TipoBackup[] = [
   "rfqs",
   "oportunidades",
   "workspace",
   "autores",
+  "vinculos",
 ];
 
 export interface ArquivoBackup {
@@ -37,6 +38,8 @@ interface TotaisTipo {
 export interface Conferencia {
   totais: Record<TipoBackup, TotaisTipo>;
   invalidos: number;
+  autoresAusentes: { id: string; nome: string | null; itens: number }[];
+  problemas: string[];
   seqRemanejados: number;
   estimativaLinhasGravadas: number;
   exigeConfirmacaoExtra: boolean;
@@ -72,6 +75,7 @@ const LIMITE_PAGINA: Record<TipoBackup, number> = {
   oportunidades: 200,
   workspace: 100,
   autores: 200,
+  vinculos: 200,
 };
 
 export type ResultadoExportacao =
@@ -187,13 +191,13 @@ export function partirArquivo(
 ): Record<TipoBackup, Record<string, unknown>[]>[] {
   const partes: Record<TipoBackup, Record<string, unknown>[]>[] = [];
   let atual: Record<TipoBackup, Record<string, unknown>[]> = {
-    rfqs: [], oportunidades: [], workspace: [], autores: [],
+    rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [],
   };
   let bytesAtual = 2;
   let itensAtual = 0;
   const fechar = () => {
     if (itensAtual > 0) partes.push(atual);
-    atual = { rfqs: [], oportunidades: [], workspace: [], autores: [] };
+    atual = { rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [] };
     bytesAtual = 2;
     itensAtual = 0;
   };

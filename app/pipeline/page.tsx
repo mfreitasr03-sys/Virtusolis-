@@ -84,6 +84,11 @@ export default function PipelinePage() {
   const [apagadas, setApagadas] = useState<OportunidadeBanco[]>([]);
   const [permissoes, setPermissoes] = useState<PermissoesItens | null>(null);
   const [euId, setEuId] = useState("");
+  const [autoresVinculados, setAutoresVinculados] = useState<string[]>([]);
+  const [salvando, setSalvando] = useState(false);
+  // Geração do estado do formulário: reaplicar, editar outro item ou
+  // cancelar cria estado mais novo e resposta atrasada não desfaz.
+  const geracaoRef = useRef(0);
   const [accountName, setAccountName] = useAccountNameField();
   const submitGuard = useRef(createSubmitGuard());
   const chaveEnvio = useRef(crypto.randomUUID());
@@ -134,6 +139,7 @@ export default function PipelinePage() {
       setApagadas(corpo.apagados ?? []);
       setPermissoes(corpo.permissoes);
       setEuId(corpo.euId);
+      setAutoresVinculados(corpo.autoresVinculados ?? []);
       return true;
     } catch {
       if (!carregouRef.current) setEstadoLista("erro");
@@ -167,6 +173,7 @@ export default function PipelinePage() {
   }
 
   function limparFormulario() {
+    geracaoRef.current += 1;
     preencher({
       conta: "", titulo: "", estagio: PIPELINE_STAGES[0], valor: "",
       probabilidade: "", exclusiva: false, proximaAcao: "", followUp: "",
@@ -192,6 +199,8 @@ export default function PipelinePage() {
 
   async function add() {
     if (!submitGuard.current.tryAcquire()) return;
+    const geracao = geracaoRef.current;
+    setSalvando(true);
     try {
       if (!title.trim()) {
         if (!edicao && notice && notice === ultimoSucesso.current) return;
@@ -215,6 +224,7 @@ export default function PipelinePage() {
             ...montado.corpo,
             chaveEnvio: chaveEnvio.current,
           });
+      if (geracao !== geracaoRef.current) return;
       if (resposta.corpo.repetidoDiferente && resposta.corpo.atual) {
         const atual = resposta.corpo.atual as OportunidadeBanco;
         const primeiro = primeiroEnvio.current;
@@ -267,6 +277,7 @@ export default function PipelinePage() {
       setNotice(AVISO_API_FORA);
     } finally {
       submitGuard.current.release();
+      setSalvando(false);
     }
   }
 
@@ -293,6 +304,7 @@ export default function PipelinePage() {
   }
 
   function editar(opp: OportunidadeBanco) {
+    geracaoRef.current += 1;
     setPendenteEditar(null);
     const campos = camposDe(opp);
     preencher(campos);
@@ -303,7 +315,8 @@ export default function PipelinePage() {
   }
 
   function reaplicar() {
-    if (!conflito || !edicao) return;
+    if (!conflito || !edicao || salvando) return;
+    geracaoRef.current += 1;
     const atuais = camposAtuais();
     const base = camposDe(conflito.atual);
     const mesclado = { ...base };
@@ -393,7 +406,8 @@ export default function PipelinePage() {
 
   const podeApagar = (opp: OportunidadeBanco) =>
     permissoes?.apagar === "tudo" ||
-    (permissoes?.apagar === "proprio" && opp.criadoPorId === euId);
+    (permissoes?.apagar === "proprio" &&
+      (opp.criadoPorId === euId || autoresVinculados.includes(opp.criadoPorId)));
 
   return (
     <main>
@@ -433,10 +447,11 @@ export default function PipelinePage() {
             campos={camposConflito}
             reaplicado={conflito.reaplicado}
             onReaplicar={reaplicar}
+            desabilitado={salvando}
           />
         )}
         <div className="row-actions">
-          <button type="button" className="btn primary" onClick={() => void add()}>
+          <button type="button" className="btn primary" disabled={salvando} onClick={() => void add()}>
             {edicao ? "Salvar alterações" : "Adicionar ao Pipeline"}
           </button>
           {edicao && (

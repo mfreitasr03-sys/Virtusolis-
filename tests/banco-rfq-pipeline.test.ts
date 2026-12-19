@@ -25,6 +25,8 @@ function bancoLocal() {
   banco.exec(readFileSync("migrations/0002_rfqs_pipeline.sql", "utf8"));
   banco.exec(readFileSync("migrations/0003_workspace.sql", "utf8"));
   banco.exec(readFileSync("migrations/0004_backup.sql", "utf8"));
+  banco.exec(readFileSync("migrations/0005_radar.sql", "utf8"));
+  banco.exec(readFileSync("migrations/0006_vinculos_autor.sql", "utf8"));
   return {
     banco,
     prepare(sql: string) {

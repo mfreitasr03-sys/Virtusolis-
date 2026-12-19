@@ -315,6 +315,27 @@ function pessoaPublica(pessoa: Pessoa) {
   };
 }
 
+/** Autores antigos vinculados a esta pessoa (apagar o próprio e nome atual). */
+async function autoresVinculados(env: Env, pessoaId: string): Promise<string[]> {
+  const { results } = await env.DB.prepare(
+    "SELECT autor_id FROM vinculos_autor_backup WHERE pessoa_id = ? ORDER BY autor_id",
+  )
+    .bind(pessoaId)
+    .all<{ autor_id: string }>();
+  return results.map((linha) => linha.autor_id);
+}
+
+/** "Apagar o próprio" vale também para item do autor antigo vinculado. */
+async function ehProprio(env: Env, ator: Pessoa, criadoPor: string): Promise<boolean> {
+  if (criadoPor === ator.id) return true;
+  const vinculo = await env.DB.prepare(
+    "SELECT 1 AS existe FROM vinculos_autor_backup WHERE autor_id = ? AND pessoa_id = ?",
+  )
+    .bind(criadoPor, ator.id)
+    .first<{ existe: number }>();
+  return vinculo !== null;
+}
+
 const AVISOS: Record<string, string> = {
   "sem-identidade": "Identidade não confirmada pelo login. Entre pelo endereço do sistema.",
   "sem-cadastro": "Seu login ainda não está cadastrado no sistema. Peça o cadastro ao administrador.",
@@ -451,6 +472,99 @@ async function alterarPessoa(
   return json(pessoaPublica(pessoa as Pessoa));
 }
 
+/**
+ * Vínculo autor restaurado -> pessoa atual, só do administrador. Não troca
+ * o id de ninguém: autor antigo precisa existir em autores_backup e não
+ * pertencer a pessoa cadastrada; cada autor liga a uma pessoa só.
+ */
+async function listarAutoresBackup(env: Env) {
+  const { results } = await env.DB.prepare(
+    `SELECT a.id AS id, a.nome AS nome, v.pessoa_id AS pessoa_id,
+            p.nome AS pessoa_nome, pv.nome AS vinculado_por_nome,
+            v.vinculado_em AS vinculado_em
+     FROM autores_backup a
+     LEFT JOIN vinculos_autor_backup v ON v.autor_id = a.id
+     LEFT JOIN pessoas p ON p.id = v.pessoa_id
+     LEFT JOIN pessoas pv ON pv.id = v.vinculado_por
+     WHERE NOT EXISTS (SELECT 1 FROM pessoas pc WHERE pc.id = a.id)
+     ORDER BY a.nome COLLATE NOCASE`,
+  )
+    .bind()
+    .all<Record<string, unknown>>();
+  return results.map((linha) => ({
+    id: linha.id,
+    nome: linha.nome,
+    pessoaId: linha.pessoa_id ?? null,
+    pessoaNome: linha.pessoa_nome ?? null,
+    vinculadoPorNome: linha.vinculado_por_nome ?? null,
+    vinculadoEm: linha.vinculado_em ?? null,
+  }));
+}
+
+async function vincularAutor(request: Request, env: Env, ator: Pessoa): Promise<Response> {
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const autorId = corpo.autorId;
+  const pessoaId = corpo.pessoaId;
+  if (typeof autorId !== "string" || !autorId || autorId.length > 100 ||
+      typeof pessoaId !== "string" || !pessoaId || pessoaId.length > 100) {
+    return erro("Escolha o autor restaurado e a pessoa atual.", 400);
+  }
+  const agora = new Date().toISOString();
+  let resultado: D1Result;
+  try {
+    // Condições na própria gravação: autor em autores_backup, sem pessoa
+    // cadastrada com esse id, pessoa atual existente e autor ainda livre.
+    resultado = await env.DB.prepare(
+      `INSERT INTO vinculos_autor_backup (autor_id, pessoa_id, vinculado_por, vinculado_em)
+       SELECT ?, ?, ?, ?
+       WHERE EXISTS (SELECT 1 FROM autores_backup a WHERE a.id = ?)
+         AND NOT EXISTS (SELECT 1 FROM pessoas p WHERE p.id = ?)
+         AND EXISTS (SELECT 1 FROM pessoas p WHERE p.id = ?)
+         AND NOT EXISTS (SELECT 1 FROM vinculos_autor_backup v WHERE v.autor_id = ?)`,
+    )
+      .bind(autorId, pessoaId, ator.id, agora, autorId, autorId, pessoaId, autorId)
+      .run();
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  if (resultado.meta.changes === 0) {
+    const existente = await env.DB.prepare(
+      "SELECT pessoa_id FROM vinculos_autor_backup WHERE autor_id = ?",
+    )
+      .bind(autorId)
+      .first<{ pessoa_id: string }>();
+    if (existente) {
+      return erro(
+        existente.pessoa_id === pessoaId
+          ? "Este autor já está vinculado a esta pessoa."
+          : "Este autor já está vinculado a outra pessoa. Desfaça o vínculo antes de ligar a outra.",
+        409,
+      );
+    }
+    const ehPessoa = await env.DB.prepare("SELECT 1 AS existe FROM pessoas WHERE id = ?")
+      .bind(autorId)
+      .first<{ existe: number }>();
+    if (ehPessoa) {
+      return erro("Este autor já é uma pessoa cadastrada e não precisa de vínculo.", 422);
+    }
+    return erro("Autor restaurado ou pessoa atual não encontrados. Nada foi vinculado.", 422);
+  }
+  return json({ autorId, pessoaId, vinculadoEm: agora }, 201);
+}
+
+async function desvincularAutor(env: Env, autorId: string): Promise<Response> {
+  const resultado = await env.DB.prepare(
+    "DELETE FROM vinculos_autor_backup WHERE autor_id = ?",
+  )
+    .bind(autorId)
+    .run();
+  if (resultado.meta.changes === 0) {
+    return erro("Este autor não tem vínculo para desfazer.", 404);
+  }
+  return json({ autorId, desvinculado: true });
+}
+
 // --- RFQs e Pipeline compartilhados -----------------------------------------
 
 const LIMITE_TEXTO_RFQ = 100_000;
@@ -496,10 +610,10 @@ const SELECT_ITEM = (tabela: TipoItem, comTexto: boolean) => `
   SELECT i.id, i.conta, i.titulo, i.versao,
     i.criado_por, i.criado_em, i.atualizado_por, i.atualizado_em,
     i.apagado_por, i.apagado_em, i.restaurado_por, i.restaurado_em,
-    COALESCE(pc.nome, ac.nome) AS criado_nome,
-    COALESCE(pa.nome, aa.nome) AS atualizado_nome,
-    COALESCE(px.nome, ax.nome) AS apagado_nome,
-    pr.nome AS restaurado_nome
+    COALESCE(pc.nome, vpc.nome, ac.nome) AS criado_nome,
+    COALESCE(pa.nome, vpa.nome, aa.nome) AS atualizado_nome,
+    COALESCE(px.nome, vpx.nome, ax.nome) AS apagado_nome,
+    COALESCE(pr.nome, vpr.nome) AS restaurado_nome
     ${tabela === "rfqs"
       ? `, i.referencia, i.prazo, i.exclusiva, i.produtos ${comTexto ? ", i.texto" : ""}`
       : ", i.estagio, i.valor_brl, i.probabilidade, i.exclusiva_frictape, i.proxima_acao, i.follow_up"}
@@ -510,7 +624,15 @@ const SELECT_ITEM = (tabela: TipoItem, comTexto: boolean) => `
   LEFT JOIN pessoas pr ON pr.id = i.restaurado_por
   LEFT JOIN autores_backup ac ON ac.id = i.criado_por
   LEFT JOIN autores_backup aa ON aa.id = i.atualizado_por
-  LEFT JOIN autores_backup ax ON ax.id = i.apagado_por`;
+  LEFT JOIN autores_backup ax ON ax.id = i.apagado_por
+  LEFT JOIN vinculos_autor_backup vc ON vc.autor_id = i.criado_por
+  LEFT JOIN pessoas vpc ON vpc.id = vc.pessoa_id
+  LEFT JOIN vinculos_autor_backup va ON va.autor_id = i.atualizado_por
+  LEFT JOIN pessoas vpa ON vpa.id = va.pessoa_id
+  LEFT JOIN vinculos_autor_backup vx ON vx.autor_id = i.apagado_por
+  LEFT JOIN pessoas vpx ON vpx.id = vx.pessoa_id
+  LEFT JOIN vinculos_autor_backup vr ON vr.autor_id = i.restaurado_por
+  LEFT JOIN pessoas vpr ON vpr.id = vr.pessoa_id`;
 
 async function buscarItem(
   env: Env,
@@ -747,6 +869,7 @@ async function listarItens(env: Env, ator: Pessoa, tipo: TipoItem): Promise<Resp
       restaurar: permissoes.restaurar,
     },
     euId: ator.id,
+    autoresVinculados: await autoresVinculados(env, ator.id),
   };
   if (permissoes.restaurar) {
     const apagados = await env.DB.prepare(
@@ -974,7 +1097,7 @@ async function apagarItem(
   const atual = await buscarItem(env, tipo, id);
   if (!atual) return erro("Item não encontrado.", 404);
   if (atual.apagado_em) return respostaApagado(tipo, atual, ator);
-  if (permissoes.apagar === "proprio" && atual.criado_por !== ator.id) {
+  if (permissoes.apagar === "proprio" && !(await ehProprio(env, ator, atual.criado_por))) {
     return erro("Você só apaga o que criou.", 403);
   }
   const agora = new Date().toISOString();
@@ -1119,10 +1242,10 @@ const SELECT_WORKSPACE = `
   SELECT i.seq, i.id, i.canal, i.tipo, i.origem, i.titulo, i.texto, i.versao,
     i.criado_por, i.criado_em, i.atualizado_por, i.atualizado_em,
     i.apagado_por, i.apagado_em, i.restaurado_por, i.restaurado_em,
-    COALESCE(pc.nome, ac.nome) AS criado_nome,
-    COALESCE(pa.nome, aa.nome) AS atualizado_nome,
-    COALESCE(px.nome, ax.nome) AS apagado_nome,
-    pr.nome AS restaurado_nome
+    COALESCE(pc.nome, vpc.nome, ac.nome) AS criado_nome,
+    COALESCE(pa.nome, vpa.nome, aa.nome) AS atualizado_nome,
+    COALESCE(px.nome, vpx.nome, ax.nome) AS apagado_nome,
+    COALESCE(pr.nome, vpr.nome) AS restaurado_nome
   FROM workspace_itens i
   LEFT JOIN pessoas pc ON pc.id = i.criado_por
   LEFT JOIN pessoas pa ON pa.id = i.atualizado_por
@@ -1130,7 +1253,15 @@ const SELECT_WORKSPACE = `
   LEFT JOIN pessoas pr ON pr.id = i.restaurado_por
   LEFT JOIN autores_backup ac ON ac.id = i.criado_por
   LEFT JOIN autores_backup aa ON aa.id = i.atualizado_por
-  LEFT JOIN autores_backup ax ON ax.id = i.apagado_por`;
+  LEFT JOIN autores_backup ax ON ax.id = i.apagado_por
+  LEFT JOIN vinculos_autor_backup vc ON vc.autor_id = i.criado_por
+  LEFT JOIN pessoas vpc ON vpc.id = vc.pessoa_id
+  LEFT JOIN vinculos_autor_backup va ON va.autor_id = i.atualizado_por
+  LEFT JOIN pessoas vpa ON vpa.id = va.pessoa_id
+  LEFT JOIN vinculos_autor_backup vx ON vx.autor_id = i.apagado_por
+  LEFT JOIN pessoas vpx ON vpx.id = vx.pessoa_id
+  LEFT JOIN vinculos_autor_backup vr ON vr.autor_id = i.restaurado_por
+  LEFT JOIN pessoas vpr ON vpr.id = vr.pessoa_id`;
 
 async function buscarWorkspace(env: Env, id: string): Promise<LinhaWorkspace | null> {
   return env.DB.prepare(`${SELECT_WORKSPACE} WHERE i.id = ?`)
@@ -1212,6 +1343,7 @@ async function listarWorkspace(request: Request, env: Env, ator: Pessoa): Promis
   const corpo: Record<string, unknown> = {
     permissoes: { apagar: permissoes.apagar, restaurar: permissoes.restaurar },
     euId: ator.id,
+    autoresVinculados: await autoresVinculados(env, ator.id),
   };
   if (desde !== null) {
     const { results } = await env.DB.prepare(
@@ -1425,7 +1557,7 @@ async function apagarWorkspace(
   const atual = await buscarWorkspace(env, id);
   if (!atual) return erro("Item não encontrado.", 404);
   if (atual.apagado_em) return respostaWorkspaceApagado(atual, ator);
-  if (permissoes.apagar === "proprio" && atual.criado_por !== ator.id) {
+  if (permissoes.apagar === "proprio" && !(await ehProprio(env, ator, atual.criado_por))) {
     return erro("Você só apaga o que criou.", 403);
   }
   const agora = new Date().toISOString();
@@ -1561,13 +1693,15 @@ const CANAL_DA_ORIGEM: Record<string, string> = {
   translator: "#comex-importacao",
 };
 
-type TipoBackup = "rfqs" | "oportunidades" | "workspace" | "autores";
-const TIPOS_BACKUP: TipoBackup[] = ["rfqs", "oportunidades", "workspace", "autores"];
+type TipoBackup = "rfqs" | "oportunidades" | "workspace" | "autores" | "vinculos";
+const TIPOS_BACKUP: TipoBackup[] = ["rfqs", "oportunidades", "workspace", "autores", "vinculos"];
 
 interface MarcaBackup {
   rfqs: [number, number];
   oportunidades: [number, number];
   workspace: [number, number];
+  autores: [number, number];
+  vinculos: string;
 }
 
 async function marcaBackup(env: Env): Promise<MarcaBackup> {
@@ -1578,22 +1712,28 @@ async function marcaBackup(env: Env): Promise<MarcaBackup> {
        (SELECT COUNT(*) FROM oportunidades) AS oport_total,
        (SELECT COALESCE(SUM(versao), 0) FROM oportunidades) AS oport_versao,
        (SELECT COUNT(*) FROM workspace_itens) AS ws_total,
-       (SELECT COALESCE(SUM(versao), 0) FROM workspace_itens) AS ws_versao`,
+       (SELECT COALESCE(SUM(versao), 0) FROM workspace_itens) AS ws_versao,
+       (SELECT COUNT(*) FROM autores_backup) AS autores_total,
+       (SELECT COALESCE(GROUP_CONCAT(autor_id || '>' || pessoa_id || '>' ||
+          vinculado_por || '>' || vinculado_em, '|'), '')
+        FROM (SELECT * FROM vinculos_autor_backup ORDER BY autor_id)) AS vinculos`,
   )
     .bind()
-    .first<Record<string, number>>();
+    .first<Record<string, number | string>>();
   const l = linha ?? {};
   return {
-    rfqs: [l.rfqs_total ?? 0, l.rfqs_versao ?? 0],
-    oportunidades: [l.oport_total ?? 0, l.oport_versao ?? 0],
-    workspace: [l.ws_total ?? 0, l.ws_versao ?? 0],
+    rfqs: [Number(l.rfqs_total ?? 0), Number(l.rfqs_versao ?? 0)],
+    oportunidades: [Number(l.oport_total ?? 0), Number(l.oport_versao ?? 0)],
+    workspace: [Number(l.ws_total ?? 0), Number(l.ws_versao ?? 0)],
+    autores: [Number(l.autores_total ?? 0), 0],
+    vinculos: String(l.vinculos ?? ""),
   };
 }
 
 // O D1 recusa SELECT composto com mais de 5 termos; agrupar por tabela
 // mantém cada composto com no máximo 4 termos, sem mudar o conjunto.
-const AUTORES_UNIAO = ["rfqs", "oportunidades", "workspace_itens"]
-  .map(
+const AUTORES_UNIAO = [
+  ...["rfqs", "oportunidades", "workspace_itens"].map(
     (tabela) =>
       `SELECT id FROM (
          SELECT criado_por AS id FROM ${tabela}
@@ -1601,8 +1741,12 @@ const AUTORES_UNIAO = ["rfqs", "oportunidades", "workspace_itens"]
          UNION SELECT apagado_por FROM ${tabela} WHERE apagado_por IS NOT NULL
          UNION SELECT restaurado_por FROM ${tabela} WHERE restaurado_por IS NOT NULL
        )`,
-  )
-  .join(" UNION ");
+  ),
+  `SELECT id FROM (
+     SELECT autor_id AS id FROM vinculos_autor_backup
+     UNION SELECT vinculado_por FROM vinculos_autor_backup
+   )`,
+].join(" UNION ");
 
 function autoriaArquivo(linha: Record<string, unknown>) {
   return {
@@ -1636,15 +1780,28 @@ async function exportarBackup(request: Request, env: Env): Promise<Response> {
   if (tipo === "autores") {
     const { results } = await env.DB.prepare(
       `SELECT r.id AS id,
-              COALESCE(p.nome, a.nome, 'pessoa removida') AS nome
+              COALESCE(p.nome, vp.nome, a.nome, 'pessoa removida') AS nome
        FROM (${AUTORES_UNIAO}) r
        LEFT JOIN pessoas p ON p.id = r.id
        LEFT JOIN autores_backup a ON a.id = r.id
+       LEFT JOIN vinculos_autor_backup v ON v.autor_id = r.id
+       LEFT JOIN pessoas vp ON vp.id = v.pessoa_id
        WHERE r.id > ? ORDER BY r.id LIMIT ?`,
     )
       .bind(depois, limite)
       .all<Record<string, unknown>>();
     itens = results.map((linha) => ({ id: linha.id, nome: linha.nome }));
+  } else if (tipo === "vinculos") {
+    const { results } = await env.DB.prepare(
+      `SELECT autor_id, pessoa_id, vinculado_por, vinculado_em
+       FROM vinculos_autor_backup WHERE autor_id > ? ORDER BY autor_id LIMIT ?`,
+    )
+      .bind(depois, limite)
+      .all<Record<string, unknown>>();
+    itens = results.map((linha) => ({
+      autorId: linha.autor_id, pessoaId: linha.pessoa_id,
+      vinculadoPor: linha.vinculado_por, vinculadoEm: linha.vinculado_em,
+    }));
   } else if (tipo === "rfqs") {
     const { results } = await env.DB.prepare(
       "SELECT * FROM rfqs WHERE id > ? ORDER BY id LIMIT ?",
@@ -1692,7 +1849,9 @@ async function exportarBackup(request: Request, env: Env): Promise<Response> {
   }
   return json({
     itens,
-    proximoCursor: itens.length === limite ? String(itens[itens.length - 1].id) : null,
+    proximoCursor: itens.length === limite
+      ? String(itens[itens.length - 1].id ?? itens[itens.length - 1].autorId)
+      : null,
   });
 }
 
@@ -1711,6 +1870,7 @@ const CAMPOS_BACKUP: Record<TipoBackup, string[]> = {
   oportunidades: [...CAMPOS_COMUNS, "conta", "titulo", "estagio", "valorBrl", "probabilidade", "exclusivaFrictape", "proximaAcao", "followUp"],
   workspace: [...CAMPOS_COMUNS, "seq", "canal", "tipo", "origem", "titulo", "texto"],
   autores: ["id", "nome"],
+  vinculos: ["autorId", "pessoaId", "vinculadoPor", "vinculadoEm"],
 };
 
 function comprimento(texto: string): number {
@@ -1770,6 +1930,12 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
   const permitidos = CAMPOS_BACKUP[tipo];
   if (Object.keys(registro).some((campo) => !permitidos.includes(campo))) return invalido;
   if (permitidos.some((campo) => !(campo in registro))) return invalido;
+  if (tipo === "vinculos") {
+    return idValido(registro.autorId) && idValido(registro.pessoaId) &&
+        idValido(registro.vinculadoPor) && dataValida(registro.vinculadoEm)
+      ? { invalido: false, regraDiferente: false }
+      : invalido;
+  }
   if (!idValido(registro.id)) return invalido;
 
   if (tipo === "autores") {
@@ -1968,13 +2134,20 @@ async function receberParte(request: Request, env: Env, ator: Pessoa): Promise<R
     if (totalItens > MAX_ITENS_PARTE) return erro("Parte do arquivo grande demais.", 413);
     let invalidos = 0;
     let regraDiferente = 0;
-    blocoNormalizado[tipo] = itens.map((item) => {
+    blocoNormalizado[tipo] = itens.map((item, indice) => {
       const avaliacao = avaliarItemBackup(tipo, item);
       if (avaliacao.invalido) invalidos += 1;
       else if (avaliacao.regraDiferente) regraDiferente += 1;
-      return avaliacao.invalido
-        ? item
+      // Marcadores internos da área temporária: ordem no arquivo para o
+      // duplicado contar só como inválido, e inválido fora das outras
+      // categorias da conferência (soma fecha com o arquivo).
+      const ordem = (corpo.numero as number) * MAX_ITENS_PARTE + indice;
+      const base = avaliacao.invalido
+        ? (typeof item === "object" && item !== null && !Array.isArray(item)
+            ? item as Record<string, unknown>
+            : { valorInvalido: true })
         : normalizarItemBackup(tipo, item as Record<string, unknown>);
+      return { ...base, _ordem: ordem, ...(avaliacao.invalido ? { _invalido: 1 } : {}) };
     });
     resumo[tipo] = { invalidos, regraDiferente };
   }
@@ -2043,10 +2216,10 @@ interface TotaisTipo {
   regraDiferente: number;
 }
 
-// Ids de autor citados pelos itens do arquivo, agrupados por tipo pelo
-// mesmo limite de 5 termos do SELECT composto no D1 (ver AUTORES_UNIAO).
-const REFS_ARQUIVO_SQL = ["rfqs", "oportunidades", "workspace"]
-  .map(
+// Ids de autor citados pelos itens e vínculos do arquivo, agrupados por
+// tipo pelo mesmo limite de 5 termos do SELECT composto no D1.
+const REFS_ARQUIVO_SQL = [
+  ...["rfqs", "oportunidades", "workspace"].map(
     (tipo) =>
       `SELECT id FROM (${["criadoPor", "atualizadoPor", "apagadoPor", "restauradoPor"]
         .map(
@@ -2056,8 +2229,46 @@ const REFS_ARQUIVO_SQL = ["rfqs", "oportunidades", "workspace"]
              WHERE json_extract(value, '$.${campo}') IS NOT NULL`,
         )
         .join(" UNION ")})`,
-  )
-  .join(" UNION ");
+  ),
+  `SELECT id FROM (
+     SELECT json_extract(value, '$.autorId') AS id
+     FROM backup_partes p, json_each(p.bloco, '$.vinculos')
+     UNION SELECT json_extract(value, '$.vinculadoPor')
+     FROM backup_partes p, json_each(p.bloco, '$.vinculos')
+   )`,
+].join(" UNION ");
+
+// Citações por item, para dizer quantos itens citam o autor ausente.
+const CITACOES_ARQUIVO_SQL = [
+  ...["rfqs", "oportunidades", "workspace"].map(
+    (tipo) =>
+      `SELECT autor, item FROM (${["criadoPor", "atualizadoPor", "apagadoPor", "restauradoPor"]
+        .map(
+          (campo) =>
+            `SELECT json_extract(value, '$.${campo}') AS autor,
+                    json_extract(value, '$.id') AS item
+             FROM backup_partes p, json_each(p.bloco, '$.${tipo}')
+             WHERE json_extract(value, '$.${campo}') IS NOT NULL`,
+        )
+        .join(" UNION ")})`,
+  ),
+  `SELECT autor, item FROM (
+     SELECT json_extract(value, '$.autorId') AS autor,
+            json_extract(value, '$.autorId') AS item
+     FROM backup_partes p, json_each(p.bloco, '$.vinculos')
+     UNION SELECT json_extract(value, '$.vinculadoPor'),
+            json_extract(value, '$.autorId')
+     FROM backup_partes p, json_each(p.bloco, '$.vinculos')
+   )`,
+].join(" UNION ");
+
+const ITEM_VALIDO = `f.ordem = 1 AND COALESCE(json_extract(f.item, '$._invalido'), 0) <> 1`;
+const ITENS_RANQUEADOS = (tipo: string, campoId = "id") =>
+  `(SELECT item, ROW_NUMBER() OVER (
+      PARTITION BY json_extract(item, '$.${campoId}')
+      ORDER BY CAST(json_extract(item, '$._ordem') AS INTEGER)
+    ) AS ordem
+    FROM (SELECT value AS item FROM backup_partes p, json_each(p.bloco, '$.${tipo}'))) f`;
 
 async function conferirRestauracao(
   request: Request,
@@ -2088,14 +2299,17 @@ async function conferirRestauracao(
   }
 
   const totais: Record<string, TotaisTipo> = {};
+  // Categorias exclusivas: inválido (formato ou duplicado) aparece só como
+  // inválido; novos + iguais + diferentes + inválidos fecha com o total
+  // do arquivo em cada tipo.
   for (const tipo of ["rfqs", "oportunidades", "workspace"] as const) {
     const linha = await env.DB.prepare(
       `SELECT COUNT(*) AS total,
-         COALESCE(SUM(CASE WHEN e.id IS NULL THEN 1 ELSE 0 END), 0) AS novos,
-         COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND (${IGUAL_BACKUP[tipo]}) THEN 1 ELSE 0 END), 0) AS iguais,
-         COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND NOT (${IGUAL_BACKUP[tipo]}) THEN 1 ELSE 0 END), 0) AS diferentes,
-         COUNT(*) - COUNT(DISTINCT ${JE("id")}) AS duplicados
-       FROM ${ITENS_ARQUIVO(tipo)}
+         COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND e.id IS NULL THEN 1 ELSE 0 END), 0) AS novos,
+         COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND e.id IS NOT NULL AND (${IGUAL_BACKUP[tipo]}) THEN 1 ELSE 0 END), 0) AS iguais,
+         COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND e.id IS NOT NULL AND NOT (${IGUAL_BACKUP[tipo]}) THEN 1 ELSE 0 END), 0) AS diferentes,
+         COALESCE(SUM(CASE WHEN NOT (${ITEM_VALIDO}) THEN 1 ELSE 0 END), 0) AS invalidos
+       FROM ${ITENS_RANQUEADOS(tipo)}
        LEFT JOIN ${TABELA_BACKUP[tipo]} e ON e.id = ${JE("id")}`,
     )
       .bind()
@@ -2105,20 +2319,22 @@ async function conferirRestauracao(
       novos: linha?.novos ?? 0,
       iguais: linha?.iguais ?? 0,
       diferentes: linha?.diferentes ?? 0,
-      invalidos: linha?.duplicados ?? 0,
+      invalidos: linha?.invalidos ?? 0,
       regraDiferente: 0,
     };
   }
   const autoresLinha = await env.DB.prepare(
     `SELECT COUNT(*) AS total,
-       COALESCE(SUM(CASE WHEN p.id IS NULL AND a.id IS NULL THEN 1 ELSE 0 END), 0) AS novos,
-       COALESCE(SUM(CASE WHEN COALESCE(p.nome, a.nome) = ${JE("nome")} THEN 1 ELSE 0 END), 0) AS iguais,
-       COALESCE(SUM(CASE WHEN COALESCE(p.nome, a.nome) IS NOT NULL AND
-         COALESCE(p.nome, a.nome) <> ${JE("nome")} THEN 1 ELSE 0 END), 0) AS diferentes,
-       COUNT(*) - COUNT(DISTINCT ${JE("id")}) AS duplicados
-     FROM ${ITENS_ARQUIVO("autores")}
+       COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND p.id IS NULL AND a.id IS NULL THEN 1 ELSE 0 END), 0) AS novos,
+       COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND COALESCE(p.nome, vp.nome, a.nome) = ${JE("nome")} THEN 1 ELSE 0 END), 0) AS iguais,
+       COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND COALESCE(p.nome, vp.nome, a.nome) IS NOT NULL AND
+         COALESCE(p.nome, vp.nome, a.nome) <> ${JE("nome")} THEN 1 ELSE 0 END), 0) AS diferentes,
+       COALESCE(SUM(CASE WHEN NOT (${ITEM_VALIDO}) THEN 1 ELSE 0 END), 0) AS invalidos
+     FROM ${ITENS_RANQUEADOS("autores")}
      LEFT JOIN pessoas p ON p.id = ${JE("id")}
-     LEFT JOIN autores_backup a ON a.id = ${JE("id")}`,
+     LEFT JOIN autores_backup a ON a.id = ${JE("id")}
+     LEFT JOIN vinculos_autor_backup v ON v.autor_id = ${JE("id")}
+     LEFT JOIN pessoas vp ON vp.id = v.pessoa_id`,
   )
     .bind()
     .first<Record<string, number>>();
@@ -2127,21 +2343,70 @@ async function conferirRestauracao(
     novos: autoresLinha?.novos ?? 0,
     iguais: autoresLinha?.iguais ?? 0,
     diferentes: autoresLinha?.diferentes ?? 0,
-    invalidos: autoresLinha?.duplicados ?? 0,
+    invalidos: autoresLinha?.invalidos ?? 0,
+    regraDiferente: 0,
+  };
+  // Vínculo novo só entra se a pessoa atual existe neste banco, o autor
+  // não é pessoa cadastrada e ainda não tem vínculo; igual é o mesmo
+  // mapeamento; o resto é diferente e não é aplicado nem sobrescrito.
+  const vinculosLinha = await env.DB.prepare(
+    `SELECT COUNT(*) AS total,
+       COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND v.autor_id IS NULL
+         AND p.id IS NOT NULL AND pa.id IS NULL THEN 1 ELSE 0 END), 0) AS novos,
+       COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND v.pessoa_id = ${JE("pessoaId")}
+         THEN 1 ELSE 0 END), 0) AS iguais,
+       COALESCE(SUM(CASE WHEN NOT (${ITEM_VALIDO}) THEN 1 ELSE 0 END), 0) AS invalidos
+     FROM ${ITENS_RANQUEADOS("vinculos", "autorId")}
+     LEFT JOIN vinculos_autor_backup v ON v.autor_id = ${JE("autorId")}
+     LEFT JOIN pessoas p ON p.id = ${JE("pessoaId")}
+     LEFT JOIN pessoas pa ON pa.id = ${JE("autorId")}`,
+  )
+    .bind()
+    .first<Record<string, number>>();
+  const vinculosTotal = vinculosLinha?.total ?? 0;
+  const vinculosNovos = vinculosLinha?.novos ?? 0;
+  const vinculosIguais = vinculosLinha?.iguais ?? 0;
+  const vinculosInvalidos = vinculosLinha?.invalidos ?? 0;
+  totais.vinculos = {
+    total: vinculosTotal,
+    novos: vinculosNovos,
+    iguais: vinculosIguais,
+    diferentes: vinculosTotal - vinculosNovos - vinculosIguais - vinculosInvalidos,
+    invalidos: vinculosInvalidos,
     regraDiferente: 0,
   };
 
-  // Autor citado por item e ausente da lista de autores do arquivo:
-  // sem nome para exibir, o arquivo está incompleto e bloqueia.
-  const semAutor = await env.DB.prepare(
-    `SELECT COUNT(*) AS total FROM (${REFS_ARQUIVO_SQL}) r
-     WHERE r.id NOT IN (
+  // Autor citado por item ou vínculo e ausente da lista de autores do
+  // arquivo: sem nome para exibir, o arquivo está incompleto e bloqueia,
+  // dizendo quem é (nome conhecido no banco, quando houver), o id e
+  // quantos itens citam. Não infla os totais de autores do arquivo.
+  const { results: ausentes } = await env.DB.prepare(
+    `SELECT c.autor AS id, COUNT(DISTINCT c.item) AS itens,
+            COALESCE(p.nome, vp.nome, a.nome) AS nome
+     FROM (${CITACOES_ARQUIVO_SQL}) c
+     LEFT JOIN pessoas p ON p.id = c.autor
+     LEFT JOIN autores_backup a ON a.id = c.autor
+     LEFT JOIN vinculos_autor_backup v ON v.autor_id = c.autor
+     LEFT JOIN pessoas vp ON vp.id = v.pessoa_id
+     WHERE c.autor NOT IN (
        SELECT json_extract(value, '$.id')
-       FROM backup_partes p, json_each(p.bloco, '$.autores'))`,
+       FROM backup_partes p, json_each(p.bloco, '$.autores'))
+     GROUP BY c.autor
+     ORDER BY c.autor`,
   )
     .bind()
-    .first<{ total: number }>();
-  totais.autores.invalidos += semAutor?.total ?? 0;
+    .all<{ id: string; itens: number; nome: string | null }>();
+  const autoresAusentes = ausentes.map((linha) => ({
+    id: linha.id,
+    nome: linha.nome,
+    itens: linha.itens,
+  }));
+  const problemas = autoresAusentes.map(
+    (autor) =>
+      `Autor citado em ${autor.itens} item(ns), mas ausente da lista de autores do arquivo: ` +
+      `${autor.nome ? `${autor.nome} ` : ""}(${autor.id}). ` +
+      "Inclua esse autor na lista de autores e restaure de novo; nada foi gravado.",
+  );
 
   const { results: resumos } = await env.DB.prepare("SELECT resumo FROM backup_partes")
     .bind()
@@ -2151,7 +2416,6 @@ async function conferirRestauracao(
       string, { invalidos: number; regraDiferente: number }
     >;
     for (const tipo of TIPOS_BACKUP) {
-      totais[tipo].invalidos += parsed[tipo]?.invalidos ?? 0;
       totais[tipo].regraDiferente += parsed[tipo]?.regraDiferente ?? 0;
     }
   }
@@ -2160,11 +2424,13 @@ async function conferirRestauracao(
   // no fim do canal e isso é contado aqui.
   const seqLinha = await env.DB.prepare(
     `SELECT
-       (SELECT COUNT(*) FROM ${ITENS_ARQUIVO("workspace")}
-        WHERE NOT EXISTS (SELECT 1 FROM workspace_itens e WHERE e.id = ${JE("id")}))
+       (SELECT COUNT(DISTINCT ${JE("id")}) FROM ${ITENS_ARQUIVO("workspace")}
+        WHERE COALESCE(json_extract(f.item, '$._invalido'), 0) <> 1
+          AND NOT EXISTS (SELECT 1 FROM workspace_itens e WHERE e.id = ${JE("id")}))
          AS novos,
        (SELECT COUNT(DISTINCT ${JE("seq")}) FROM ${ITENS_ARQUIVO("workspace")}
-        WHERE NOT EXISTS (SELECT 1 FROM workspace_itens e WHERE e.id = ${JE("id")})
+        WHERE COALESCE(json_extract(f.item, '$._invalido'), 0) <> 1
+          AND NOT EXISTS (SELECT 1 FROM workspace_itens e WHERE e.id = ${JE("id")})
           AND NOT EXISTS (SELECT 1 FROM workspace_itens e WHERE e.seq = ${JE("seq")}))
          AS seqLivres`,
   )
@@ -2172,17 +2438,22 @@ async function conferirRestauracao(
     .first<{ novos: number; seqLivres: number }>();
   const seqRemanejados = (seqLinha?.novos ?? 0) - (seqLinha?.seqLivres ?? 0);
 
-  const invalidos = TIPOS_BACKUP.reduce((soma, tipo) => soma + totais[tipo].invalidos, 0);
+  const invalidos =
+    TIPOS_BACKUP.reduce((soma, tipo) => soma + totais[tipo].invalidos, 0) +
+    autoresAusentes.length;
   // Estimativa de linhas gravadas na confirmação, contando índices:
   // RFQ/oportunidade gravam tabela + id + chave; Workspace também o
-  // índice do canal; autor, tabela + id. Mais limpar as partes.
+  // índice do canal; autor e vínculo, tabela + índice. Mais as partes.
   const estimativaLinhasGravadas =
     totais.rfqs.novos * 3 + totais.oportunidades.novos * 3 +
     totais.workspace.novos * 4 + totais.autores.novos * 2 +
+    totais.vinculos.novos * 2 +
     atual.total_partes + 1;
   const conferencia = {
     totais,
     invalidos,
+    autoresAusentes,
+    problemas,
     seqRemanejados,
     estimativaLinhasGravadas,
     exigeConfirmacaoExtra: estimativaLinhasGravadas > LIMITE_ESTIMATIVA_AVISO,
@@ -2223,10 +2494,19 @@ async function confirmarRestauracao(
   const conferencia = JSON.parse(atual.conferencia) as {
     totais: Record<string, TotaisTipo>;
     invalidos: number;
+    autoresAusentes?: { id: string; nome: string | null; itens: number }[];
+    problemas?: string[];
     seqRemanejados: number;
     estimativaLinhasGravadas: number;
     exigeConfirmacaoExtra: boolean;
   };
+  if ((conferencia.autoresAusentes?.length ?? 0) > 0) {
+    return erro(
+      conferencia.problemas?.join(" ") ??
+        "O arquivo cita autor ausente da lista de autores e nada foi restaurado.",
+      422,
+    );
+  }
   if (conferencia.invalidos > 0) {
     return erro(
       "O arquivo tem itens inválidos e nada foi restaurado. Confira os totais e corrija o arquivo.",
@@ -2301,6 +2581,16 @@ async function confirmarRestauracao(
          WHERE ${JE("id")} IN (${REFS_ARQUIVO_SQL})
            AND NOT EXISTS (SELECT 1 FROM pessoas p WHERE p.id = ${JE("id")})
            AND NOT EXISTS (SELECT 1 FROM autores_backup a WHERE a.id = ${JE("id")})`,
+      ).bind(),
+      env.DB.prepare(
+        `INSERT INTO vinculos_autor_backup (autor_id, pessoa_id, vinculado_por, vinculado_em)
+         SELECT ${JE("autorId")}, ${JE("pessoaId")}, ${JE("vinculadoPor")}, ${JE("vinculadoEm")}
+         FROM ${ITENS_ARQUIVO("vinculos")}
+         WHERE COALESCE(json_extract(f.item, '$._invalido'), 0) <> 1
+           AND EXISTS (SELECT 1 FROM pessoas p WHERE p.id = ${JE("pessoaId")})
+           AND NOT EXISTS (SELECT 1 FROM pessoas p WHERE p.id = ${JE("autorId")})
+           AND NOT EXISTS (
+             SELECT 1 FROM vinculos_autor_backup v WHERE v.autor_id = ${JE("autorId")})`,
       ).bind(),
       env.DB.prepare(
         `INSERT INTO rfqs (id, chave_envio, conta, titulo, referencia, prazo,
@@ -2951,6 +3241,8 @@ interface ItemImportacaoRadar {
 interface DiferencaRadar {
   totais: Record<TipoRadar, TotaisRadar>;
   invalidos: number;
+  problemas: string[];
+  contasAtivasAntes: number;
   inserir: Record<TipoRadar, ItemImportacaoRadar[]>;
   atualizar: Record<TipoRadar, ItemImportacaoRadar[]>;
   inativar: Record<TipoRadar, string[]>;
@@ -2989,6 +3281,7 @@ async function diferencaImportacaoRadar(env: Env): Promise<DiferencaRadar> {
   }
 
   const totais = {} as Record<TipoRadar, TotaisRadar>;
+  let contasAtivasAntes = 0;
   const inserir = {} as Record<TipoRadar, ItemImportacaoRadar[]>;
   const atualizar = {} as Record<TipoRadar, ItemImportacaoRadar[]>;
   const inativar = {} as Record<TipoRadar, string[]>;
@@ -3029,6 +3322,9 @@ async function diferencaImportacaoRadar(env: Env): Promise<DiferencaRadar> {
         total.iguais += 1;
       }
     }
+    if (tipo === "contas") {
+      contasAtivasAntes = existentes.filter((linha) => linha.ativo === 1).length;
+    }
     inativar[tipo] = existentes
       .filter((linha) => linha.ativo === 1 && !idsPlanilha.has(linha.id))
       .map((linha) => linha.id);
@@ -3042,16 +3338,35 @@ async function diferencaImportacaoRadar(env: Env): Promise<DiferencaRadar> {
   const idsContas = new Set(daPlanilha.contas.map((item) => item.id));
   const idsOfertas = new Set(daPlanilha.ofertas.map((item) => item.id));
   invalidos += daPlanilha.ofertas.filter((item) => !idsContas.has(item.id)).length;
-  invalidos += daPlanilha.contatos.filter(
-    (item) => item.contaId !== null && item.contaId !== undefined &&
-      !idsContas.has(item.contaId),
-  ).length;
+  // Contato citando conta que não está na planilha é recusado nomeando o
+  // contato e a conta citada; órfão de verdade tem conta nula e entra
+  // listado como pendência, sem conta falsa.
+  const problemas: string[] = [];
+  for (const item of daPlanilha.contatos) {
+    if (item.contaId !== null && item.contaId !== undefined &&
+        !idsContas.has(item.contaId)) {
+      invalidos += 1;
+      let nome = item.id;
+      let empresa = item.contaId;
+      try {
+        const dados = JSON.parse(item.dados) as Record<string, unknown>;
+        if (typeof dados.name === "string") nome = dados.name;
+        if (typeof dados.empresaNome === "string") empresa = dados.empresaNome;
+      } catch {
+        // Dados já foram validados ao receber a parte; nome fica o id.
+      }
+      problemas.push(
+        `Contato "${nome}" cita a conta "${empresa}", que não existe na planilha. ` +
+        "Corrija a empresa do contato ou inclua a conta em Clientes; nada foi importado.",
+      );
+    }
+  }
   invalidos += daPlanilha.contas.filter((item) => !idsOfertas.has(item.id)).length;
   if (totais.contas.total === 0 || totais.contatos.total === 0 ||
       totais.ofertas.total === 0) {
     invalidos += 1;
   }
-  return { totais, invalidos, inserir, atualizar, inativar };
+  return { totais, invalidos, problemas, contasAtivasAntes, inserir, atualizar, inativar };
 }
 
 async function conferirImportacaoRadar(
@@ -3089,9 +3404,22 @@ async function conferirImportacaoRadar(
   // Estimativa contando índices, como no backup: cada linha mudada grava
   // a linha e seus índices; limpar as partes também conta.
   const estimativaLinhasGravadas = linhasMudadas * 3 + atual.total_partes + 1;
+  const contasRemovidas = diferenca.totais.contas.removidos;
+  const percentualContasRemovidas = diferenca.contasAtivasAntes > 0
+    ? Math.round((contasRemovidas / diferenca.contasAtivasAntes) * 1000) / 10
+    : 0;
   const conferencia = {
     totais: diferenca.totais,
     invalidos: diferenca.invalidos,
+    problemas: diferenca.problemas,
+    contasAtivasAntes: diferenca.contasAtivasAntes,
+    contasRemovidas,
+    percentualContasRemovidas,
+    // Remover mais de 20% das contas ativas pode ser planilha errada:
+    // confirmação extra, com o total em destaque na tela.
+    exigeConfirmacaoRemocao:
+      diferenca.contasAtivasAntes > 0 &&
+      contasRemovidas / diferenca.contasAtivasAntes > 0.2,
     estimativaLinhasGravadas,
     exigeConfirmacaoExtra: estimativaLinhasGravadas > LIMITE_ESTIMATIVA_AVISO,
   };
@@ -3130,10 +3458,30 @@ async function confirmarImportacaoRadar(
   const conferencia = JSON.parse(atual.conferencia) as {
     totais: Record<TipoRadar, TotaisRadar>;
     invalidos: number;
+    problemas?: string[];
+    contasAtivasAntes?: number;
+    contasRemovidas?: number;
+    percentualContasRemovidas?: number;
+    exigeConfirmacaoRemocao?: boolean;
     exigeConfirmacaoExtra: boolean;
   };
   if (conferencia.invalidos > 0) {
-    return erro("A planilha tem itens inválidos e a importação está bloqueada. Nada foi importado.", 422);
+    return erro(
+      conferencia.problemas?.join(" ") ??
+        "A planilha tem itens inválidos e a importação está bloqueada. Nada foi importado.",
+      422,
+    );
+  }
+  if (conferencia.exigeConfirmacaoRemocao && corpo.confirmacaoRemocao !== true) {
+    const percentual = String(conferencia.percentualContasRemovidas ?? 0)
+      .replace(".", ",");
+    return erro(
+      `Esta importação remove ${conferencia.contasRemovidas ?? 0} de ` +
+      `${conferencia.contasAtivasAntes ?? 0} contas ativas (${percentual}%), ` +
+      "mais de 20% da base. Confira se a planilha está certa e confirme de novo, " +
+      "de propósito, marcando a confirmação de remoção. Nada foi importado.",
+      409,
+    );
   }
   if (conferencia.exigeConfirmacaoExtra && corpo.confirmacaoExtra !== true) {
     return erro(
@@ -3358,10 +3706,34 @@ async function atender(request: Request, env: Env): Promise<Response> {
       )
         .bind()
         .all<Pessoa>();
-      return json({ pessoas: results.map(pessoaPublica) });
+      return json({
+        pessoas: results.map(pessoaPublica),
+        autoresBackup: await listarAutoresBackup(env),
+      });
     }
     if (request.method === "POST") return criarPessoa(request, env, ator);
     return erro("Método não permitido.", 405);
+  }
+
+  if (url.pathname === "/api/pessoas/vinculos") {
+    if (!PERMISSOES[ator.papel].gerenciarPessoas) {
+      return erro("Só o administrador vincula autor restaurado a pessoa atual.", 403);
+    }
+    if (request.method !== "POST") return erro("Método não permitido.", 405);
+    return vincularAutor(request, env, ator);
+  }
+
+  const vinculoMatch = url.pathname.match(/^\/api\/pessoas\/vinculos\/([^/]+)$/);
+  if (vinculoMatch) {
+    if (!PERMISSOES[ator.papel].gerenciarPessoas) {
+      return erro("Só o administrador desfaz vínculo de autor restaurado.", 403);
+    }
+    if (request.method !== "DELETE") return erro("Método não permitido.", 405);
+    const autorId = decodificarId(vinculoMatch[1]);
+    if (autorId === null) return erro("Endereço inválido.", 400);
+    const corpo = await lerCorpo(request);
+    if (corpo instanceof Response) return corpo;
+    return desvincularAutor(env, autorId);
   }
 
   const pessoaMatch = url.pathname.match(/^\/api\/pessoas\/([^/]+)$/);

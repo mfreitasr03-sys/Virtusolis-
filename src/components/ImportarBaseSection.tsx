@@ -31,6 +31,7 @@ export function ImportarBaseSection({ aoConcluir }: { aoConcluir: () => void }) 
   const [importacaoId, setImportacaoId] = useState("");
   const [conferencia, setConferencia] = useState<ConferenciaRadar | null>(null);
   const [confirmacaoExtra, setConfirmacaoExtra] = useState(false);
+  const [confirmacaoRemocao, setConfirmacaoRemocao] = useState(false);
   const trava = useRef(createSubmitGuard());
   const arquivoRef = useRef<HTMLInputElement>(null);
 
@@ -40,6 +41,7 @@ export function ImportarBaseSection({ aoConcluir }: { aoConcluir: () => void }) 
     setConferencia(null);
     setImportacaoId("");
     setConfirmacaoExtra(false);
+    setConfirmacaoRemocao(false);
     try {
       const { default: readXlsxFile } = await import("read-excel-file/browser");
       const abasLidas = await readXlsxFile(arquivo);
@@ -83,7 +85,9 @@ export function ImportarBaseSection({ aoConcluir }: { aoConcluir: () => void }) 
     if (!importacaoId || !trava.current.tryAcquire()) return;
     setOcupado(true);
     try {
-      const resultado = await confirmarImportacaoRadar(importacaoId, confirmacaoExtra);
+      const resultado = await confirmarImportacaoRadar(
+        importacaoId, confirmacaoExtra, confirmacaoRemocao,
+      );
       setNotice(resultado.aviso);
       if (resultado.ok) {
         setConferencia(null);
@@ -177,6 +181,31 @@ export function ImportarBaseSection({ aoConcluir }: { aoConcluir: () => void }) 
               bloqueada e nada será gravado.
             </p>
           )}
+          {conferencia.problemas?.map((problema) => (
+            <p className="warn" key={problema}>{problema}</p>
+          ))}
+          {conferencia.exigeConfirmacaoRemocao && (
+            <div>
+              <p className="warn">
+                <strong>
+                  Atenção: esta importação remove {conferencia.contasRemovidas}{" "}
+                  de {conferencia.contasAtivasAntes} contas ativas (
+                  {String(conferencia.percentualContasRemovidas).replace(".", ",")}
+                  %), mais de 20% da base.
+                </strong>{" "}
+                Confira se a planilha está certa antes de confirmar.
+              </p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={confirmacaoRemocao}
+                  onChange={(evento) => setConfirmacaoRemocao(evento.target.checked)}
+                />{" "}
+                Entendo que {conferencia.contasRemovidas} conta(s) sairão da
+                base e ficarão inativas.
+              </label>
+            </div>
+          )}
           <p className="muted">
             Só as linhas que mudaram serão gravadas. Estimativa:{" "}
             {conferencia.estimativaLinhasGravadas.toLocaleString("pt-BR")}{" "}
@@ -199,7 +228,8 @@ export function ImportarBaseSection({ aoConcluir }: { aoConcluir: () => void }) 
               className="btn primary"
               disabled={
                 ocupado || conferencia.invalidos > 0 ||
-                (conferencia.exigeConfirmacaoExtra && !confirmacaoExtra)
+                (conferencia.exigeConfirmacaoExtra && !confirmacaoExtra) ||
+                (conferencia.exigeConfirmacaoRemocao && !confirmacaoRemocao)
               }
               onClick={() => void confirmar()}
             >

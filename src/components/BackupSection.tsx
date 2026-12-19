@@ -20,6 +20,7 @@ const ROTULO_TIPO: Record<TipoBackup, string> = {
   oportunidades: "Pipeline",
   workspace: "Workspace",
   autores: "Autores (id e nome)",
+  vinculos: "Vínculos de autor restaurado",
 };
 
 function baixarJson(conteudo: string, nome: string) {
@@ -193,8 +194,9 @@ export default function BackupSection() {
         <article className="card">
           <h3>Backup compartilhado (administrador)</h3>
           <p>
-            Exporta RFQs com texto completo, Pipeline e Workspace do banco,
-            incluindo apagados, autoria, datas e versões. Não leva e-mails,
+            Exporta RFQs com texto completo, Pipeline, Workspace e os
+            vínculos de autor restaurado do banco, incluindo apagados,
+            autoria, datas e versões. Não leva e-mails,
             papéis nem a lista de pessoas: só id e nome de quem aparece como
             autor, editor ou quem apagou. A base de contas e contatos do
             Radar não entra neste backup: ela se recupera reimportando a
@@ -250,6 +252,9 @@ export default function BackupSection() {
                   );
                 })}
               </ul>
+              {conferencia.problemas?.map((problema) => (
+                <p className="warn" key={problema}>{problema}</p>
+              ))}
               {conferencia.seqRemanejados > 0 && (
                 <p>
                   {conferencia.seqRemanejados} item(ns) do Workspace entram no

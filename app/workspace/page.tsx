@@ -41,6 +41,7 @@ export default function WorkspacePage() {
   const [paginas, setPaginas] = useState<Record<string, PaginaCanal>>({});
   const [permissoes, setPermissoes] = useState<ListaWorkspace["permissoes"] | null>(null);
   const [euId, setEuId] = useState("");
+  const [autoresVinculados, setAutoresVinculados] = useState<string[]>([]);
   const [confirmandoApagar, setConfirmandoApagar] = useState<string | null>(null);
   const [carregandoAntigas, setCarregandoAntigas] = useState(false);
   const [carregandoApagados, setCarregandoApagados] = useState(false);
@@ -92,6 +93,7 @@ export default function WorkspacePage() {
       const { corpo } = resultado;
       setPermissoes(corpo.permissoes);
       setEuId(corpo.euId);
+      setAutoresVinculados(corpo.autoresVinculados ?? []);
       setPaginas((atuais) => {
         const atual = atuais[canal];
         // A resposta cobre o trecho todo a partir de "desde" (ou a primeira
@@ -405,7 +407,8 @@ export default function WorkspacePage() {
 
   const podeApagar = (item: WorkspaceBanco) =>
     permissoes?.apagar === "tudo" ||
-    (permissoes?.apagar === "proprio" && item.criadoPorId === euId);
+    (permissoes?.apagar === "proprio" &&
+      (item.criadoPorId === euId || autoresVinculados.includes(item.criadoPorId)));
 
   function botoesApagar(item: WorkspaceBanco) {
     if (!podeApagar(item)) return null;

@@ -189,7 +189,8 @@ aparece na conferência como removido + novo.
 
 1. **Dashboard** → KPIs reais, RFQ real 7004707427, contas A, atalhos.
    Backup compartilhado (etapa 4, só administrador) exporta RFQs com
-   texto completo, Pipeline e Workspace do banco em arquivo JSON
+   texto completo, Pipeline, Workspace e vínculos de autor restaurado
+   do banco em arquivo JSON
    (versão 2 do formato, data local no nome), incluindo apagados,
    autoria, datas e versões, sem e-mails, papéis ou lista de pessoas —
    só id e nome de quem aparece como autor, editor ou quem apagou.
@@ -206,7 +207,11 @@ aparece na conferência como removido + novo.
    (`read-excel-file`, carregada só na tela de importação, cerca de
    57 KB minificada; ao servidor vão só os campos permitidos). A
    conferência mostra novos, alterados, reativados, removidos e iguais
-   com estimativa de linhas gravadas; a confirmação grava só as linhas
+   com estimativa de linhas gravadas; remover mais de 20% das contas
+   ativas exige confirmação extra com total e percentual em destaque, e
+   contato citando conta inexistente na planilha é recusado nomeando
+   contato e conta (órfão sem conta continua pendência listada). A
+   confirmação grava só as linhas
    que mudaram, tudo ou nada. Quem sai da planilha fica inativo e some
    do Radar, do Dashboard e das sugestões, sem apagar RFQs,
    oportunidades e cards que citam a conta; se voltar, é reativado sem
@@ -223,7 +228,9 @@ aparece na conferência como removido + novo.
    exclusividade calculados no servidor pelas mesmas funções de
    `src/domain`; texto até 100 mil caracteres, lista sem o texto
    completo; conflito de edição avisa com a versão atual e oferece
-   reaplicar as mudanças; apagar confirma e administrador/diretora
+   reaplicar as mudanças, com salvar e reaplicar desabilitados durante
+   salvamento em andamento e resposta atrasada sem desfazer estado mais
+   novo; apagar confirma e administrador/diretora
    recupera; API fora avisa e não grava no navegador.
    Atalhos RFQ → Pipeline (conta e título pré-preenchidos, exclusiva
    bloqueada chega marcada) e RFQ → Translator (conta, título, referência
@@ -446,7 +453,10 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   consultas por pedido, 100 parâmetros por consulta, 2 MB por linha,
   30 s por consulta, 10 ms de CPU por pedido e 100 mil linhas gravadas
   por dia contando índices). A conferência mostra novos, iguais,
-  diferentes e inválidos por tipo e a estimativa de linhas gravadas;
+  diferentes e inválidos por tipo, em categorias exclusivas (inválido só
+  como inválido, soma fechando com o arquivo), autor citado ausente da
+  lista de autores bloqueando com nome, id e quantidade de itens, e a
+  estimativa de linhas gravadas;
   acima de 60 mil, avisa que pode parar o sistema até 00:00 UTC e pede
   confirmação extra. Só acrescenta pelo id: existente diferente é
   contado e mostrado, nunca alterado. Formato, tamanho, estágio, data
@@ -456,7 +466,15 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   antigo precisa continuar restaurável. Autor ausente não cria pessoa
   nem atribui ao administrador: id e nome originais ficam em
   `autores_backup`, só para exibir, sem aparecer em Pessoas, sem acesso
-  e sem papel. Mensagem/card usa o `seq` original se livre; ocupado ou
+  e sem papel. O administrador pode vincular esse autor antigo à pessoa
+  atual recadastrada (`migrations/0006_vinculos_autor.sql`, tabela de
+  vínculo com quem vinculou e quando, sem trocar o id de ninguém; só
+  para id em `autores_backup` que não pertence a pessoa cadastrada, cada
+  autor antigo para uma pessoa só, uma pessoa com vários, desfazível só
+  pelo administrador): itens antigos mostram o nome atual e o "apagar o
+  próprio" vale para eles, conferido no servidor. O backup exporta e
+  restaura os vínculos, sem e-mail; vínculo cuja pessoa atual não existe
+  neste banco é contado como diferente e não é aplicado. Mensagem/card usa o `seq` original se livre; ocupado ou
   repetido, entra no fim do canal e é contado, com teto de `seq`
   aceito para um valor gigante não travar o AUTOINCREMENT; a ordenação
   do histórico não muda. Item restaurado ganha chave reservada

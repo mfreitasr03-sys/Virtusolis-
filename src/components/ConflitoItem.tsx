@@ -31,11 +31,13 @@ export function ConflitoItem({
   campos,
   reaplicado,
   onReaplicar,
+  desabilitado = false,
 }: {
   resumo: string;
   campos: CampoConflito[];
   reaplicado: boolean;
   onReaplicar: () => void;
+  desabilitado?: boolean;
 }) {
   return (
     <div>
@@ -58,7 +60,7 @@ export function ConflitoItem({
       </ul>
       {!reaplicado && (
         <div className="row-actions">
-          <button type="button" className="btn" onClick={onReaplicar}>
+          <button type="button" className="btn" disabled={desabilitado} onClick={onReaplicar}>
             Reaplicar minhas mudanças
           </button>
         </div>

@@ -51,7 +51,14 @@ function tokenPara(chave: Chave, email: string, extra: Record<string, unknown> =
 /** Adaptador mínimo da interface D1 sobre SQLite local, para teste. */
 function bancoLocal(comMigration = true) {
   const banco = new DatabaseSync(":memory:");
-  if (comMigration) banco.exec(readFileSync("migrations/0001_pessoas.sql", "utf8"));
+  if (comMigration) {
+    for (const migration of [
+      "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace",
+      "0004_backup", "0005_radar", "0006_vinculos_autor",
+    ]) {
+      banco.exec(readFileSync(`migrations/${migration}.sql`, "utf8"));
+    }
+  }
   return {
     banco,
     prepare(sql: string) {
