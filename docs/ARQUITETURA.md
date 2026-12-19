@@ -602,7 +602,9 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 
 ## 16. Existe hoje vs planejado
 
-- **Existe hoje**: Dashboard, BD Radar, RFQ Intelligence manual, Technical
+- **Existe hoje**: casca visual do protótipo (sidebar no desktop, barra
+  inferior com “Mais” no celular e Caçador apenas como orientação do
+  fluxo manual), Dashboard, BD Radar, RFQ Intelligence manual, Technical
   Translator, Pipeline, guia rápido do portfólio, Workspace e Dicas da
   tela; RFQs, Pipeline e Workspace compartilhados no D1 (etapas 2 e 3)
   backup compartilhado da etapa (4) só para o administrador, com

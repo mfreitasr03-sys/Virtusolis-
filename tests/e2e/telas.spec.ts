@@ -163,7 +163,8 @@ for (const width of WIDTHS) {
 
     await page.goto("/tradutor?conta=Petrobras&titulo=Rede&produto=Frictape", { waitUntil: "networkidle" });
     await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Petrobras");
-    await page.getByRole("link", { name: "Translator", exact: true }).click();
+    if (width === 390) await page.getByRole("button", { name: "Mais" }).click();
+    await page.getByRole("link", { name: "Technical Translator", exact: true }).click();
     await page.getByLabel("Notas de escopo").fill("x");
     await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("Petrobras");
     await expect(page.getByLabel("Título da RFQ")).toHaveValue("Rede");
@@ -171,7 +172,7 @@ for (const width of WIDTHS) {
 
     await page.goto("/pipeline?conta=MODEC&titulo=Rede&exclusiva=1", { waitUntil: "networkidle" });
     await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("MODEC");
-    await page.getByRole("link", { name: "Pipeline", exact: true }).click();
+    await page.getByRole("link", { name: "Pipeline Intelligence", exact: true }).click();
     await page.getByLabel(/Próxima ação/).fill("x");
     await expect(page.getByLabel("Conta", { exact: true })).toHaveValue("MODEC");
     await expect(page.getByLabel("Título", { exact: true })).toHaveValue("Rede");

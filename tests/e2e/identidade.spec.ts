@@ -29,6 +29,7 @@ for (const width of [1280, 390]) {
     const page = await contexto.newPage();
     await page.goto("/");
     await expect(page.getByText(/Conectado:/)).toBeVisible();
+    if (width === 390) await page.getByRole("button", { name: "Mais" }).click();
     await page.getByRole("link", { name: "Pessoas e papéis" }).click();
     await expect(page.getByRole("heading", { name: /Pessoas/ })).toBeVisible();
 
