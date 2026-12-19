@@ -145,7 +145,7 @@ function variavelInvalida(env: Env): string | null {
   if (env.ACCESS_TEAM_DOMAIN && !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.cloudflareaccess\.com$/.test(env.ACCESS_TEAM_DOMAIN)) {
     return "ACCESS_TEAM_DOMAIN";
   }
-  if (env.ACCESS_AUD && /[\s"']/.test(env.ACCESS_AUD)) return "ACCESS_AUD";
+  if (env.ACCESS_AUD && !/^[0-9a-f]{64}$/.test(env.ACCESS_AUD)) return "ACCESS_AUD";
   if (certsUrlInvalida(env)) return "ACCESS_CERTS_URL";
   return null;
 }
@@ -839,9 +839,6 @@ function validarRfq(corpo: Record<string, unknown>): DadosRfq | Response {
       `Texto da RFQ longo demais: o limite é ${LIMITE_TEXTO_RFQ} caracteres e nada foi cortado nem salvo. Encurte o texto e tente de novo.`,
       413,
     );
-  }
-  if ("exclusiva" in corpo && typeof corpo.exclusiva !== "boolean") {
-    return erro("Exclusiva deve ser verdadeiro ou falso.", 400);
   }
   const contaFinal = conta.trim() || UNCONFIRMED_ACCOUNT;
   const produtos = classifyRfqText(`${titulo} ${texto}`);
@@ -3106,8 +3103,9 @@ async function dashboardRadar(env: Env, ator: Pessoa): Promise<Response> {
 /**
  * Leitura de RFQ com IA (Groq). Só o texto colado pela pessoa vai no
  * pedido: nada de margem, contatos ou dados da base. A IA só sugere
- * título, referência, prazo como texto e lacunas; nada grava sozinho e
- * produtos/exclusividade continuam calculados aqui com src/domain.
+ * título, referência, prazo como texto e lacunas; nada grava sozinho.
+ * Produtos/exclusividade não vão nesta resposta: a prévia da RFQ os
+ * calcula com a conta, no servidor.
  * Texto colado e resposta da IA nunca vão para log nem banco: só a
  * contagem do dia (leituras, tokens reais de usage e casos de 413).
  */
@@ -3141,12 +3139,17 @@ async function usoIaPessoa(env: Env, dia: string, pessoaId: string) {
 }
 
 async function estadoIa(env: Env, ator: Pessoa): Promise<Response> {
-  const uso = await usoIaPessoa(env, diaHojeSaoPaulo(), ator.id);
+  const dia = diaHojeSaoPaulo();
+  const uso = await usoIaPessoa(env, dia, ator.id);
+  const equipe = await env.DB.prepare(
+    "SELECT casos_413 FROM ia_equipe_dia WHERE dia = ?",
+  ).bind(dia).first<{ casos_413: number }>();
   return json({
     configurada: Boolean(env.GROQ_API_KEY),
     limiteCaracteres: LIMITE_CARACTERES_IA,
     leiturasPorDia: LEITURAS_POR_PESSOA_DIA,
     restantesHoje: Math.max(0, LEITURAS_POR_PESSOA_DIA - uso.leituras),
+    casos413Hoje: equipe?.casos_413 ?? 0,
   });
 }
 
@@ -3165,18 +3168,12 @@ async function registrarUsoIa(env: Env, dia: string, pessoaId: string, tokens: n
   ]);
 }
 
-async function registrar413Ia(env: Env, dia: string, pessoaId: string) {
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO ia_uso_dia (dia, pessoa_id, leituras, tokens, casos_413)
-       VALUES (?, ?, 0, 0, 1)
-       ON CONFLICT(dia, pessoa_id) DO UPDATE SET casos_413 = casos_413 + 1`,
-    ).bind(dia, pessoaId),
-    env.DB.prepare(
-      `INSERT INTO ia_equipe_dia (dia, tokens, casos_413) VALUES (?, 0, 1)
-       ON CONFLICT(dia) DO UPDATE SET casos_413 = casos_413 + 1`,
-    ).bind(dia),
-  ]);
+async function registrar413Ia(env: Env, dia: string) {
+  // Só a contagem da equipe por dia: sem texto e sem pessoa.
+  await env.DB.prepare(
+    `INSERT INTO ia_equipe_dia (dia, tokens, casos_413) VALUES (?, 0, 1)
+     ON CONFLICT(dia) DO UPDATE SET casos_413 = casos_413 + 1`,
+  ).bind(dia).run();
 }
 
 async function lerRfqComIa(request: Request, env: Env, ator: Pessoa): Promise<Response> {
@@ -3191,14 +3188,11 @@ async function lerRfqComIa(request: Request, env: Env, ator: Pessoa): Promise<Re
   }
   const corpo = await lerCorpo(request, LIMITE_CORPO_RFQ);
   if (corpo instanceof Response) return corpo;
-  if (Object.keys(corpo).some((campo) => campo !== "texto" && campo !== "exclusiva")) {
+  if (Object.keys(corpo).some((campo) => campo !== "texto")) {
     return erro("Dados inválidos: envie só o texto da RFQ.", 400);
   }
   if (typeof corpo.texto !== "string" || !corpo.texto.trim()) {
     return erro("Cole o texto da RFQ antes de ler com IA.", 400);
-  }
-  if ("exclusiva" in corpo && typeof corpo.exclusiva !== "boolean") {
-    return erro("Exclusiva deve ser verdadeiro ou falso.", 400);
   }
   const texto = corpo.texto;
   if (Array.from(texto).length > LIMITE_CARACTERES_IA || !cabeNoPedido(texto)) {
@@ -3289,7 +3283,7 @@ async function lerRfqComIa(request: Request, env: Env, ator: Pessoa): Promise<Re
     if (respostaGroq.status === 413) {
       // Texto abaixo do nosso limite que a Groq recusou por tamanho:
       // registra só o caso (sem o texto) para ajustar o limite.
-      await registrar413Ia(env, dia, ator.id);
+      await registrar413Ia(env, dia);
       return erro("A IA recusou o texto por tamanho. Encurte o texto e tente de novo, ou preencha à mão.", 413);
     }
     if (!respostaGroq.ok) {
@@ -3329,16 +3323,8 @@ async function lerRfqComIa(request: Request, env: Env, ator: Pessoa): Promise<Re
       );
     }
 
-    const produtos = classifyRfqText(`${sugestoes.titulo} ${texto}`);
-    const exclusividade = evaluateRfqExclusivity({
-      exclusiveChecked: corpo.exclusiva === true,
-      singleSourceAccount: false,
-      products: produtos,
-    });
     return json({
       sugestoes,
-      produtos,
-      exclusividade,
       restantesHoje: Math.max(0, LEITURAS_POR_PESSOA_DIA - uso.leituras - 1),
     });
   } finally {
@@ -3366,9 +3352,6 @@ async function avaliarRfq(request: Request, env: Env, ator: Pessoa): Promise<Res
       `Texto da RFQ longo demais: o limite é ${LIMITE_TEXTO_RFQ} caracteres e nada foi cortado.`,
       413,
     );
-  }
-  if ("exclusiva" in corpo && typeof corpo.exclusiva !== "boolean") {
-    return erro("Exclusiva deve ser verdadeiro ou falso.", 400);
   }
   const contaNome = conta.trim();
   const produtos = classifyRfqText(`${titulo} ${texto}`);

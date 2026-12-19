@@ -12,7 +12,7 @@ import worker from "../worker/index";
  */
 
 const EQUIPE = "equipe-exemplo.cloudflareaccess.com";
-const AUD = "aud-exemplo";
+const AUD = "0123456789abcdef".repeat(4);
 const URL_CHAVES = "http://127.0.0.1:3101/certs";
 
 function gerarChave(kid: string) {
@@ -273,8 +273,14 @@ describe("identidade, papéis e banco", () => {
       expect(JSON.stringify(eu.corpo)).not.toContain(dados.email);
       if (token) expect(JSON.stringify(eu.corpo)).not.toContain(token);
     }
-    const variavel = await pedir("/api/eu", { token: tokenAdmin() }, { ...env, ACCESS_AUD: " aud " });
-    expect(variavel.corpo).toMatchObject({ diagnostico: { motivo: "variavel-invalida", variavel: "ACCESS_AUD" } });
+    for (const audInvalido of [" aud ", AUD.slice(1), `${AUD}0`, `${AUD.slice(0, 63)}g`, AUD.toUpperCase()]) {
+      const variavel = await pedir("/api/eu", { token: tokenAdmin() }, { ...env, ACCESS_AUD: audInvalido });
+      expect(variavel.corpo).toMatchObject({
+        estado: "configuracao-invalida",
+        diagnostico: { motivo: "variavel-invalida", variavel: "ACCESS_AUD" },
+      });
+      expect(JSON.stringify(variavel.corpo)).not.toContain(audInvalido);
+    }
     const comCtx = await pedir("/api/eu", {}, env, { access: { aud: AUD } });
     expect(comCtx.corpo).toMatchObject({
       diagnostico: { motivo: "sem-cabecalho", cabecalhoAccessChegou: false, ctxAccessExiste: true, ctxAccessAudConfere: true },
