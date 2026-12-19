@@ -576,7 +576,7 @@ export default function RfqPage() {
             </button>
           </div>
           <p className="muted">
-            Ao clicar, só o texto colado acima é enviado à Cloudflare (Workers AI) para sugerir título,
+            Ao clicar, só o texto colado no campo da RFQ é enviado à Cloudflare (Workers AI) para sugerir título,
             referência, prazo e lacunas. Nada de margem, contatos ou dados da base vai no pedido, e
             nada é gravado sem você revisar e salvar.
             {!estadoIa &&

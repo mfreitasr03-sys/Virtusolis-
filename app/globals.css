@@ -226,6 +226,14 @@ header.top h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); letter-spacing: -0.035em;
 .btn.primary { background: var(--gold); border-color: var(--gold); color: #171106; }
 .btn.primary:hover { filter: brightness(1.06); }
 button, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select { min-height: 44px; }
+button:disabled, .btn:disabled {
+  background: #2b313d; border-color: var(--border); color: #cbd5e1;
+  cursor: not-allowed; opacity: 0.65;
+}
+button:disabled:hover, button:disabled:focus,
+.btn:disabled:hover, .btn:disabled:focus {
+  background: #2b313d; color: #cbd5e1; filter: none; box-shadow: none; outline: none;
+}
 .canais-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px; }
 .passos-manuais { display: grid; gap: 10px; color: #dbe4ef; line-height: 1.55; padding-left: 22px; }
 .copilot { border-top: 1px solid var(--border); padding-top: 20px; }
