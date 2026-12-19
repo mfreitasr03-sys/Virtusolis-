@@ -54,14 +54,45 @@ primeira.
   monitoramento automático, envio real (e-mail/mensagem), abordagem de
   pessoas, deploy/publicação, gasto, contas novas.
 
-### Etapa 2 — IA embarcada (depois, com a operação usando)
+### Etapa 2 — IA embarcada
 
-- RFQ Intelligence e Dicas da tela com modelo de linguagem atrás de porta
-  planejada (`LlmProvider`, ainda não existe), aprendendo com as RFQs
-  reais já registradas.
-- Technical Knowledge com recuperação sobre manuais/documentos aprovados.
+- **Leitura de RFQ com IA (existe no código, não publicada)**: rota
+  `POST /api/rfq/ia/ler` no Worker chama a Groq
+  (`openai/gpt-oss-120b`, raciocínio baixo, teto de resposta) só com o
+  texto colado pela pessoa, com aviso na tela antes do clique. Nada de
+  margem, contatos ou dados da base no pedido. A IA sugere título,
+  referência, prazo como texto e lacunas; nada grava sozinho, a pessoa
+  revisa e salva como hoje, e produtos/exclusividade continuam
+  calculados no servidor com `src/domain`. Texto colado é dado, nunca
+  instrução: resposta passa por lista fechada de campos, tamanhos e
+  formatos no servidor e campo extra é descartado. Prazo fora do
+  formato de data continua texto editável até a pessoa validar.
+- Limites em um lugar só (`src/domain/leituraIa.ts`): 12 mil caracteres
+  (conta para caber nos 8 mil tokens por pedido do plano gratuito com
+  folga; acima, recusa pedindo encurtar, nunca corta), 10 leituras por
+  pessoa por dia e 180 mil tokens reais da equipe por dia
+  (`migrations/0007_ia_uso.sql`, só totais do dia, sem texto nem
+  resposta). Conta a leitura que chegou à Groq e consumiu tokens
+  (`usage`), mesmo fora do formato; não contam 429, 413, demora sem
+  resposta nem falha de rede. 413 com texto abaixo do limite fica
+  registrado só como caso, para ajustar o limite. Uma leitura por
+  pessoa por vez (reserva no banco); a segunda simultânea é recusada
+  sem furar a cota. Todos os papéis que criam RFQ usam, inclusive
+  processos e estagiária.
+- Chave só como Secret do Worker (`GROQ_API_KEY`), cadastrada na
+  publicação pelo painel da Cloudflare (Workers & Pages > o Worker >
+  Settings > Variables and Secrets > Add > Secret) ou por
+  `wrangler secret put GROQ_API_KEY`, digitada por Marlon; nunca no
+  código, em teste, em PR, em chat ou em log. Sem chave, o botão
+  aparece desativado com explicação e o resto funciona igual. Erro,
+  demora ou limite da Groq viram aviso claro sem perder o texto colado.
+  Testes usam Groq simulada; a Groq real só será testada depois de
+  publicar. Não há porta `LlmProvider` nem segundo provedor: um uso só,
+  sem estrutura para o futuro.
+- Technical Knowledge com recuperação sobre manuais/documentos aprovados
+  e Dicas da tela com IA continuam planejados, não existem.
 - Toda saída de IA continua **assistiva**: humano aprova antes de qualquer
-  uso externo; evidência e fonte acompanham a resposta.
+  uso externo.
 
 ### Etapa 3 — Caçador somente leitura, piloto (por último, com calma)
 
@@ -517,7 +548,7 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 ## 15. Decisões pendentes de Marlon (não travam o scaffold)
 
 1. Banco/autenticação: decidido em 2026-12-17 (Cloudflare D1 + Access); falta criar conta, banco, login e secrets.
-2. Provedor de IA da Etapa 2 e teto de custo mensal aceitável.
+2. Leitura de RFQ com IA: Groq no plano gratuito decidida; falta publicar e cadastrar a chave como Secret para testar a Groq real.
 3. Papéis/permissões: definidos em 2026-12-17 para 6 pessoas (ver identidade, papéis e banco).
 4. Contato órfão Bravante Offshore: criar conta, anexar a outra ou remover?
 5. Portal piloto da Etapa 3, quando chegar a hora.
@@ -541,7 +572,7 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   endereços públicos desligados); nada publicado ainda.
 - **DEMO/assistivo**: análise determinística de RFQ e do guia. Pipeline
   nasce vazio, sem valor de exemplo tratado como real.
-- **Planejado, não existe**: IA embarcada e `LlmProvider`, `Clock`,
+- **Planejado, não existe**: IA além da leitura de RFQ, `LlmProvider`, `Clock`,
   `AuditLog`/log de auditoria, casos de uso em `src/modules`, playbooks
   versionados,
   Caçador de portal, envio real,

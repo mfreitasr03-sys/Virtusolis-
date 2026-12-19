@@ -9,6 +9,7 @@ import { createSubmitGuard } from "../../src/components/submitGuard";
 import { pipelineHrefFromRfq, translatorHrefFromRfq } from "../../src/domain/pipelineLink";
 import { ConflitoItem, type CampoConflito } from "../../src/components/ConflitoItem";
 import { AvisoLista } from "../../src/components/AvisoLista";
+import { LIMITE_CARACTERES_IA, type SugestoesIa } from "../../src/domain/leituraIa";
 import {
   AVISO_API_FORA,
   compartilharCard,
@@ -77,6 +78,12 @@ export default function RfqPage() {
   const ultimoSucesso = useRef("");
   const [confirmandoApagar, setConfirmandoApagar] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const [estadoIa, setEstadoIa] = useState<{
+    configurada: boolean; restantesHoje: number; leiturasPorDia: number;
+  } | null>(null);
+  const [lendoIa, setLendoIa] = useState(false);
+  const [avisoIa, setAvisoIa] = useState("");
+  const [sugestoesIa, setSugestoesIa] = useState<SugestoesIa | null>(null);
   const [avisoLista, setAvisoLista] = useState("");
   // Conteúdo do primeiro envio, guardado na tela: se a resposta se perder
   // e outra pessoa alterar o item, é contra ele que se mede o que mudou.
@@ -146,6 +153,9 @@ export default function RfqPage() {
 
   useEffect(() => {
     void carregar(true);
+    pedirApi<NonNullable<typeof estadoIa>>("/api/rfq/ia/estado")
+      .then(({ status, corpo }) => { if (status === 200) setEstadoIa(corpo); })
+      .catch(() => undefined);
     const aoVoltar = () => {
       if (document.visibilityState === "visible") void carregar();
     };
@@ -339,6 +349,49 @@ export default function RfqPage() {
     setNotice("Suas mudanças foram reaplicadas sobre a versão atual. Confira e salve.");
   }
 
+  async function lerComIa() {
+    if (lendoIa) return;
+    if (Array.from(text).length > LIMITE_CARACTERES_IA) {
+      setAvisoIa(
+        `Texto longo demais para a leitura com IA: o limite é ${LIMITE_CARACTERES_IA} caracteres e nada foi cortado. Encurte o texto ou preencha à mão.`,
+      );
+      return;
+    }
+    setLendoIa(true);
+    setAvisoIa("");
+    try {
+      const { status, corpo } = await pedirApi<{
+        sugestoes: SugestoesIa; restantesHoje: number;
+      }>("/api/rfq/ia/ler", "POST", { texto: text, exclusiva: exclusive });
+      if (status !== 200) {
+        // Erro, demora ou limite: aviso claro e o texto colado fica intacto.
+        setAvisoIa(corpo.erro ?? AVISO_API_FORA);
+        return;
+      }
+      setSugestoesIa(corpo.sugestoes);
+      setEstadoIa((atual) => atual ? { ...atual, restantesHoje: corpo.restantesHoje } : atual);
+      setAvisoIa("Sugestões da IA abaixo. Nada foi gravado: confira, ajuste e aplique só o que estiver certo.");
+    } catch {
+      setAvisoIa(AVISO_API_FORA);
+    } finally {
+      setLendoIa(false);
+    }
+  }
+
+  // Prazo sugerido continua texto até a pessoa validar: só aplica se
+  // estiver em formato de data reconhecido e for uma data de verdade.
+  function prazoValido(valor: string): string | null {
+    const br = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(valor.trim());
+    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor.trim());
+    const [dia, mes, ano] = br
+      ? [Number(br[1]), Number(br[2]), Number(br[3])]
+      : iso ? [Number(iso[3]), Number(iso[2]), Number(iso[1])] : [0, 0, 0];
+    if (!dia) return null;
+    const data = new Date(Date.UTC(ano, mes - 1, dia));
+    if (data.getUTCDate() !== dia || data.getUTCMonth() !== mes - 1) return null;
+    return `${String(dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
+  }
+
   const camposConflito: CampoConflito[] = conflito
     ? ([
         ["Conta", "conta"], ["Título", "titulo"], ["Referência", "referencia"],
@@ -467,6 +520,86 @@ export default function RfqPage() {
         <label>Referência do processo<input value={processRef} onChange={(e) => setProcessRef(e.target.value)} placeholder="Ex.: 7004707427" /></label>
         <label>Prazo de submissão<input value={deadline} onChange={(e) => setDeadline(e.target.value)} placeholder="Ex.: 04/01/2027" /></label>
         <label>Texto da RFQ (cole o que você caçou)<textarea value={text} onChange={(e) => setText(e.target.value)} /></label>
+        <div>
+          <div className="row-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={lendoIa || !text.trim() || estadoIa?.configurada === false}
+              onClick={() => void lerComIa()}
+            >
+              {lendoIa ? "Lendo com IA…" : "Ler com IA"}
+            </button>
+          </div>
+          <p className="muted">
+            Ao clicar, só o texto colado acima é enviado à Groq (Estados Unidos) para sugerir título,
+            referência, prazo e lacunas. Nada de margem, contatos ou dados da base vai no pedido, e
+            nada é gravado sem você revisar e salvar.
+            {estadoIa && !estadoIa.configurada &&
+              " A leitura com IA não está configurada neste sistema; preencha à mão, como hoje."}
+            {estadoIa?.configurada &&
+              ` Restam ${estadoIa.restantesHoje} de ${estadoIa.leiturasPorDia} leituras suas hoje.`}
+          </p>
+          {avisoIa && <p className="warn">{avisoIa}</p>}
+        </div>
+        {sugestoesIa && (
+          <article className="card">
+            <h3>Sugestões da IA — confira antes de aplicar</h3>
+            <label>Título sugerido
+              <input
+                value={sugestoesIa.titulo}
+                onChange={(e) => setSugestoesIa({ ...sugestoesIa, titulo: e.target.value })}
+              />
+            </label>
+            <div className="row-actions">
+              <button type="button" className="btn" onClick={() => setTitle(sugestoesIa.titulo)}>
+                Aplicar título
+              </button>
+            </div>
+            <label>Referência sugerida
+              <input
+                value={sugestoesIa.referencia}
+                onChange={(e) => setSugestoesIa({ ...sugestoesIa, referencia: e.target.value })}
+              />
+            </label>
+            <div className="row-actions">
+              <button type="button" className="btn" onClick={() => setProcessRef(sugestoesIa.referencia)}>
+                Aplicar referência
+              </button>
+            </div>
+            <label>Prazo sugerido (texto, confira e corrija)
+              <input
+                value={sugestoesIa.prazoTexto}
+                onChange={(e) => setSugestoesIa({ ...sugestoesIa, prazoTexto: e.target.value })}
+              />
+            </label>
+            {prazoValido(sugestoesIa.prazoTexto) ? (
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setDeadline(prazoValido(sugestoesIa.prazoTexto) ?? "")}
+                >
+                  Aplicar prazo
+                </button>
+              </div>
+            ) : (
+              <p className="muted">
+                Prazo fora do formato de data: corrija para DD/MM/AAAA para poder aplicar. Nada foi descartado.
+              </p>
+            )}
+            {sugestoesIa.lacunas.length > 0 && (
+              <>
+                <p><strong>Lacunas apontadas:</strong></p>
+                <ul>
+                  {sugestoesIa.lacunas.map((lacuna, indice) => (
+                    <li key={indice}>{lacuna}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </article>
+        )}
         <label className="checkbox-label">
           <input type="checkbox" className="auto-width" checked={exclusive} onChange={(e) => setExclusive(e.target.checked)} />
           Proposta exclusiva/single-source Frictape (inbound)
