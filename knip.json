@@ -1,0 +1,3 @@
+{
+  "entry": ["tests/e2e/worker-e2e.ts"]
+}

@@ -1,28 +1,43 @@
 /**
  * Limites da leitura de RFQ com IA, em um lugar só (tela e servidor leem
- * daqui). Conta do limite de texto: no plano gratuito da Groq, um pedido
- * inteiro (entrada, instruções e resposta, incluindo o raciocínio do
- * modelo) precisa caber em 8 mil tokens por minuto. Texto denso a 2,5
- * caracteres por token: 12 mil caracteres ≈ 4.800 tokens, mais ~700 de
- * instruções e teto de 1.200 para raciocínio baixo e resposta ≈ 6.700,
- * com folga. A cota por pessoa e o teto da equipe protegem os limites
- * diários do plano gratuito (pedidos e 200 mil tokens por dia).
+ * daqui). Workers AI no plano gratuito inclui 10.000 neurons por dia na
+ * conta; o teto local da equipe fica abaixo disso. Ele não controla
+ * outro uso de Workers AI na mesma conta nem a janela UTC da Cloudflare:
+ * sem Workers Paid, passar da cota gratuita vira recusa, não cobrança. Taxas do modelo conferidas na tabela oficial de
+ * preços do Workers AI em 2026-12-19: 26.668 neurons por milhão de
+ * tokens de entrada e 204.805 por milhão de tokens de saída.
+ *
+ * Reserva pelo pior caso prático: 1 token por caractere (texto denso de
+ * RFQ, com códigos e tabelas, tokeniza bem abaixo de 2,5 caracteres por
+ * token), mais 700 de instruções/schema e os 800 tokens máximos de
+ * saída. No texto máximo, a reserva é de 503 neurons.
  */
 export const LIMITE_CARACTERES_IA = 12_000;
-export const LEITURAS_POR_PESSOA_DIA = 10;
-export const TOKENS_EQUIPE_DIA = 180_000;
-export const MODELO_IA = "openai/gpt-oss-120b";
-export const TETO_RESPOSTA_TOKENS = 1_200;
+export const LEITURAS_POR_PESSOA_DIA = 5;
+export const NEURONS_EQUIPE_DIA = 9_000;
+export const MODELO_IA = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+export const TETO_RESPOSTA_TOKENS = 800;
 const TOKENS_INSTRUCOES = 700;
-const TOKENS_PEDIDO = 8_000;
+const NEURONS_POR_MILHAO_ENTRADA = 26_668;
+const NEURONS_POR_MILHAO_SAIDA = 204_805;
 
-/** Estimativa conservadora, só para recusar antes de enviar. */
-export function estimativaTokens(texto: string): number {
-  return Math.ceil(Array.from(texto).length / 2.5) + TOKENS_INSTRUCOES + TETO_RESPOSTA_TOKENS;
+/** Reserva conservadora de neurons, feita antes da chamada. */
+export function reservaNeurons(texto: string): number {
+  const tokensEntrada = Array.from(texto).length + TOKENS_INSTRUCOES;
+  return Math.ceil(
+    (tokensEntrada * NEURONS_POR_MILHAO_ENTRADA +
+      TETO_RESPOSTA_TOKENS * NEURONS_POR_MILHAO_SAIDA) /
+      1_000_000,
+  );
 }
 
-export function cabeNoPedido(texto: string): boolean {
-  return estimativaTokens(texto) <= TOKENS_PEDIDO;
+/** Neurons reais a partir dos tokens de entrada e saída da resposta. */
+export function neuronsDosTokens(tokensEntrada: number, tokensSaida: number): number {
+  return (
+    (tokensEntrada * NEURONS_POR_MILHAO_ENTRADA +
+      tokensSaida * NEURONS_POR_MILHAO_SAIDA) /
+    1_000_000
+  );
 }
 
 export interface SugestoesIa {
@@ -49,7 +64,7 @@ export function validarSugestoesIa(bruto: unknown): SugestoesIa | null {
   const titulo = textoCurto(dados.titulo, 200);
   const referencia = textoCurto(dados.referencia, 100);
   const prazoTexto = textoCurto(dados.prazoTexto, 100);
-  if (titulo === null || referencia === null || prazoTexto === null) return null;
+  if (!titulo || referencia === null || prazoTexto === null) return null;
   if (!Array.isArray(dados.lacunas) || dados.lacunas.length > 10) return null;
   const lacunas: string[] = [];
   for (const lacuna of dados.lacunas) {

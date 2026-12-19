@@ -79,7 +79,8 @@ export default function RfqPage() {
   const [confirmandoApagar, setConfirmandoApagar] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [estadoIa, setEstadoIa] = useState<{
-    configurada: boolean; restantesHoje: number; leiturasPorDia: number; casos413Hoje?: number;
+    configurada: boolean; restantesHoje: number; leiturasPorDia: number;
+    cotaEquipeAcabouHoje: boolean;
   } | null>(null);
   const [lendoIa, setLendoIa] = useState(false);
   const [avisoIa, setAvisoIa] = useState("");
@@ -152,13 +153,23 @@ export default function RfqPage() {
     }
   }, []);
 
+  const carregarEstadoIa = useCallback(async () => {
+    try {
+      const { status, corpo } = await pedirApi<NonNullable<typeof estadoIa>>("/api/rfq/ia/estado");
+      if (status === 200) setEstadoIa(corpo);
+    } catch {
+      // Sem confirmação do servidor o botão continua desativado.
+    }
+  }, []);
+
   useEffect(() => {
     void carregar(true);
-    pedirApi<NonNullable<typeof estadoIa>>("/api/rfq/ia/estado")
-      .then(({ status, corpo }) => { if (status === 200) setEstadoIa(corpo); })
-      .catch(() => undefined);
+    void carregarEstadoIa();
     const aoVoltar = () => {
-      if (document.visibilityState === "visible") void carregar();
+      if (document.visibilityState === "visible") {
+        void carregar();
+        void carregarEstadoIa();
+      }
     };
     document.addEventListener("visibilitychange", aoVoltar);
     window.addEventListener("focus", aoVoltar);
@@ -166,7 +177,7 @@ export default function RfqPage() {
       document.removeEventListener("visibilitychange", aoVoltar);
       window.removeEventListener("focus", aoVoltar);
     };
-  }, [carregar]);
+  }, [carregar, carregarEstadoIa]);
 
   function preencher(campos: CamposRfq) {
     setAccountName(campos.conta);
@@ -374,19 +385,25 @@ export default function RfqPage() {
     setAvisoIa("");
     try {
       const { status, corpo } = await pedirApi<{
-        sugestoes: SugestoesIa; restantesHoje: number;
+        sugestoes: SugestoesIa; restantesHoje: number; cotaEquipeAcabouHoje: boolean;
       }>("/api/rfq/ia/ler", "POST", { texto: textoLido });
       if (status !== 200) {
         // Erro, demora ou limite: aviso claro e o texto colado fica intacto.
         setAvisoIa(corpo.erro ?? AVISO_API_FORA);
+        void carregarEstadoIa();
         return;
       }
       if (textoAtualRef.current !== textoLido) {
+        setEstadoIa((atual) => atual
+          ? { ...atual, restantesHoje: corpo.restantesHoje, cotaEquipeAcabouHoje: corpo.cotaEquipeAcabouHoje }
+          : atual);
         setAvisoIa("O texto mudou durante a leitura, então as sugestões foram descartadas. Leia de novo se quiser.");
         return;
       }
       setSugestoesIa(corpo.sugestoes);
-      setEstadoIa((atual) => atual ? { ...atual, restantesHoje: corpo.restantesHoje } : atual);
+      setEstadoIa((atual) => atual
+        ? { ...atual, restantesHoje: corpo.restantesHoje, cotaEquipeAcabouHoje: corpo.cotaEquipeAcabouHoje }
+        : atual);
       setAvisoIa("Sugestões da IA abaixo. Nada foi gravado: confira, ajuste e aplique só o que estiver certo.");
     } catch {
       setAvisoIa(AVISO_API_FORA);
@@ -542,14 +559,17 @@ export default function RfqPage() {
             <button
               type="button"
               className="btn"
-              disabled={lendoIa || !text.trim() || estadoIa?.configurada !== true}
+              disabled={
+                lendoIa || !text.trim() || estadoIa?.configurada !== true ||
+                estadoIa.restantesHoje <= 0 || estadoIa.cotaEquipeAcabouHoje
+              }
               onClick={() => void lerComIa()}
             >
               {lendoIa ? "Lendo com IA…" : "Ler com IA"}
             </button>
           </div>
           <p className="muted">
-            Ao clicar, só o texto colado acima é enviado à Groq (Estados Unidos) para sugerir título,
+            Ao clicar, só o texto colado acima é enviado à Cloudflare (Workers AI) para sugerir título,
             referência, prazo e lacunas. Nada de margem, contatos ou dados da base vai no pedido, e
             nada é gravado sem você revisar e salvar.
             {!estadoIa &&
@@ -558,8 +578,9 @@ export default function RfqPage() {
               " A leitura com IA não está configurada neste sistema; preencha à mão, como hoje."}
             {estadoIa?.configurada &&
               ` Restam ${estadoIa.restantesHoje} de ${estadoIa.leiturasPorDia} leituras suas hoje.`}
-            {estadoIa?.configurada &&
-              ` Recusas da IA por tamanho hoje: ${estadoIa.casos413Hoje ?? 0}.`}
+            {estadoIa?.configurada && (estadoIa.cotaEquipeAcabouHoje
+              ? " A cota da equipe acabou hoje."
+              : " A cota da equipe ainda não acabou hoje.")}
           </p>
           {avisoIa && <p className="warn">{avisoIa}</p>}
         </div>

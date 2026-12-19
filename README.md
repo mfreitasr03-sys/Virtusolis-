@@ -9,8 +9,8 @@ Frictape, Roxtec, Dropsafe e Wolf Safety em contas offshore/navais.
 
 Etapa 1 pronta e no GitHub (repositório público por decisão de Marlon):
 humano caça RFQ e alimenta o sistema; análise é determinística/assistiva.
-A leitura de RFQ com IA (Groq) existe no código, mas nada foi publicado
-e nenhuma chave foi cadastrada: sem a chave, o botão fica desativado e o
+A leitura de RFQ com IA usa o Workers AI da própria Cloudflare, sem
+chave nem Secret: sem o binding `AI`, o botão fica desativado e o
 preenchimento manual funciona igual. Caçador de portal (Etapa 3) não
 existe ainda. Arquitetura e o que é planejado:
 [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
@@ -129,25 +129,34 @@ a Cloudflare gera não inclui D1: em My Profile > API Tokens, adicionar
 Account > D1 > Edit a esse token antes da primeira publicação.
 
 Leitura de RFQ com IA: o botão "Ler com IA" envia só o texto colado à
-Groq (Estados Unidos), com aviso na tela antes do clique; nada de
-margem, contatos ou dados da base vai no pedido. A IA só sugere título,
-referência, prazo como texto e lacunas — nada grava sozinho, produtos e
-exclusividade continuam calculados pelas regras do servidor, e prazo
-fora do formato de data fica como texto editável até a pessoa validar.
+Cloudflare (Workers AI, modelo `@cf/meta/llama-3.3-70b-instruct-fp8-fast`),
+com aviso na tela antes do clique, quantas leituras restam para a pessoa
+e se a cota da equipe acabou hoje; nada de margem, contatos ou dados da
+base vai no pedido. A IA só sugere título, referência, prazo como texto
+e lacunas — nada grava sozinho, produtos e exclusividade continuam
+calculados pelas regras do servidor, e prazo fora do formato de data
+fica como texto editável até a pessoa validar. Resposta cortada ou JSON
+inválido vira o aviso "A IA não conseguiu ler este texto; preencha à
+mão", sem sugestão parcial, e conta nos limites porque gastou cota.
 Limites em um lugar só (`src/domain/leituraIa.ts`): texto até 12 mil
-caracteres (acima, recusa pedindo encurtar, nunca corta), 10 leituras
-por pessoa por dia e teto de 180 mil tokens reais da equipe por dia,
-conferidos no servidor; conta a leitura que chegou à Groq e consumiu
-tokens, mesmo com resposta fora do formato, e não contam limite de
-pedidos, texto grande demais, demora sem resposta nem falha de rede.
-Texto colado e resposta da IA não são gravados em log nem no banco, só
-a contagem do dia. A chave fica só como Secret do Worker
-(`GROQ_API_KEY`), cadastrada na publicação pelo painel da Cloudflare
-(Workers & Pages > o Worker > Settings > Variables and Secrets > Add >
-Secret) ou por `wrangler secret put GROQ_API_KEY`, digitada por Marlon
-direto na tela/terminal; nunca no código, em teste, em PR ou em chat.
-Nos testes a Groq é simulada; a Groq real só será testada depois de
-publicar, com a chave cadastrada.
+caracteres (acima, recusa pedindo encurtar, nunca corta), saída máxima
+de 800 tokens, 5 leituras por pessoa por dia e teto de 9.000 neurons da
+equipe por dia (abaixo dos 10.000 gratuitos da conta; é teto local
+deste sistema, não controla outro uso na conta nem a janela UTC da
+Cloudflare, e sem Workers Paid passar da cota vira recusa, não
+cobrança), conferidos no
+servidor com reserva pelo pior caso antes da chamada e ajuste pelo
+consumo real da resposta quando ele vem. Texto colado e resposta da IA
+não são gravados em log nem no banco, só a contagem do dia e as recusas
+por cota. Não há chave nem Secret: "configurada" significa que o
+binding `AI` existe no `wrangler.jsonc`. No wrangler 4, o binding AI
+sempre acessa a Cloudflare real, mesmo com `--local`; o próprio
+wrangler avisa "may incur usage charges even in local dev". Por isso,
+todo uso local (`npm run start` e servidor e2e) entra por
+`tests/e2e/worker-e2e.ts`, que injeta um AI simulado no lugar do
+binding real: nenhum uso local chama o Workers AI real nem gasta cota.
+Rodar `wrangler dev` direto na entrada publicada é proibido neste
+projeto. O Workers AI real ainda não foi testado nesta troca.
 
 Verificação: `npm run check` e `npm run test:e2e` (o teste de navegador
 roda sobre os arquivos de publicação servidos pelo wrangler).

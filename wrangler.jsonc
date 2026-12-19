@@ -1,7 +1,7 @@
 {
   // Worker pequeno de API (/api/*) + arquivos estáticos das telas.
   // Nenhum token, conta ou segredo neste arquivo: ACCESS_TEAM_DOMAIN,
-  // ACCESS_AUD, PRIMEIRO_ADMIN_EMAIL e GROQ_API_KEY são secrets na Cloudflare.
+  // ACCESS_AUD e PRIMEIRO_ADMIN_EMAIL são secrets na Cloudflare.
   "name": "virtusolis-ai-hub",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-17",
@@ -18,6 +18,15 @@
     "not_found_handling": "404-page",
     // Só /api/* passa pelo Worker; o resto é arquivo pronto.
     "run_worker_first": ["/api/*"]
+  },
+  // Workers AI sem chave nem Secret. ATENÇÃO: no wrangler 4, o binding
+  // AI sempre acessa a Cloudflare real, mesmo com --local; o próprio
+  // wrangler avisa "may incur usage charges even in local dev". Por
+  // isso, uso local (npm run start e servidor e2e) entra por
+  // tests/e2e/worker-e2e.ts, que injeta um AI simulado no lugar do
+  // binding real, para nenhum uso local chamar o modelo real.
+  "ai": {
+    "binding": "AI"
   },
   "d1_databases": [
     {
