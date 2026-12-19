@@ -441,7 +441,7 @@ function WorkspaceConteudo() {
   }
 
   return (
-    <main>
+    <main className="presentation-page workspace-page">
       <header className="top">
         <h1>Work<span>space</span></h1>
         <p>Canais compartilhados com a equipe · autor é a pessoa conectada · nada sai do sistema</p>
@@ -450,6 +450,9 @@ function WorkspaceConteudo() {
       {canalInformado && !canalValido && (
         <p className="warn">Canal informado não existe; mostrando {CHANNELS[0]}.</p>
       )}
+      <div className="workspace-layout">
+      <aside className="card workspace-channels" aria-label="Canais e regra do Workspace">
+        <h2>Canais</h2>
       <div className="canais-tabs" role="group" aria-label="Canais">
         {CHANNELS.map((c) => (
           <button
@@ -466,8 +469,11 @@ function WorkspaceConteudo() {
           </button>
         ))}
       </div>
-
-      <form className="stack" onSubmit={(e) => e.preventDefault()}>
+        <p className="workspace-rule">Proposta exclusiva Frictape não entra em #cotacoes-rfq.</p>
+      </aside>
+      <section className="card workspace-conversation" aria-label={`Conversa em ${channel}`}>
+      <div className="section-head"><h2>{channel}</h2><span>{itens.length} item(ns) carregado(s)</span></div>
+      <form className="stack workspace-composer" onSubmit={(e) => e.preventDefault()}>
         <label>
           Mensagem em {channel}
           <textarea
@@ -486,11 +492,12 @@ function WorkspaceConteudo() {
         {notice && <p className="warn">{notice}</p>}
       </form>
 
-      <h2>Histórico em {channel}</h2>
-      <section>
+      <h3 className="workspace-history-title">Histórico em {channel}</h3>
+      <section className="workspace-history">
         {itens.map((item) =>
           item.tipo === "card" ? (
-            <article className="card" key={item.id}>
+            <article className="card workspace-card" key={item.id}>
+              <span className="tag">CARD COMPARTILHADO</span>
               <strong>{item.titulo}</strong>
               <pre className="draft">{item.texto}</pre>
               <span className="muted">
@@ -513,7 +520,7 @@ function WorkspaceConteudo() {
                   </span>
                 )}
               </div>
-              <div style={{ whiteSpace: "pre-wrap" }}>{item.texto}</div>
+              <div className="workspace-message-text">{item.texto}</div>
               <div className="row-actions">{botoesApagar(item)}</div>
             </article>
           ),
@@ -540,6 +547,10 @@ function WorkspaceConteudo() {
           </button>
         </div>
       )}
+
+
+      </section>
+      </div>
 
       <AvisoLista texto={avisoLista} onFechar={() => setAvisoLista("")} />
       {permissoes?.restaurar && apagados.length > 0 && (

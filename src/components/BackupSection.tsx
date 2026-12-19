@@ -35,10 +35,11 @@ function baixarJson(conteudo: string, nome: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-/** Seção de backup do Dashboard; só ela roda no navegador. */
+/** Seção de backup da tela própria; só ela roda no navegador. */
 export default function BackupSection() {
   const [notice, setNotice] = useState("");
   const [administrador, setAdministrador] = useState<boolean | null>(null);
+  const [erroIdentidade, setErroIdentidade] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const [restauracaoId, setRestauracaoId] = useState("");
   const [conferencia, setConferencia] = useState<Conferencia | null>(null);
@@ -49,27 +50,25 @@ export default function BackupSection() {
   useEffect(() => {
     let vivo = true;
     fetch("/api/eu", { cache: "no-store" })
-      .then((resposta) => resposta.json())
+      .then((resposta) => {
+        if (!resposta.ok) throw new Error("identidade indisponível");
+        return resposta.json();
+      })
       .then((corpo: { estado?: string; pessoa?: { papel?: string } }) => {
-        if (vivo) {
-          setAdministrador(
-            corpo.estado === "ok" && corpo.pessoa?.papel === "administrador",
-          );
+        if (!vivo) return;
+        if (corpo.estado !== "ok") {
+          setErroIdentidade(true);
+          return;
         }
+        setAdministrador(corpo.pessoa?.papel === "administrador");
       })
       .catch(() => {
-        if (vivo) setAdministrador(false);
+        if (vivo) setErroIdentidade(true);
       });
     return () => {
       vivo = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (administrador && window.location.hash === "#backup") {
-      document.getElementById("backup")?.scrollIntoView();
-    }
-  }, [administrador]);
 
   function exportBackupAntigo() {
     const result = collectBackup(new Date());
@@ -196,6 +195,12 @@ export default function BackupSection() {
   return (
     <section id="backup" aria-label="Backup dos dados">
       <h2>Backup dos dados</h2>
+      {administrador === false && (
+        <p className="warn">Somente o administrador pode exportar ou restaurar o backup compartilhado.</p>
+      )}
+      {erroIdentidade && (
+        <p className="warn">Não foi possível confirmar seu papel agora; o backup compartilhado fica indisponível até recarregar.</p>
+      )}
       {administrador && (
         <article className="card">
           <h3>Backup compartilhado (administrador)</h3>

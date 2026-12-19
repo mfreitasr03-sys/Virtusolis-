@@ -547,7 +547,7 @@ for (const width of WIDTHS) {
       await entrarComo(page, tokens().diretora);
       await page.goto("/workspace", { waitUntil: "networkidle" });
       // Apagados de testes anteriores continuam no banco: conta só os deste.
-      const secaoApagados = page.locator("section").nth(1)
+      const secaoApagados = page.locator("section.account-list")
         .locator("article.card", { hasText: `apagados-${width}-` });
       await expect(secaoApagados).toHaveCount(50);
       await page.getByRole("button", { name: "Carregar apagados anteriores" }).click();
@@ -677,7 +677,7 @@ for (const width of WIDTHS) {
       }
       await entrarComo(page, tokens().diretora);
       await page.goto("/workspace", { waitUntil: "networkidle" });
-      const secaoApagados = page.locator("section").nth(1)
+      const secaoApagados = page.locator("section.account-list")
         .locator("article.card", { hasText: `${prefixo}-` });
       await expect(secaoApagados).toHaveCount(50);
       let liberar!: () => void;

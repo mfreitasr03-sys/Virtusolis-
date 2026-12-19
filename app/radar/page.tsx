@@ -86,7 +86,7 @@ function RadarContent() {
   const selected = dados?.selecionada ?? null;
 
   return (
-    <main>
+    <main className="presentation-page radar-page">
       <header className="top">
         <h1>BD <span>Radar</span></h1>
         <p>
@@ -115,7 +115,7 @@ function RadarContent() {
 
       {dados?.carregada && (
         <>
-          <form className="filters" method="get" key={search.toString()}>
+          <form className="filters card radar-filters" method="get" key={search.toString()}>
             <label>
               Buscar conta
               <input name="q" defaultValue={params.q ?? ""} placeholder="Ex.: Equinor" />
@@ -151,8 +151,23 @@ function RadarContent() {
             <Link className="btn" href="/radar">Limpar filtros</Link>
           </form>
 
+          <div className="radar-layout">
+          <section className="account-list radar-list" aria-label="Contas">
+            <div className="section-head"><h2>Contas priorizadas</h2><span>{dados.contas.length} conta(s)</span></div>
+            {dados.contas.map((account) => (
+              <article className="card radar-account" key={account.id}>
+                <Link href={`/radar?${new URLSearchParams({ ...(params.q ? { q: params.q } : {}), ...(params.prioridade ? { prioridade: params.prioridade } : {}), ...(params.aderencia ? { aderencia: params.aderencia } : {}), ...(params.portal ? { portal: params.portal } : {}), conta: account.id }).toString()}`}>{account.name}</Link>
+                <span className="radar-account-meta">
+                  <span className="priority-badge">{account.priority}</span> {account.segment} · maior aderência{" "}
+                  {account.strongestFit ?? "—"} · portal {account.portalName}
+                </span>
+                <span className="muted">{account.openingOffer}</span>
+              </article>
+            ))}
+            {dados.contas.length === 0 && <p className="muted">Nenhuma conta com esses filtros.</p>}
+          </section>
           {selected && (
-            <article className="card card-bottom-space">
+            <article className="card radar-detail" aria-label="Detalhe da conta">
               <span className="tag">
                 PRIORIDADE {selected.priority} · {selected.segment.toUpperCase()}
               </span>
@@ -200,19 +215,7 @@ function RadarContent() {
             </article>
           )}
 
-          <section className="account-list" aria-label="Contas">
-            {dados.contas.map((account) => (
-              <article className="card" key={account.id}>
-                <Link href={`/radar?${new URLSearchParams({ ...(params.q ? { q: params.q } : {}), ...(params.prioridade ? { prioridade: params.prioridade } : {}), ...(params.aderencia ? { aderencia: params.aderencia } : {}), ...(params.portal ? { portal: params.portal } : {}), conta: account.id }).toString()}`}>{account.name}</Link>
-                <span className="muted">
-                  Prioridade {account.priority} · {account.segment} · maior aderência{" "}
-                  {account.strongestFit ?? "—"} · portal {account.portalName}
-                </span>
-                <span className="muted">{account.openingOffer}</span>
-              </article>
-            ))}
-            {dados.contas.length === 0 && <p className="muted">Nenhuma conta com esses filtros.</p>}
-          </section>
+          </div>
 
           {dados.verContatos && dados.orfaos.length > 0 && (
             <section className="card" aria-label="Contatos sem conta">

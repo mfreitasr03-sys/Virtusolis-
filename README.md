@@ -86,7 +86,7 @@ Translator passa pela trava de margem também no servidor; ela detecta
 palavras, não garante sigilo, e mensagem digitada à mão fica fora dessa
 garantia. RFQ exclusiva é recusada no servidor para `#cotacoes-rfq`.
 Mensagem até 5 mil caracteres, minuta até 20 mil, histórico de 50 em 50.
-Backup compartilhado (etapa 4) é só do administrador, conferido no
+Backup compartilhado (etapa 4), em tela própria pelo menu, é só do administrador, conferido no
 servidor: exporta RFQs com texto completo, Pipeline, Workspace e os
 vínculos de autor restaurado do banco,
 incluindo apagados, autoria, datas e versões, lendo em páginas por id e
