@@ -158,7 +158,7 @@ export default function DashboardPage() {
                 valor: item.totalBrl,
                 detalhe: item.quantidadeComValor === 0 && item.quantidade > 0 ? "sem valor informado" : `${brl(item.totalBrl)} · ${item.quantidade} ${item.quantidade === 1 ? "oportunidade" : "oportunidades"}`,
               }))} />
-              <GraficoBarras titulo="Oportunidades por produto de abertura" href="/radar" barras={dashboard.pipeline.porProduto.map((item) => ({
+              <GraficoBarras titulo="Oportunidades por produto de abertura" href="/pipeline" barras={dashboard.pipeline.porProduto.map((item) => ({
                 rotulo: item.produto,
                 valor: item.totalBrl,
                 detalhe: item.quantidadeComValor === 0 && item.quantidade > 0 ? "sem valor informado" : `${brl(item.totalBrl)} · ${item.quantidade} ${item.quantidade === 1 ? "oportunidade" : "oportunidades"}`,

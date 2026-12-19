@@ -96,7 +96,7 @@ const cardsClicaveis = [
   ["Leituras IA", "/rfq"],
   ["Contas por prioridade", "/radar"],
   ["Pipeline por estágio", "/pipeline"],
-  ["Oportunidades por produto de abertura", "/radar"],
+  ["Oportunidades por produto de abertura", "/pipeline"],
   ["Próximos prazos de RFQ", "/rfq"],
 ] as const;
 
