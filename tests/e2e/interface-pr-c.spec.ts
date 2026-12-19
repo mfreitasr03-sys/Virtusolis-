@@ -105,7 +105,7 @@ test("telas da apresentação usam painéis e Pipeline em colunas sem arrastar",
   await page.goto("/workspace?canal=%23bd-operadoras", { waitUntil: "networkidle" });
   await expect(page.getByLabel("Canais e regra do Workspace")).toBeVisible();
   await expect(page.getByRole("heading", { name: "#bd-operadoras", exact: true })).toBeVisible();
-  await expect(page.getByText("Mensagem fictícia da apresentação.")).toBeVisible();
+  await expect(page.getByLabel("Conversa em #bd-operadoras").getByText("Mensagem fictícia da apresentação.", { exact: true })).toBeVisible();
 });
 
 test("quatro telas em 390px não transbordam e mantêm alvos de toque", async ({ page }) => {
