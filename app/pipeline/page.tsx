@@ -410,20 +410,20 @@ export default function PipelinePage() {
       (opp.criadoPorId === euId || autoresVinculados.includes(opp.criadoPorId)));
 
   return (
-    <main>
+    <main className="presentation-page pipeline-page">
       <header className="top">
         <h1>Pipeline <span>Intelligence</span></h1>
         <p>Exclusiva Frictape vive aqui · forecast só sobre valor informado · oportunidades compartilhadas com a equipe</p>
       </header>
 
-      <section className="grid">
+      <section className="grid pipeline-kpis">
         <article className="card kpi"><div className="value">{estadoLista === "ok" ? opportunities.length : "—"}</div><div className="label">Oportunidades</div></article>
         <article className="card kpi"><div className="value">{estadoLista === "ok" ? brl(totals.grossBrl) : "—"}</div><div className="label">Forecast bruto</div><div className="detail">{estadoLista === "ok" ? `${totals.counted} com valor informado` : "aguardando a lista"}</div></article>
         <article className="card kpi"><div className="value">{estadoLista === "ok" ? brl(totals.weightedBrl) : "—"}</div><div className="label">Forecast ponderado</div></article>
       </section>
 
       <h2>{edicao ? "Editar oportunidade" : "Nova oportunidade"}</h2>
-      <form className="stack" onSubmit={(e) => e.preventDefault()}>
+      <form className="stack card pipeline-form" onSubmit={(e) => e.preventDefault()}>
         <label>Conta<input value={accountName} onChange={(e) => setAccountName(e.target.value)} /></label>
         <label>Título<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <label>
@@ -463,16 +463,26 @@ export default function PipelinePage() {
         {notice && <p className="warn">{notice}</p>}
       </form>
 
-      <h2>Oportunidades da equipe</h2>
+      <div className="section-head"><h2>Oportunidades da equipe</h2><span>Colunas por estágio · sem arrastar · mudança pelo seletor ou formulário</span></div>
       <div className="row-actions">
         <button type="button" className="btn" onClick={() => void carregar(true)}>
           Atualizar
         </button>
       </div>
-      <section className="account-list">
-        {opportunities.map((opp) => (
-          <article className="card" key={opp.id}>
-            <strong>{opp.title}</strong>
+      <section className="pipeline-board" aria-label="Pipeline por estágio">
+        {[...PIPELINE_STAGES, ...(opportunities.some((opp) => !PIPELINE_STAGES.includes(opp.stage as typeof PIPELINE_STAGES[number])) ? ["desconhecido"] : [])].map((estagio) => {
+          const doEstagio = estagio === "desconhecido" ? opportunities.filter((opp) => !PIPELINE_STAGES.includes(opp.stage as typeof PIPELINE_STAGES[number])) : opportunities.filter((opp) => opp.stage === estagio);
+          const rotuloEstagio = estagio === "desconhecido" ? "Estágio não reconhecido" : STAGE_LABELS[estagio as keyof typeof STAGE_LABELS];
+          return (
+            <section className={`pipeline-column pipeline-column-${estagio}`} key={estagio} aria-label={`Coluna ${rotuloEstagio}`}>
+              <div className="pipeline-column-head">
+                <h3>{rotuloEstagio}</h3>
+                <span>{doEstagio.length}</span>
+              </div>
+              <div className="pipeline-cards">
+        {doEstagio.map((opp) => (
+          <article className="card pipeline-card" key={opp.id}>
+            <strong className="pipeline-card-title">{opp.title}</strong>
             <span className="muted">
               {opp.accountName} · {STAGE_LABELS[opp.stage] ?? opp.stage} · {opp.valueBrl !== null ? brl(opp.valueBrl) : "sem valor informado"} · {opp.probability === null ? "probabilidade não informada" : `${Math.round(opp.probability * 100)}%`}
               {opp.exclusiveFrictape ? " · EXCLUSIVA FRICTAPE (inbound)" : ""}{opp.nextAction ? ` · próxima ação: ${opp.nextAction}` : ""}{opp.followUpDate ? ` · follow-up ${opp.followUpDate}` : ""}
@@ -485,6 +495,7 @@ export default function PipelinePage() {
                 onChange={(e) => void mudarEstagio(opp, e.target.value)}
                 className="auto-width"
               >
+                {!PIPELINE_STAGES.includes(opp.stage as typeof PIPELINE_STAGES[number]) && <option value={opp.stage}>{opp.stage} (não reconhecido)</option>}
                 {PIPELINE_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}
               </select>
               <button type="button" className="btn" onClick={() => pedirEditar(opp)}>Editar</button>
@@ -518,6 +529,14 @@ export default function PipelinePage() {
             </div>
           </article>
         ))}
+              {estadoLista === "ok" && doEstagio.length === 0 && (
+                <p className="muted pipeline-empty">Nenhuma oportunidade neste estágio.</p>
+              )}
+              </div>
+            </section>
+          );
+        })}
+      </section>
         {estadoLista === "carregando" && <p className="muted">Carregando oportunidades…</p>}
         {estadoLista === "erro" && (
           <p className="muted">Não foi possível carregar as oportunidades. Confira a conexão e toque em Atualizar.</p>
@@ -525,7 +544,6 @@ export default function PipelinePage() {
         {estadoLista === "ok" && opportunities.length === 0 && (
           <p className="muted">Pipeline compartilhado vazio. Nenhum valor de exemplo é tratado como real.</p>
         )}
-      </section>
 
       <AvisoLista texto={avisoLista} onFechar={() => setAvisoLista("")} />
       {permissoes?.restaurar && apagadas.length > 0 && (
@@ -534,7 +552,7 @@ export default function PipelinePage() {
           <section className="account-list">
             {apagadas.map((opp) => (
               <article className="card" key={opp.id}>
-                <strong>{opp.title}</strong>
+                <strong className="pipeline-card-title">{opp.title}</strong>
                 <span className="muted">
                   {opp.accountName} · apagada por {opp.apagadoPorNome ?? "equipe"}
                   {opp.apagadoEm ? ` em ${quando(opp.apagadoEm)}` : ""}

@@ -34,6 +34,8 @@ virtusolis-backup-*.json
 !/src/components/backupCompartilhado.ts
 !/tests/banco-backup.test.ts
 !/tests/e2e/backup-compartilhado.spec.ts
+!/app/backup/
+!/app/backup/page.tsx
 
 # Artefatos do Playwright
 test-results/

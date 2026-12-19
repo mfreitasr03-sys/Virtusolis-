@@ -150,8 +150,8 @@ function NavConteudo({
       )}
       {permissoes?.backup && (
         <LinkMenu
-          item={{ href: "/#backup", rotulo: "Backup", icone: "▣" }}
-          ativo={false}
+          item={{ href: "/backup", rotulo: "Backup", icone: "▣" }}
+          ativo={pathname === "/backup"}
           aoNavegar={fecharMais}
         />
       )}

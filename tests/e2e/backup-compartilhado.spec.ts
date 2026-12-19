@@ -36,7 +36,7 @@ for (const width of WIDTHS) {
       expect(criada.ok()).toBeTruthy();
 
       await entrarComo(page, tokens().admin);
-      await page.goto("/");
+      await page.goto("/backup");
       await expect(page.getByText(/contém dados da empresa/)).toBeVisible();
       const [download] = await Promise.all([
         page.waitForEvent("download"),
@@ -131,7 +131,7 @@ for (const width of WIDTHS) {
       page,
     }) => {
       await entrarComo(page, tokens().admin);
-      await page.goto("/");
+      await page.goto("/backup");
       await page.locator('input[type="file"]').setInputFiles({
         name: "virtusolis-backup-antigo.json",
         mimeType: "application/json",
@@ -144,7 +144,7 @@ for (const width of WIDTHS) {
       await expect(page.getByText("Conferência da restauração")).toHaveCount(0);
 
       await entrarComo(page, tokens().comercial);
-      await page.goto("/");
+      await page.goto("/backup");
       await expect(
         page.getByRole("button", { name: "Exportar backup compartilhado" }),
       ).toHaveCount(0);

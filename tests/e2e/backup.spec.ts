@@ -14,7 +14,7 @@ const CARD = {
 };
 
 async function seed(page: Page, entries: Record<string, string>) {
-  await page.goto("/");
+  await page.goto("/backup");
   await page.evaluate((data) => {
     for (const [key, value] of Object.entries(data)) localStorage.setItem(key, value);
   }, entries);
@@ -73,7 +73,7 @@ for (const width of WIDTHS) {
     });
 
     test("nada salvo, vazio, só corrompido e acesso bloqueado não geram arquivo", async ({ page }) => {
-      await page.goto("/");
+      await page.goto("/backup");
       await page.getByRole("button", { name: "Exportar backup antigo do navegador" }).click();
       await expect(page.getByText("Não há dados para exportar.")).toBeVisible();
 

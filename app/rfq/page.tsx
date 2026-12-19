@@ -524,7 +524,7 @@ export default function RfqPage() {
       (rfq.criadoPorId === euId || autoresVinculados.includes(rfq.criadoPorId)));
 
   return (
-    <main>
+    <main className="presentation-page rfq-page">
       <header className="top">
         <h1>RFQ <span>Intelligence</span></h1>
         <p>Humano caça a RFQ e traz para cá · RFQs compartilhadas com a equipe · exclusiva Frictape vive no Pipeline</p>
@@ -547,18 +547,25 @@ export default function RfqPage() {
         </p>
       </article>
 
-      {edicao && <h2>Editando RFQ</h2>}
-      <form className="stack" onSubmit={(e) => e.preventDefault()}>
+      <form className="rfq-layout" onSubmit={(e) => e.preventDefault()}>
+        <section className="card rfq-form" aria-label="Dados da RFQ">
+          <h2>{edicao ? "Editar RFQ" : "Nova RFQ"}</h2>
         <label>Conta<input value={accountName} onChange={(e) => setAccountName(e.target.value)} placeholder="Ex.: PRIO, Equinor Brasil, Petrobras" /></label>
         <label>Título da RFQ<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ex.: Iluminação industrial para área classificada" /></label>
         <label>Referência do processo<input value={processRef} onChange={(e) => setProcessRef(e.target.value)} placeholder="Ex.: 7004707427" /></label>
         <label>Prazo de submissão<input value={deadline} onChange={(e) => setDeadline(e.target.value)} placeholder="Ex.: 04/01/2027" /></label>
         <label>Texto da RFQ (cole o que você caçou)<textarea value={text} onChange={(e) => mudarTexto(e.target.value)} /></label>
-        <div>
+        <label className="checkbox-label">
+          <input type="checkbox" className="auto-width" checked={exclusive} onChange={(e) => setExclusive(e.target.checked)} />
+          Proposta exclusiva/single-source Frictape (inbound)
+        </label>
+        </section>
+        <aside className="card rfq-ia" aria-label="Leitura com IA">
+          <div className="rfq-ia-head"><h2>Leitura com IA</h2>{sugestoesIa && <span className="badge">Não gravado</span>}</div>
           <div className="row-actions">
             <button
               type="button"
-              className="btn"
+              className="btn primary"
               disabled={
                 lendoIa || !text.trim() || estadoIa?.configurada !== true ||
                 estadoIa.restantesHoje <= 0 || estadoIa.cotaEquipeAcabouHoje
@@ -583,9 +590,8 @@ export default function RfqPage() {
               : " A cota da equipe ainda não acabou hoje.")}
           </p>
           {avisoIa && <p className="warn">{avisoIa}</p>}
-        </div>
         {sugestoesIa && (
-          <article className="card">
+          <article className="rfq-suggestions">
             <h3>Sugestões da IA — confira antes de aplicar</h3>
             <label>Título sugerido
               <input
@@ -642,13 +648,10 @@ export default function RfqPage() {
             )}
           </article>
         )}
-        <label className="checkbox-label">
-          <input type="checkbox" className="auto-width" checked={exclusive} onChange={(e) => setExclusive(e.target.checked)} />
-          Proposta exclusiva/single-source Frictape (inbound)
-        </label>
+        </aside>
       </form>
 
-      <article className="card card-top-space">
+      <article className="card card-top-space rfq-analysis">
         <h3>Análise assistiva</h3>
         <p className="muted">
           Produtos do portfólio detectados: {products.length ? products.join(", ") : "nenhum detectado — validar manualmente"}.
@@ -709,7 +712,7 @@ export default function RfqPage() {
           Atualizar
         </button>
       </div>
-      <section className="account-list">
+      <section className="account-list presentation-list rfq-list">
         {rfqs.map((rfq) => (
           <article className="card" key={rfq.id}>
             <strong>{rfq.title}</strong>

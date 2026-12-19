@@ -27,7 +27,7 @@ primeira.
 
 ### Etapa 1 — Estrutura comercial sem Caçador (agora)
 
-- **Dashboard primeiro**: cards e gráficos SVG/CSS de contas, RFQs, Pipeline, prazos e leituras de IA, com corte de contatos/margem por papel no servidor, RFQ real em destaque e atalhos.
+- **Dashboard primeiro**: cards e gráficos SVG/CSS de contas, RFQs, Pipeline, prazos e leituras de IA, com corte de contatos/margem por papel no servidor, RFQ real em destaque e atalhos, sem repetir a lista de módulos do menu nem o bloco de Backup.
 - **BD Radar entra**: consulta da base real (busca/filtros por prioridade,
   maior aderência, portal), detalhe da conta com oferta, cross-sell, portal,
   contatos comprador/especificador e modalidade de compra. Radar nesta etapa
@@ -39,12 +39,12 @@ primeira.
 - **Technical Translator**: minuta formal em inglês para a fábrica e minuta
   em português para o cliente, editável, sem inventar preço, prazo,
   disponibilidade ou especificação.
-- **Pipeline Intelligence**: oportunidades editáveis, estágios, forecast
+- **Pipeline Intelligence**: oportunidades editáveis em colunas por estágio, sem arrastar, forecast
   bruto e ponderado, follow-up. Propostas exclusivas Frictape vivem aqui.
 - **Guia rápido do portfólio (Technical Knowledge)**: respostas assistivas
   determinísticas e cross-sell, com aviso fixo de dependência de manual
   oficial.
-- **Workspace**: canais `#geral-virtusolis`, `#cotacoes-rfq`,
+- **Workspace**: canais à esquerda e conversa à direita no desktop; canais `#geral-virtusolis`, `#cotacoes-rfq`,
   `#comex-importacao`, `#bd-operadoras`, com compartilhamento de cards dos
   módulos.
 - **Dicas da tela**: sugestões contextuais determinísticas e
@@ -238,7 +238,7 @@ aparece na conferência como removido + novo.
 ## 7. Módulos e fluxos principais
 
 1. **Dashboard** → leitura agregada do banco (contas/prioridades, RFQs/prazos, Pipeline por estágio/produto, forecast e IA), cortada por papel no servidor; gráficos SVG/CSS sem biblioteca nova, RFQ real 7004707427 e atalhos.
-   Backup compartilhado (etapa 4, só administrador) exporta RFQs com
+   Backup compartilhado (etapa 4, só administrador, em tela própria pelo menu) exporta RFQs com
    texto completo, Pipeline, Workspace e vínculos de autor restaurado
    do banco em arquivo JSON
    (versão 2 do formato, data local no nome), incluindo apagados,

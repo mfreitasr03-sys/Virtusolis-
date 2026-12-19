@@ -2,21 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import BackupSection from "../src/components/BackupSection";
 import { FeaturedRfqCard } from "../src/components/FeaturedRfqCard";
 import { pedirApi } from "../src/components/apiItens";
-
-const MODULES: { name: string; description: string; status: string; live: boolean }[] = [
-  { name: "Dashboard", description: "Cards, gráficos, prazos, forecast e RFQ real em destaque.", status: "Base no banco", live: true },
-  { name: "BD Radar", description: "Contas, oferta, portal, modalidade e contatos por papel de compra.", status: "Base no banco", live: true },
-  { name: "RFQ Intelligence", description: "Humano traz a RFQ; sistema estrutura e cruza com o portfólio.", status: "Compartilhado com a equipe", live: true },
-  { name: "Technical Translator", description: "Minuta EN para a fábrica e PT para o cliente, sem inventar condição.", status: "Assistivo", live: true },
-  { name: "Pipeline Intelligence", description: "Oportunidades, estágios e forecast. Exclusiva Frictape vive aqui.", status: "Compartilhado com a equipe", live: true },
-  { name: "Technical Knowledge", description: "Conhecimento técnico assistivo e cross-sell do portfólio.", status: "Assistivo", live: true },
-  { name: "Workspace", description: "#geral-virtusolis · #cotacoes-rfq · #comex-importacao · #bd-operadoras", status: "Compartilhado com a equipe", live: true },
-  { name: "Dicas da tela", description: "Sugestões contextuais por tela, sem ação externa. IA só na Etapa 2.", status: "Assistivo", live: true },
-  { name: "Caçador de RFQs", description: "Fluxo manual: humano encontra a RFQ e o sistema organiza.", status: "Manual", live: true },
-];
 
 interface Barra { rotulo: string; valor: number; detalhe: string }
 interface RespostaDashboard {
@@ -211,7 +198,7 @@ export default function DashboardPage() {
                   <Link className="btn" href="/radar#importar-base">Importar base do Radar</Link>
                 )}
                 <Link className="btn" href="/workspace">Abrir Workspace</Link>
-                {dados.podeBackup && <Link className="btn" href="#backup">Backup dos dados</Link>}
+                {dados.podeBackup && <Link className="btn" href="/backup">Backup dos dados</Link>}
               </article>
             </div>
           </>
@@ -220,19 +207,6 @@ export default function DashboardPage() {
 
       <h2>RFQ real em destaque</h2>
       <FeaturedRfqCard />
-
-      <h2>Módulos</h2>
-      <section className="modules" aria-label="Módulos do sistema">
-        {MODULES.map((mod) => (
-          <article className="card" key={mod.name}>
-            <h3>{mod.name}</h3>
-            <p>{mod.description}</p>
-            <p className={mod.live ? "status" : "status pending"}>{mod.status}</p>
-          </article>
-        ))}
-      </section>
-
-      <BackupSection />
 
       {dados?.kpis && (
         <footer>
