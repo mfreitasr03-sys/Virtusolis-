@@ -149,12 +149,14 @@ servidor com reserva pelo pior caso antes da chamada e ajuste pelo
 consumo real da resposta quando ele vem. Texto colado e resposta da IA
 não são gravados em log nem no banco, só a contagem do dia e as recusas
 por cota. Não há chave nem Secret: "configurada" significa que o
-binding `AI` existe no `wrangler.jsonc`. Nos testes o binding é
-simulado/injetado e o servidor e2e roda com `--local`, como o
-`npm run start`: nenhum teste ou e2e chama o Workers AI real nem gasta
-cota. `wrangler dev` sem `--local` é proibido neste projeto: o binding
-AI é remoto por natureza, pede login e chama o modelo real. O
-Workers AI real ainda não foi testado nesta troca.
+binding `AI` existe no `wrangler.jsonc`. No wrangler 4, o binding AI
+sempre acessa a Cloudflare real, mesmo com `--local`; o próprio
+wrangler avisa "may incur usage charges even in local dev". Por isso,
+todo uso local (`npm run start` e servidor e2e) entra por
+`tests/e2e/worker-e2e.ts`, que injeta um AI simulado no lugar do
+binding real: nenhum uso local chama o Workers AI real nem gasta cota.
+Rodar `wrangler dev` direto na entrada publicada é proibido neste
+projeto. O Workers AI real ainda não foi testado nesta troca.
 
 Verificação: `npm run check` e `npm run test:e2e` (o teste de navegador
 roda sobre os arquivos de publicação servidos pelo wrangler).

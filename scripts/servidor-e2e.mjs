@@ -68,8 +68,10 @@ const wrangler = spawn(
   resolve(root, "node_modules/.bin/wrangler"),
   [
     "dev",
-    // Entrada de teste injeta o binding AI simulado; --local impede
-    // qualquer ligação remota (Workers AI real, login ou cota).
+    // No wrangler 4, o binding AI sempre acessa a Cloudflare real
+    // mesmo com --local: "may incur usage charges even in local dev".
+    // A entrada de teste injeta um AI simulado no lugar do binding
+    // real; é isso, não o --local, que impede a chamada real.
     "tests/e2e/worker-e2e.ts",
     "--local",
     "--port", "3100",

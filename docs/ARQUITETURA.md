@@ -98,12 +98,14 @@ primeira.
 - Sem binding `AI`, o botão aparece desativado com explicação e o resto
   funciona igual. Erro ou limite do Workers AI viram aviso claro sem
   perder o texto colado; demora acima do prazo conta a reserva, porque
-  a chamada pode terminar depois e gastar cota. Testes usam binding
-  simulado/injetado; o servidor e2e injeta o simulado e roda o wrangler
-  com `--local`, e `npm run start` também é `--local`: nenhum teste ou
-  e2e chama o Workers AI real, pede login ou gasta cota. `wrangler dev`
-  sem `--local` é proibido neste projeto: o binding AI é remoto por
-  natureza, pede login e chama o modelo real gastando cota. O Workers AI real ainda não foi testado nesta troca, e o
+  a chamada pode terminar depois e gastar cota. No wrangler 4, o
+  binding AI sempre acessa a Cloudflare real, mesmo com `--local`; o
+  próprio wrangler avisa "may incur usage charges even in local dev".
+  Por isso, todo uso local (`npm run start` e servidor e2e) entra por
+  `tests/e2e/worker-e2e.ts`, que injeta um AI simulado no lugar do
+  binding real: nenhum uso local chama o Workers AI real nem gasta
+  cota. Rodar `wrangler dev` direto na entrada publicada é proibido
+  neste projeto. O Workers AI real ainda não foi testado nesta troca, e o
   plano Workers Paid não é ativado. Não há porta `LlmProvider` nem
   segundo provedor: um uso só, sem estrutura para o futuro.
 - Technical Knowledge com recuperação sobre manuais/documentos aprovados

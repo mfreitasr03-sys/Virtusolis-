@@ -1,8 +1,10 @@
 /**
- * Entrada do Worker só para o teste de navegador: injeta um binding AI
- * simulado no lugar do binding real, para nenhum teste chamar o
- * Workers AI de verdade nem gastar cota. O código publicado continua
- * sendo worker/index.ts, sem atalho nenhum.
+ * Entrada do Worker para uso local (npm run start e teste de
+ * navegador): injeta um binding AI simulado no lugar do binding real,
+ * porque no wrangler 4 o binding AI acessa a Cloudflare real mesmo
+ * com --local. Nenhum uso local chama o Workers AI de verdade nem
+ * gasta cota. O código publicado continua sendo worker/index.ts, sem
+ * atalho nenhum.
  */
 import worker from "../../worker/index";
 

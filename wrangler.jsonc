@@ -19,10 +19,12 @@
     // Só /api/* passa pelo Worker; o resto é arquivo pronto.
     "run_worker_first": ["/api/*"]
   },
-  // Workers AI sem chave nem Secret. ATENÇÃO: o binding AI é remoto por
-  // natureza; "wrangler dev" sem --local pede login e chama o modelo
-  // real, gastando cota. Desenvolvimento e teste usam sempre --local
-  // (npm run start e servidor e2e), e o e2e ainda injeta um simulado.
+  // Workers AI sem chave nem Secret. ATENÇÃO: no wrangler 4, o binding
+  // AI sempre acessa a Cloudflare real, mesmo com --local; o próprio
+  // wrangler avisa "may incur usage charges even in local dev". Por
+  // isso, uso local (npm run start e servidor e2e) entra por
+  // tests/e2e/worker-e2e.ts, que injeta um AI simulado no lugar do
+  // binding real, para nenhum uso local chamar o modelo real.
   "ai": {
     "binding": "AI"
   },
