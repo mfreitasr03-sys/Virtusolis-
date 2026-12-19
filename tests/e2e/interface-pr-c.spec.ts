@@ -98,9 +98,9 @@ test("telas da apresentação usam painéis e Pipeline em colunas sem arrastar",
   }
   await expect(page.locator("[draggable='true']")).toHaveCount(0);
   await expect(page.getByText(/sem arrastar/i).first()).toBeVisible();
-  await expect(page.getByText("Demo PR C 1")).toBeVisible();
-  await expect(page.getByText("Demo PR C 2")).toBeVisible();
-  await expect(page.getByText("Demo PR C 3")).toBeVisible();
+  await expect(page.getByLabel("Coluna Qualificação").getByText("Demo PR C 1", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Coluna Proposta").getByText("Demo PR C 2", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Coluna Negociação").getByText("Demo PR C 3", { exact: true })).toBeVisible();
 
   await page.goto("/workspace?canal=%23bd-operadoras", { waitUntil: "networkidle" });
   await expect(page.getByLabel("Canais e regra do Workspace")).toBeVisible();
