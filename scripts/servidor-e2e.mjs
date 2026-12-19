@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const EQUIPE = "equipe-exemplo.cloudflareaccess.com";
-const AUD = "aud-exemplo";
+const AUD = "0123456789abcdef".repeat(4);
 const PORTA_CHAVES = 3101;
 const PORTA_GROQ_SIMULADA = 3102;
 

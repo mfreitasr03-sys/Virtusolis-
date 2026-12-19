@@ -62,8 +62,9 @@ primeira.
   texto colado pela pessoa, com aviso na tela antes do clique. Nada de
   margem, contatos ou dados da base no pedido. A IA sugere título,
   referência, prazo como texto e lacunas; nada grava sozinho, a pessoa
-  revisa e salva como hoje, e produtos/exclusividade continuam
-  calculados no servidor com `src/domain`. Texto colado é dado, nunca
+  revisa e salva como hoje. A resposta da leitura não leva produtos nem
+  exclusividade: a prévia da RFQ os calcula no servidor com a conta.
+  Se o texto colado mudar depois da leitura, as sugestões somem. Texto colado é dado, nunca
   instrução: resposta passa por lista fechada de campos, tamanhos e
   formatos no servidor e campo extra é descartado. Prazo fora do
   formato de data continua texto editável até a pessoa validar.
@@ -75,7 +76,9 @@ primeira.
   resposta). Conta a leitura que chegou à Groq e consumiu tokens
   (`usage`), mesmo fora do formato; não contam 429, 413, demora sem
   resposta nem falha de rede. 413 com texto abaixo do limite fica
-  registrado só como caso, para ajustar o limite. Uma leitura por
+  registrado só como contagem da equipe por dia (`casos_413` em
+  `ia_equipe_dia`, sem texto e sem pessoa), mostrada no estado da IA
+  para acompanhar e ajustar o limite depois de publicar. Uma leitura por
   pessoa por vez (reserva no banco); a segunda simultânea é recusada
   sem furar a cota. Todos os papéis que criam RFQ usam, inclusive
   processos e estagiária.
@@ -473,8 +476,9 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   com aviso claro. As prévias continuam desligadas
   (`preview_urls: false`). `ACCESS_TEAM_DOMAIN` é só o host terminado em
   `.cloudflareaccess.com`, sem `https://`, barra final ou espaços;
-  `ACCESS_AUD` é a AUD tag exata da aplicação que protege o Worker, sem
-  aspas ou espaços. Regra de Marlon (2026-12-19):
+  `ACCESS_AUD` é a AUD tag exata da aplicação que protege o Worker:
+  exatamente 64 caracteres, só `0-9` e `a-f`; fora desse padrão é
+  `variavel-invalida`, nomeando `ACCESS_AUD`. Regra de Marlon (2026-12-19):
   `ACCESS_TEAM_DOMAIN` e `ACCESS_AUD` podem ser gravados pelo agente,
   porque sozinhos não dão acesso; `PRIMEIRO_ADMIN_EMAIL` e
   `GROQ_API_KEY` só Marlon digita. Quando a identidade é recusada,

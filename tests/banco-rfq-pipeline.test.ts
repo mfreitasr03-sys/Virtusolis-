@@ -11,7 +11,7 @@ import worker from "../worker/index";
  */
 
 const EQUIPE = "equipe-exemplo.cloudflareaccess.com";
-const AUD = "aud-exemplo";
+const AUD = "0123456789abcdef".repeat(4);
 
 function gerarChave() {
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -398,6 +398,22 @@ describe("RFQs e Pipeline compartilhados no banco", () => {
     expect(JSON.stringify(acima.corpo)).toContain("100000");
     const lista = await pedir("/api/rfqs", { token: como("comercial") });
     expect((lista.corpo as unknown as { itens: unknown[] }).itens).toHaveLength(1);
+  });
+
+  it("exclusiva que não é verdadeiro nem falso é recusada ao salvar e na prévia", async () => {
+    const salvar = await pedir("/api/rfqs", {
+      metodo: "POST", token: como("comercial"),
+      corpo: {
+        chaveEnvio: randomUUID(), conta: "PRIO", titulo: "Iluminação",
+        referencia: "", prazo: "", texto: "luminária", exclusiva: "sim",
+      },
+    });
+    expect(salvar.status).toBe(400);
+    const previa = await pedir("/api/rfq/avaliar", {
+      metodo: "POST", token: como("comercial"),
+      corpo: { conta: "PRIO", titulo: "Iluminação", texto: "luminária", exclusiva: "sim" },
+    });
+    expect(previa.status).toBe(400);
   });
 
   it("caracteres especiais sobrevivem à ida e volta", async () => {

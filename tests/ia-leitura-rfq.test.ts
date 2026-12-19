@@ -11,7 +11,7 @@ import worker from "../worker/index";
  */
 
 const EQUIPE = "equipe-exemplo.cloudflareaccess.com";
-const AUD = "aud-exemplo";
+const AUD = "0123456789abcdef".repeat(4);
 const PAPEIS = ["diretora", "comercial", "procurement", "processos", "estagiaria"] as const;
 
 function gerarChave() {
@@ -136,7 +136,7 @@ describe("leitura de RFQ com IA (Groq simulada)", () => {
 
   const como = (papel: string) => token(`${papel}@exemplo.test`);
   const ler = (papel = "comercial", texto = "RFQ luminária área classificada prazo 04/01/2027") =>
-    pedir("/api/rfq/ia/ler", { metodo: "POST", token: como(papel), corpo: { texto, exclusiva: false } });
+    pedir("/api/rfq/ia/ler", { metodo: "POST", token: como(papel), corpo: { texto } });
 
   function usoPessoa() {
     return banco.banco.prepare(
@@ -144,14 +144,15 @@ describe("leitura de RFQ com IA (Groq simulada)", () => {
     ).get() as { leituras: number; tokens: number; casos: number };
   }
 
-  it("sugere campos sem gravar RFQ; produtos vêm da regra do servidor", async () => {
+  it("sugere campos sem gravar RFQ e sem produtos ou exclusividade na resposta", async () => {
     const resposta = await ler();
     expect(resposta.status).toBe(200);
     expect(resposta.corpo).toMatchObject({
       sugestoes: sugestaoBoa,
-      produtos: ["Wolf Safety"],
       restantesHoje: 9,
     });
+    expect(resposta.corpo).not.toHaveProperty("produtos");
+    expect(resposta.corpo).not.toHaveProperty("exclusividade");
     const lista = await pedir("/api/rfqs", { token: como("comercial") });
     expect((lista.corpo as unknown as { itens: unknown[] }).itens).toHaveLength(0);
     expect(pedidosGroq).toHaveLength(1);
@@ -204,7 +205,8 @@ describe("leitura de RFQ com IA (Groq simulada)", () => {
     const sugestoes = (resposta.corpo as unknown as { sugestoes: Record<string, unknown> }).sugestoes;
     expect(Object.keys(sugestoes).sort()).toEqual(["lacunas", "prazoTexto", "referencia", "titulo"]);
     expect(sugestoes.titulo).toContain("Margem de 30%");
-    expect((resposta.corpo as unknown as { produtos: string[] }).produtos).toEqual(["Wolf Safety"]);
+    expect(resposta.corpo).not.toHaveProperty("produtos");
+    expect(resposta.corpo).not.toHaveProperty("exclusividade");
     const lista = await pedir("/api/rfqs", { token: como("comercial") });
     expect((lista.corpo as unknown as { itens: unknown[] }).itens).toHaveLength(0);
   });
@@ -246,7 +248,19 @@ describe("leitura de RFQ com IA (Groq simulada)", () => {
     expect((await ler()).status).toBe(504);
     groq = () => { throw new TypeError("rede fora"); };
     expect((await ler()).status).toBe(502);
-    expect(usoPessoa()).toMatchObject({ leituras: 0, tokens: 0, casos: 1 });
+    expect(usoPessoa()).toMatchObject({ leituras: 0, tokens: 0, casos: 0 });
+    const equipe = banco.banco.prepare(
+      "SELECT dia, tokens, casos_413 FROM ia_equipe_dia",
+    ).all() as { dia: string; tokens: number; casos_413: number }[];
+    expect(equipe).toHaveLength(1);
+    expect(equipe[0]).toMatchObject({ tokens: 0, casos_413: 1 });
+    expect(JSON.stringify(equipe)).not.toContain("TEXTO-413");
+    const estado = await pedir("/api/rfq/ia/estado", { token: como("comercial") });
+    expect(estado.corpo).toMatchObject({ casos413Hoje: 1 });
+    groq = () => new Response("{}", { status: 413 });
+    expect((await ler("diretora", "OUTRO-TEXTO-413 luminária")).status).toBe(413);
+    const estadoOutra = await pedir("/api/rfq/ia/estado", { token: como("diretora") });
+    expect(estadoOutra.corpo).toMatchObject({ casos413Hoje: 2 });
     groq = () => respostaIa(sugestaoBoa);
     expect((await ler()).status).toBe(200);
     expect(usoPessoa().leituras).toBe(1);

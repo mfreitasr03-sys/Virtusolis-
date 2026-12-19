@@ -79,11 +79,12 @@ export default function RfqPage() {
   const [confirmandoApagar, setConfirmandoApagar] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [estadoIa, setEstadoIa] = useState<{
-    configurada: boolean; restantesHoje: number; leiturasPorDia: number;
+    configurada: boolean; restantesHoje: number; leiturasPorDia: number; casos413Hoje?: number;
   } | null>(null);
   const [lendoIa, setLendoIa] = useState(false);
   const [avisoIa, setAvisoIa] = useState("");
   const [sugestoesIa, setSugestoesIa] = useState<SugestoesIa | null>(null);
+  const textoAtualRef = useRef("");
   const [avisoLista, setAvisoLista] = useState("");
   // Conteúdo do primeiro envio, guardado na tela: se a resposta se perder
   // e outra pessoa alterar o item, é contra ele que se mede o que mudou.
@@ -173,6 +174,9 @@ export default function RfqPage() {
     setProcessRef(campos.referencia);
     setDeadline(campos.prazo);
     setText(campos.texto);
+    textoAtualRef.current = campos.texto;
+    setSugestoesIa(null);
+    setAvisoIa("");
     setExclusive(campos.exclusiva);
   }
 
@@ -349,6 +353,14 @@ export default function RfqPage() {
     setNotice("Suas mudanças foram reaplicadas sobre a versão atual. Confira e salve.");
   }
 
+  function mudarTexto(novoTexto: string) {
+    setText(novoTexto);
+    textoAtualRef.current = novoTexto;
+    // Sugestão vale só para o texto lido: mudou, some.
+    setSugestoesIa(null);
+    setAvisoIa("");
+  }
+
   async function lerComIa() {
     if (lendoIa) return;
     if (Array.from(text).length > LIMITE_CARACTERES_IA) {
@@ -357,15 +369,20 @@ export default function RfqPage() {
       );
       return;
     }
+    const textoLido = text;
     setLendoIa(true);
     setAvisoIa("");
     try {
       const { status, corpo } = await pedirApi<{
         sugestoes: SugestoesIa; restantesHoje: number;
-      }>("/api/rfq/ia/ler", "POST", { texto: text, exclusiva: exclusive });
+      }>("/api/rfq/ia/ler", "POST", { texto: textoLido });
       if (status !== 200) {
         // Erro, demora ou limite: aviso claro e o texto colado fica intacto.
         setAvisoIa(corpo.erro ?? AVISO_API_FORA);
+        return;
+      }
+      if (textoAtualRef.current !== textoLido) {
+        setAvisoIa("O texto mudou durante a leitura, então as sugestões foram descartadas. Leia de novo se quiser.");
         return;
       }
       setSugestoesIa(corpo.sugestoes);
@@ -519,7 +536,7 @@ export default function RfqPage() {
         <label>Título da RFQ<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ex.: Iluminação industrial para área classificada" /></label>
         <label>Referência do processo<input value={processRef} onChange={(e) => setProcessRef(e.target.value)} placeholder="Ex.: 7004707427" /></label>
         <label>Prazo de submissão<input value={deadline} onChange={(e) => setDeadline(e.target.value)} placeholder="Ex.: 04/01/2027" /></label>
-        <label>Texto da RFQ (cole o que você caçou)<textarea value={text} onChange={(e) => setText(e.target.value)} /></label>
+        <label>Texto da RFQ (cole o que você caçou)<textarea value={text} onChange={(e) => mudarTexto(e.target.value)} /></label>
         <div>
           <div className="row-actions">
             <button
@@ -541,6 +558,8 @@ export default function RfqPage() {
               " A leitura com IA não está configurada neste sistema; preencha à mão, como hoje."}
             {estadoIa?.configurada &&
               ` Restam ${estadoIa.restantesHoje} de ${estadoIa.leiturasPorDia} leituras suas hoje.`}
+            {estadoIa?.configurada &&
+              ` Recusas da IA por tamanho hoje: ${estadoIa.casos413Hoje ?? 0}.`}
           </p>
           {avisoIa && <p className="warn">{avisoIa}</p>}
         </div>

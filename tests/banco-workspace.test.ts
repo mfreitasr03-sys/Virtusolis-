@@ -10,7 +10,7 @@ import worker from "../worker/index";
  */
 
 const EQUIPE = "equipe-exemplo.cloudflareaccess.com";
-const AUD = "aud-exemplo";
+const AUD = "0123456789abcdef".repeat(4);
 const PAPEIS = ["diretora", "comercial", "procurement", "processos", "estagiaria"] as const;
 
 function gerarChave() {
