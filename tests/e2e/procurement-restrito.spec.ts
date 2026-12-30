@@ -8,7 +8,7 @@ test("procurement só vê Workspace e Knowledge, e URL direta cai no Workspace",
   await entrarComo(page, tokens().procurement);
   await page.goto("/", { waitUntil: "networkidle" });
   await expect(page).toHaveURL(/\/workspace\?canal=%23cotacoes-rfq/);
-  await expect(page.getByRole("heading", { name: "#cotacoes-rfq" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "#cotacoes-rfq", exact: true })).toBeVisible();
 
   const menu = page.getByRole("navigation", { name: "Módulos" });
   await expect(menu.getByRole("link", { name: "Workspace", exact: true })).toBeVisible();
@@ -30,7 +30,7 @@ test("procurement só vê Workspace e Knowledge, e URL direta cai no Workspace",
   await expect(page).toHaveURL(/\/conhecimento$/);
 
   await page.goto("/workspace?canal=%23geral-virtusolis", { waitUntil: "networkidle" });
-  await expect(page.getByRole("heading", { name: "#cotacoes-rfq" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "#cotacoes-rfq", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "#geral-virtusolis" })).toHaveCount(0);
 });
 
