@@ -14,7 +14,7 @@ test("casca desktop mostra módulos do protótipo e atalhos do administrador", a
   const menu = page.getByRole("navigation", { name: "Módulos" });
   for (const nome of [
     "Dashboard",
-    "Caçador de RFQs, manual",
+    "Caçador de RFQs, agente",
     "RFQ Intelligence",
     "BD Radar",
     "Technical Translator",
@@ -31,15 +31,15 @@ test("casca desktop mostra módulos do protótipo e atalhos do administrador", a
   ]) {
     await expect(menu.getByRole("link", { name: nome, exact: true })).toBeVisible();
   }
-  await expect(menu.getByText("Manual", { exact: true })).toBeVisible();
+  await expect(menu.getByText("Agente", { exact: true })).toBeVisible();
   await expect(page.getByText(/Conectado:/)).toBeVisible();
   await expect(page.locator("body")).not.toContainText("@exemplo.test");
 
   await menu.getByRole("link", { name: "Caçador de RFQs" }).click();
   await expect(page.getByRole("heading", { name: "Caçador de RFQs" })).toBeVisible();
-  await expect(page.getByText(/fluxo é manual/i)).toBeVisible();
-  await expect(page.getByText(/não busca em portais/i)).toBeVisible();
-  await expect(page.getByText(/não há monitoramento ou conector/i)).toBeVisible();
+  await expect(page.getByText(/portal simulado/i).first()).toBeVisible();
+  await expect(page.getByText(/nenhum portal abre/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Enviar comando" })).toBeVisible();
 });
 
 test("casca celular tem cinco itens, Mais abre o restante e nada transborda", async ({ page }) => {
@@ -104,7 +104,7 @@ test("casca celular tem cinco itens, Mais abre o restante e nada transborda", as
 
   await mais.click();
   for (const nome of [
-    "Caçador de RFQs, manual",
+    "Caçador de RFQs, agente",
     "Technical Translator",
     "Technical Knowledge",
     "Workspace",

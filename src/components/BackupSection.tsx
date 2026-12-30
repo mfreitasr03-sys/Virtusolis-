@@ -212,7 +212,7 @@ export default function BackupSection() {
             papéis nem a lista de pessoas: só id e nome de quem aparece como
             autor, editor ou quem apagou. A base de contas e contatos do
             Radar não entra neste backup: ela se recupera reimportando a
-            planilha oficial no BD Radar. A tarefa pessoal Frictape não entra, por ser individual. O arquivo contém dados da empresa
+            planilha oficial no BD Radar. A tarefa pessoal Frictape não entra, por ser individual. Fila, candidatos e auditoria do Caçador também não entram: candidato aprovado já vive como RFQ no backup e pendente se recupera refazendo a busca. O arquivo contém dados da empresa
             e deve ser
             guardado em local seguro.
           </p>

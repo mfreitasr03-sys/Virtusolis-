@@ -1,3 +1,6 @@
 {
-  "entry": ["tests/e2e/worker-e2e.ts"]
+  "entry": [
+    "tests/e2e/worker-e2e.ts",
+    "agente/motor.ts"
+  ]
 }
