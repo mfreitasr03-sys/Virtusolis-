@@ -10,7 +10,9 @@
  * servidor confere o papel em cada pedido.
  */
 
-export type TipoBackup = "rfqs" | "oportunidades" | "workspace" | "autores" | "vinculos" | "gestao90";
+export type TipoBackup =
+  | "rfqs" | "oportunidades" | "workspace" | "autores" | "vinculos" | "gestao90"
+  | "cotacoes" | "cotacoesHistorico";
 export const TIPOS_BACKUP: TipoBackup[] = [
   "rfqs",
   "oportunidades",
@@ -18,6 +20,8 @@ export const TIPOS_BACKUP: TipoBackup[] = [
   "autores",
   "vinculos",
   "gestao90",
+  "cotacoes",
+  "cotacoesHistorico",
 ];
 
 export interface ArquivoBackup {
@@ -78,6 +82,8 @@ const LIMITE_PAGINA: Record<TipoBackup, number> = {
   autores: 200,
   vinculos: 200,
   gestao90: 1,
+  cotacoes: 50,
+  cotacoesHistorico: 200,
 };
 
 export type ResultadoExportacao =
@@ -122,11 +128,16 @@ export async function exportarBackupCompartilhado(
         String(a.canal).localeCompare(String(b.canal)) ||
         Number(a.seq) - Number(b.seq),
       );
+      // Histórico no arquivo em ordem cronológica, como se lê na tela.
+      dados.cotacoesHistorico.sort((a, b) =>
+        String(a.feitoEm).localeCompare(String(b.feitoEm)) ||
+        String(a.id).localeCompare(String(b.id)),
+      );
       return {
         ok: true,
         arquivo: {
           sistema: "virtusolis-ai-hub",
-          versao: 3,
+          versao: 4,
           exportadoEm: agora().toISOString(),
           dados,
         },
@@ -159,7 +170,7 @@ export function lerArquivoBackup(texto: string): ArquivoBackup | { aviso: string
         "Este é o arquivo antigo do navegador, que não entra na restauração compartilhada: ele não tem os ids, a autoria e as datas do banco. Exporte o backup compartilhado e restaure esse arquivo.",
     };
   }
-  if (arquivo.sistema !== "virtusolis-ai-hub" || (arquivo.versao !== 2 && arquivo.versao !== 3) ||
+  if (arquivo.sistema !== "virtusolis-ai-hub" || (arquivo.versao !== 2 && arquivo.versao !== 3 && arquivo.versao !== 4) ||
       typeof arquivo.dados !== "object" || arquivo.dados === null) {
     return { aviso: "Versão de arquivo de backup desconhecida. Nada foi restaurado." };
   }
@@ -192,14 +203,16 @@ export function partirArquivo(
   arquivo: ArquivoBackup,
 ): Record<TipoBackup, Record<string, unknown>[]>[] {
   const partes: Record<TipoBackup, Record<string, unknown>[]>[] = [];
-  let atual: Record<TipoBackup, Record<string, unknown>[]> = {
-    rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [], gestao90: [],
-  };
+  const vazio = (): Record<TipoBackup, Record<string, unknown>[]> => ({
+    rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [],
+    gestao90: [], cotacoes: [], cotacoesHistorico: [],
+  });
+  let atual = vazio();
   let bytesAtual = 2;
   let itensAtual = 0;
   const fechar = () => {
     if (itensAtual > 0) partes.push(atual);
-    atual = { rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [], gestao90: [] };
+    atual = vazio();
     bytesAtual = 2;
     itensAtual = 0;
   };

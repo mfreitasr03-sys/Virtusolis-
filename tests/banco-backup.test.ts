@@ -192,12 +192,18 @@ function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
 
 type Ambiente = ReturnType<typeof criarAmbiente>;
 
-function arquivoManual(parcial: Partial<ArquivoBackup["dados"]>): ArquivoBackup {
+function arquivoManual(
+  parcial: Partial<ArquivoBackup["dados"]>,
+  versao = 2,
+): ArquivoBackup {
   return {
     sistema: "virtusolis-ai-hub",
-    versao: 2,
+    versao,
     exportadoEm: "2026-12-17T12:00:00.000Z",
-    dados: { rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [], ...parcial } as ArquivoBackup["dados"],
+    dados: {
+      rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [],
+      gestao90: [], cotacoes: [], cotacoesHistorico: [], ...parcial,
+    } as ArquivoBackup["dados"],
   };
 }
 
@@ -217,6 +223,30 @@ function mensagemManual(id: string, seq: number, texto = "Mensagem do arquivo") 
   return {
     id, seq, canal: "#geral-virtusolis", tipo: "mensagem", origem: null,
     titulo: "", texto, ...AUTORIA,
+  };
+}
+
+function cotacaoManual(id: string, extra: Record<string, unknown> = {}) {
+  return {
+    id, origemTipo: "oportunidade", origemId: "opp-origem", status: "nova",
+    conta: "Conta Exemplo", titulo: "Cotação do arquivo", referencia: "",
+    produtos: "", itens: "", quantidade: "10 unidades", especificacao: "",
+    certificacoes: "", localEntrega: "", prazoRfq: "",
+    dataResposta: "2027-02-01", linkAnexos: "", observacoesComercial: "",
+    fabricante: "", custo: null, moeda: "", incoterm: "", leadTime: "",
+    validadeCotacao: "", observacoesCompras: "", ...AUTORIA, ...extra,
+  };
+}
+
+function historicoManual(
+  id: string,
+  cotacaoId: string,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    id, cotacaoId, acao: "criada", deStatus: null, paraStatus: "nova",
+    motivo: "", feitoPor: "autor-ausente",
+    feitoEm: "2026-12-01T10:00:00.000Z", ...extra,
   };
 }
 
@@ -979,4 +1009,310 @@ describe("Backup compartilhado no banco", () => {
       `linhasGravadasLocal=${confirmacao.corpo.linhasGravadas}`,
     );
   }, 120_000);
+
+  it("backup v4 leva cotações e histórico, restaura sem sobrescrever e marca a chave", async () => {
+    const oportunidade = await ambiente.pedir("/api/oportunidades", {
+      metodo: "POST", email: "comercial@exemplo.test",
+      corpo: {
+        chaveEnvio: randomUUID(), conta: "Conta Exemplo",
+        titulo: "Oportunidade para cotação", estagio: "proposta",
+        valorBrl: null, probabilidade: null, exclusivaFrictape: false,
+        proximaAcao: "", followUpDate: "",
+      },
+    });
+    expect(oportunidade.status).toBe(201);
+    const origemId = (oportunidade.corpo.item as Corpo).id as string;
+    const criada = await ambiente.pedir("/api/cotacoes", {
+      metodo: "POST", email: "comercial@exemplo.test",
+      corpo: {
+        chaveEnvio: randomUUID(), origemTipo: "oportunidade", origemId,
+        quantidade: "10 unidades", dataResposta: "2027-02-01",
+      },
+    });
+    expect(criada.status).toBe(201);
+    const cotacaoId = (criada.corpo.item as Corpo).id as string;
+    // Diretora só aparece no histórico: o autor citado também é exportado.
+    const solicitada = await ambiente.pedir(`/api/cotacoes/${cotacaoId}`, {
+      metodo: "PATCH", email: "diretora@exemplo.test",
+      corpo: { versao: 1, status: "solicitada" },
+    });
+    expect(solicitada.status).toBe(200);
+    const emCotacao = await ambiente.pedir(`/api/cotacoes/${cotacaoId}`, {
+      metodo: "PATCH", email: "admin@exemplo.test",
+      corpo: { versao: 2, status: "em-cotacao" },
+    });
+    expect(emCotacao.status).toBe(200);
+    const cotada = await ambiente.pedir(`/api/cotacoes/${cotacaoId}`, {
+      metodo: "PATCH", email: "admin@exemplo.test",
+      corpo: {
+        versao: 3, fabricante: "Fabricante Exemplo", custo: 1250.5,
+        moeda: "USD", incoterm: "FOB", leadTime: "45 dias",
+        validadeCotacao: "2027-03-01", status: "cotada",
+      },
+    });
+    expect(cotada.status).toBe(200);
+    // Cotação apagada também entra no arquivo.
+    const outra = await ambiente.pedir("/api/cotacoes", {
+      metodo: "POST", email: "comercial@exemplo.test",
+      corpo: { chaveEnvio: randomUUID(), origemTipo: "oportunidade", origemId },
+    });
+    const outraId = (outra.corpo.item as Corpo).id as string;
+    expect((await ambiente.pedir(`/api/cotacoes/${outraId}`, {
+      metodo: "DELETE", email: "admin@exemplo.test", corpo: { versao: 1 },
+    })).status).toBe(200);
+
+    const marca = await ambiente.pedir("/api/backup/marca", {
+      email: "admin@exemplo.test",
+    });
+    expect((marca.corpo.marca as Corpo).cotacoes).toEqual([2, 6]);
+    expect((marca.corpo.marca as Corpo).cotacoesHistorico).toEqual([6, 0]);
+
+    const exportado = await exportarBackupCompartilhado(ambiente.pedirCliente());
+    if (!exportado.ok) throw new Error(exportado.aviso);
+    const arquivo = exportado.arquivo;
+    expect(arquivo.versao).toBe(4);
+    expect(arquivo.dados.cotacoes).toHaveLength(2);
+    expect(arquivo.dados.cotacoesHistorico).toHaveLength(6);
+    expect(arquivo.dados.cotacoes.find((c) => c.id === cotacaoId)).toMatchObject({
+      status: "cotada", custo: 1250.5, moeda: "USD", origemId,
+    });
+    expect(arquivo.dados.cotacoes.some((c) => c.apagadoEm)).toBe(true);
+    expect(JSON.stringify(arquivo)).not.toContain("chaveEnvio");
+    expect(JSON.stringify(arquivo)).not.toContain("chave_envio");
+    expect(arquivo.dados.autores.map((a) => a.nome)).toContain("Diretora Exemplo");
+
+    const novo = criarAmbiente(chave);
+    await novo.pedir("/api/eu", { email: "admin@exemplo.test" });
+    const preparada = await restaurarArquivo(novo, arquivo);
+    expect(preparada.conferencia.invalidos).toBe(0);
+    expect(preparada.conferencia.totais.cotacoes).toMatchObject({
+      total: 2, novos: 2, iguais: 0, diferentes: 0, invalidos: 0,
+    });
+    expect(preparada.conferencia.totais.cotacoesHistorico).toMatchObject({
+      total: 6, novos: 6, iguais: 0, diferentes: 0, invalidos: 0,
+    });
+    expect((await confirmarRestauracao(
+      preparada.restauracaoId, false, novo.pedirCliente(),
+    )).ok).toBe(true);
+
+    const chaves = novo.banco
+      .prepare("SELECT chave_envio FROM cotacoes ORDER BY id")
+      .all() as { chave_envio: string }[];
+    expect(chaves).toHaveLength(2);
+    expect(chaves.every((c) => c.chave_envio.startsWith("backup-restaurado:cotacoes:")))
+      .toBe(true);
+    const detalhe = await novo.pedir(`/api/cotacoes/${cotacaoId}`, {
+      email: "admin@exemplo.test",
+    });
+    expect(detalhe.status).toBe(200);
+    expect((detalhe.corpo.item as Corpo).status).toBe("cotada");
+    expect((detalhe.corpo.item as Corpo).restauradoPorNome).toBe("admin");
+    const historico = detalhe.corpo.historico as Corpo[];
+    expect(historico.map((h) => h.acao)).toEqual([
+      "criada", "status:nova->solicitada", "status:solicitada->em-cotacao",
+      "status:em-cotacao->cotada",
+    ]);
+    expect(historico[1].feitoPorNome).toBe("Diretora Exemplo");
+
+    const reexportado = await exportarBackupCompartilhado(novo.pedirCliente());
+    if (!reexportado.ok) throw new Error(reexportado.aviso);
+    const semMarca = (itens: Record<string, unknown>[]) =>
+      itens.map((item) => {
+        const resto = { ...item };
+        delete resto.restauradoPor;
+        delete resto.restauradoEm;
+        return resto;
+      });
+    expect(semMarca(reexportado.arquivo.dados.cotacoes)).toEqual(
+      semMarca(arquivo.dados.cotacoes),
+    );
+    const porId = (itens: Record<string, unknown>[]) =>
+      [...itens].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    expect(porId(reexportado.arquivo.dados.cotacoesHistorico)).toEqual(
+      porId(arquivo.dados.cotacoesHistorico),
+    );
+
+    // Restaurar de novo: tudo igual, nada duplica.
+    const deNovo = await restaurarArquivo(novo, arquivo);
+    expect(deNovo.conferencia.totais.cotacoes.iguais).toBe(2);
+    expect(deNovo.conferencia.totais.cotacoesHistorico.iguais).toBe(6);
+    expect((await confirmarRestauracao(
+      deNovo.restauracaoId, false, novo.pedirCliente(),
+    )).ok).toBe(true);
+    const total = novo.banco
+      .prepare("SELECT COUNT(*) AS total FROM cotacoes_historico")
+      .get() as { total: number };
+    expect(total.total).toBe(6);
+
+    // Existente diferente é contado e não alterado.
+    const alterado = structuredClone(arquivo);
+    alterado.dados.cotacoes[0].titulo = "Título mudado à mão";
+    alterado.dados.cotacoesHistorico[0].motivo = "Motivo mudado à mão";
+    const diferente = await restaurarArquivo(novo, alterado);
+    expect(diferente.conferencia.totais.cotacoes.diferentes).toBe(1);
+    expect(diferente.conferencia.totais.cotacoesHistorico.diferentes).toBe(1);
+    expect((await confirmarRestauracao(
+      diferente.restauracaoId, false, novo.pedirCliente(),
+    )).ok).toBe(true);
+    const titulos = novo.banco
+      .prepare("SELECT titulo FROM cotacoes")
+      .all() as { titulo: string }[];
+    expect(titulos.map((t) => t.titulo)).not.toContain("Título mudado à mão");
+  });
+
+  it("v2 e v3 sem cotações restauram; v2/v3 com cotações são recusados", async () => {
+    for (const versao of [2, 3]) {
+      const lido = lerArquivoBackup(JSON.stringify({
+        sistema: "virtusolis-ai-hub", versao, exportadoEm: "", dados: {},
+      }));
+      expect(lido).toMatchObject({ versao });
+      const arquivo = arquivoManual({
+        workspace: [mensagemManual(`msg-v${versao}`, 50 + versao)],
+        autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+      }, versao);
+      const preparada = await restaurarArquivo(ambiente, arquivo);
+      expect(preparada.conferencia.invalidos).toBe(0);
+      expect(preparada.conferencia.totais.cotacoes.total).toBe(0);
+      expect((await confirmarRestauracao(
+        preparada.restauracaoId, false, ambiente.pedirCliente(),
+      )).ok).toBe(true);
+
+      const comCotacao = arquivoManual({
+        cotacoes: [cotacaoManual(`cotacao-v${versao}`)],
+        autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+      }, versao);
+      const recusada = await prepararRestauracao(
+        comCotacao, () => {}, ambiente.pedirCliente(),
+      );
+      expect("aviso" in recusada && recusada.aviso).toContain("não contém Cotações");
+      const comHistorico = arquivoManual({
+        cotacoesHistorico: [historicoManual(`hist-v${versao}`, "cotacao-x")],
+        autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+      }, versao);
+      const recusadaHistorico = await prepararRestauracao(
+        comHistorico, () => {}, ambiente.pedirCliente(),
+      );
+      expect("aviso" in recusadaHistorico && recusadaHistorico.aviso)
+        .toContain("não contém Cotações");
+    }
+    const v5 = lerArquivoBackup(JSON.stringify({
+      sistema: "virtusolis-ai-hub", versao: 5, dados: {},
+    }));
+    expect("aviso" in v5 && v5.aviso).toContain("desconhecida");
+  });
+
+  it("cotação e histórico inválidos bloqueiam tudo e a soma fecha", async () => {
+    const arquivo = arquivoManual({
+      cotacoes: [
+        cotacaoManual("cotacao-valida"),
+        cotacaoManual("cotacao-status", { status: "inventado" }),
+        cotacaoManual("cotacao-custo", { custo: -1 }),
+        cotacaoManual("cotacao-custo-texto", { custo: "10" }),
+        cotacaoManual("cotacao-data", { dataResposta: "2027-02-30" }),
+        cotacaoManual("cotacao-validade", { validadeCotacao: "01/03/2027" }),
+        cotacaoManual("cotacao-origem", { origemTipo: "planilha" }),
+        cotacaoManual("cotacao-moeda", { moeda: "usd" }),
+        cotacaoManual("cotacao-link", { linkAnexos: "javascript:alert(1)" }),
+        cotacaoManual("cotacao-cotada-incompleta", { status: "cotada" }),
+        cotacaoManual("cotacao-chave", { chaveEnvio: "segredo" }),
+        cotacaoManual("cotacao-titulo-longo", { titulo: "x".repeat(501) }),
+        cotacaoManual("cotacao-data-numero", { dataResposta: 20270201 }),
+      ],
+      cotacoesHistorico: [
+        historicoManual("hist-valido", "cotacao-valida"),
+        historicoManual("hist-acao", "cotacao-valida", { acao: "hackeada" }),
+        historicoManual("hist-status", "cotacao-valida", { deStatus: "inventado" }),
+        historicoManual("hist-data", "cotacao-valida", { feitoEm: "ontem" }),
+        historicoManual("hist-orfao", "cotacao-que-nao-existe"),
+      ],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    }, 4);
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    const cotacoes = preparada.conferencia.totais.cotacoes;
+    expect(cotacoes).toMatchObject({ total: 13, novos: 1, invalidos: 12 });
+    expect(cotacoes.novos + cotacoes.iguais + cotacoes.diferentes + cotacoes.invalidos)
+      .toBe(cotacoes.total);
+    const historico = preparada.conferencia.totais.cotacoesHistorico;
+    expect(historico).toMatchObject({ total: 5, novos: 1, invalidos: 4 });
+    expect(historico.novos + historico.iguais + historico.diferentes + historico.invalidos)
+      .toBe(historico.total);
+    const confirmada = await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    );
+    expect(confirmada.ok).toBe(false);
+    const total = ambiente.banco
+      .prepare("SELECT COUNT(*) AS total FROM cotacoes")
+      .get() as { total: number };
+    expect(total.total).toBe(0);
+  });
+
+  it("histórico órfão bloqueia; histórico de cotação existente entra depois", async () => {
+    const orfao = arquivoManual({
+      cotacoes: [cotacaoManual("cotacao-1")],
+      cotacoesHistorico: [historicoManual("hist-orfao", "cotacao-ausente")],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    }, 4);
+    const preparadaOrfao = await restaurarArquivo(ambiente, orfao);
+    expect(preparadaOrfao.conferencia.totais.cotacoesHistorico)
+      .toMatchObject({ total: 1, novos: 0, invalidos: 1 });
+    expect((await confirmarRestauracao(
+      preparadaOrfao.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(false);
+    expect(ambiente.banco
+      .prepare("SELECT COUNT(*) AS total FROM cotacoes")
+      .get()).toMatchObject({ total: 0 });
+
+    const soCotacao = arquivoManual({
+      cotacoes: [cotacaoManual("cotacao-1")],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    }, 4);
+    const preparada = await restaurarArquivo(ambiente, soCotacao);
+    // Estimativa: cotação 5 linhas + autor 2 + partes + 1.
+    expect(preparada.conferencia.estimativaLinhasGravadas)
+      .toBe(5 + 2 + 1 + 1);
+    expect((await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(true);
+    const chave = ambiente.banco
+      .prepare("SELECT chave_envio FROM cotacoes WHERE id = 'cotacao-1'")
+      .get() as { chave_envio: string };
+    expect(chave.chave_envio).toBe("backup-restaurado:cotacoes:cotacao-1");
+
+    const soHistorico = arquivoManual({
+      cotacoesHistorico: [historicoManual("hist-1", "cotacao-1")],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    }, 4);
+    const preparadaHistorico = await restaurarArquivo(ambiente, soHistorico);
+    expect(preparadaHistorico.conferencia.totais.cotacoesHistorico.novos).toBe(1);
+    expect(preparadaHistorico.conferencia.estimativaLinhasGravadas)
+      .toBe(3 + 0 + 1 + 1);
+    expect((await confirmarRestauracao(
+      preparadaHistorico.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(true);
+    expect(ambiente.banco
+      .prepare("SELECT COUNT(*) AS total FROM cotacoes_historico")
+      .get()).toMatchObject({ total: 1 });
+  });
+
+  it("autor citado só em cotação ou histórico e ausente da lista bloqueia", async () => {
+    const arquivo = arquivoManual({
+      cotacoes: [cotacaoManual("cotacao-1", {
+        criadoPor: "autor-cotacao", atualizadoPor: "autor-cotacao",
+      })],
+      cotacoesHistorico: [historicoManual("hist-1", "cotacao-1", {
+        feitoPor: "autor-historico",
+      })],
+      autores: [],
+    }, 4);
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    const ids = preparada.conferencia.autoresAusentes.map((a) => a.id).sort();
+    expect(ids).toEqual(["autor-cotacao", "autor-historico"]);
+    expect((await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(false);
+    expect(ambiente.banco
+      .prepare("SELECT COUNT(*) AS total FROM cotacoes")
+      .get()).toMatchObject({ total: 0 });
+  });
+
 });

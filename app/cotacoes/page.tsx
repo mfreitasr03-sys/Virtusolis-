@@ -478,10 +478,6 @@ function CotacoesConteudo() {
           Comercial pede, Compras cota. A cotação copia só o necessário da origem:
           margem, valor de venda, probabilidade e contatos não entram aqui.
         </p>
-        <p className="warn">
-          Cotações ainda estão fora do backup (pendência da PR 3): não usar com
-          dado real até lá.
-        </p>
       </header>
 
       {mostrandoNovo && (
