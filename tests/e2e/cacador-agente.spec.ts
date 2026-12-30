@@ -15,8 +15,8 @@ test("Caçador agente: comando, login confirmado, candidatos e papéis", async (
   await entrarComo(page, tokens().admin);
   await page.goto("/cacador", { waitUntil: "networkidle" });
   await expect(page.getByRole("heading", { name: /Caçador de RFQs/ })).toBeVisible();
-  await expect(page.getByText(/Portal simulado/)).toBeVisible();
-  await expect(page.getByText(/Senha nunca é salva/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Nova busca" })).toBeVisible();
+  await expect(page.getByText(/senha do portal nunca/i)).toBeVisible();
   await page.getByRole("button", { name: "Enviar comando" }).click();
   await expect(page.getByText(/Aguardando seu login/).first()).toBeVisible();
   await page.getByRole("button", { name: "Já loguei, pode buscar" }).first().click();
