@@ -532,3 +532,15 @@ button:disabled:hover, button:disabled:focus,
   .radar-detail table { min-width: 0; } .radar-detail td, .radar-detail th { overflow-wrap: anywhere; }
   .section-head { align-items: flex-start; }
 }
+
+/* Gestão 90 dias: restrita a administrador e diretora. */
+.gestao90-score { font-size: 2rem; font-weight: 900; margin: 6px 0; }
+.gestao90-linha {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px; align-items: end; padding: 14px 0; border-bottom: 1px solid var(--border);
+}
+.gestao90-linha > strong { align-self: center; }
+@media (max-width: 640px) {
+  .gestao90-linha { grid-template-columns: 1fr; }
+  .gestao90 .grid { grid-template-columns: 1fr; }
+}

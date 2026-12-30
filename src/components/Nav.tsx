@@ -9,6 +9,7 @@ export interface PermissoesCasca {
   gerenciarPessoas?: boolean;
   importarBase?: boolean;
   backup?: boolean;
+  gestao90?: boolean;
 }
 
 interface ItemMenu {
@@ -134,6 +135,13 @@ function NavConteudo({
         </div>
       ))}
 
+      {permissoes?.gestao90 && (
+        <LinkMenu
+          item={{ href: "/gestao-90-dias", rotulo: "Gestão 90 dias", icone: "◎" }}
+          ativo={pathname === "/gestao-90-dias"}
+          aoNavegar={fecharMais}
+        />
+      )}
       {permissoes?.gerenciarPessoas && (
         <LinkMenu
           item={{ href: "/pessoas", rotulo: "Pessoas", nomeAcessivel: "Pessoas e papéis", icone: "♟" }}
