@@ -480,8 +480,10 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   maiúsculas (administrador corrige sem trocar o id), papel, ativo e
   quem alterou/quando. Papéis: administrador (tudo, inclusive pessoas e
   papéis, só ele), diretora (margem e contatos, apaga/restaura tudo),
-  comercial (margem e contatos, apaga só o seu), procurement (contatos,
-  sem margem), processos (sem contatos nem margem) e estagiária (sem
+  comercial (margem e contatos, apaga só o seu), procurement (negado
+  por padrão: só Cotações e os canais #cotacoes-rfq e
+  #comex-importacao do Workspace, sem margem nem contatos), processos
+  (sem contatos nem margem) e estagiária (sem
   contatos, margem nem apagar). Permissão é verificada no servidor.
 - Quem entra no login sem cadastro, ou desativado, vê só o aviso;
   desativar corta na próxima ação. Nunca ficar sem administrador ativo é
@@ -627,7 +629,8 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 ### Gestão dos 90 dias (meta individual)
 
 - Tela `/gestao-90-dias` e API `/api/gestao-90` são restritas a
-  **administrador e diretora** no servidor; comercial, procurement,
+  **administrador e diretora** no servidor; comercial, procurement
+  (também negado na rota geral),
   processos e estagiária não veem o item no menu e recebem 403 sem
   nenhum dado. É a meta individual do Coordenador Comercial, não um
   módulo da equipe.
@@ -653,7 +656,7 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 
 - Tela `/cacador` e API `/api/cacador`: administrador, diretora e
   comercial comandam, confirmam login, aprovam e rejeitam com motivo;
-  procurement só visualiza; processos e estagiária recebem 403 sem
+  procurement, processos e estagiária recebem 403 sem
   dados e não veem o item no menu. Permissão conferida no servidor.
 - Fluxo: comando cria tarefa `aguardando_login`; usuário loga no
   portal (senha, 2FA e CAPTCHA fora do sistema, nunca salvos); ao

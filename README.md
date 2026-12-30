@@ -186,7 +186,8 @@ na conta do administrador e não entra no backup; o documento da
 Gestão 90 dias entra no backup versão 3 (versão 2 continua legível).
 
 Caçador agente (`/cacador`): administrador, diretora e comercial
-comandam e aprovam; procurement só visualiza; processos e estagiária
-não acessam. Senha nunca é salva. Fila, candidatos e auditoria ficam
+comandam e aprovam; procurement, processos e estagiária não acessam.
+Procurement é negado por padrão no servidor: só Cotações e os canais
+#cotacoes-rfq e #comex-importacao do Workspace. Senha nunca é salva. Fila, candidatos e auditoria ficam
 fora do backup versão 3 (aprovado já entra como RFQ). Serviço do agente
 e gates: [`agente/README.md`](agente/README.md).

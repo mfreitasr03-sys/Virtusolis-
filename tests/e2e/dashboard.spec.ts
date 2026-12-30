@@ -69,16 +69,13 @@ test("Dashboard corta contatos e margem dos papéis sem permissão", async ({ pa
 
   await entrarComo(page, tokens().procurement);
   await page.goto("/", { waitUntil: "networkidle" });
-  let indicadores = page.getByLabel("Indicadores da base");
-  await expect(indicadores.getByText("Contatos", { exact: true })).toBeVisible();
-  await expect(indicadores.getByText(/^Margem:/)).toHaveCount(0);
-  await expect(indicadores.getByRole("link", { name: "Importar base do Radar" })).toHaveCount(0);
-  await expect(indicadores.getByRole("link", { name: "Backup dos dados" })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/workspace/);
+  await expect(page.getByLabel("Indicadores da base")).toHaveCount(0);
 
   for (const papel of ["processos", "estagiaria"] as const) {
     await entrarComo(page, tokens()[papel]);
     await page.goto("/", { waitUntil: "networkidle" });
-    indicadores = page.getByLabel("Indicadores da base");
+    const indicadores = page.getByLabel("Indicadores da base");
     await expect(indicadores.getByText("Contas ativas", { exact: true })).toBeVisible();
     await expect(indicadores.getByText("Contatos", { exact: true })).toHaveCount(0);
     await expect(indicadores.getByText(/^Margem:/)).toHaveCount(0);
@@ -119,20 +116,16 @@ for (const largura of [1280, 390]) {
   });
 }
 
-test("Cards do Dashboard respeitam procurement e estagiária", async ({ page }) => {
+test("Cards do Dashboard respeitam estagiária e procurement nem entra", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
 
   await entrarComo(page, tokens().procurement);
-  await page.goto("/", { waitUntil: "networkidle" });
-  let indicadores = page.getByLabel("Indicadores da base");
-  await expect(indicadores.getByRole("link", { name: /^Contatos/ })).toHaveAttribute("href", "/radar");
-  await expect(indicadores.getByText(/^Margem:/)).toHaveCount(0);
-  await indicadores.getByRole("link", { name: /^Contatos/ }).click();
-  await expect(page).toHaveURL(/\/radar$/);
+  await page.goto("/radar", { waitUntil: "networkidle" });
+  await expect(page).toHaveURL(/\/workspace/);
 
   await entrarComo(page, tokens().estagiaria);
   await page.goto("/", { waitUntil: "networkidle" });
-  indicadores = page.getByLabel("Indicadores da base");
+  const indicadores = page.getByLabel("Indicadores da base");
   await expect(indicadores.getByRole("link", { name: /^Contatos/ })).toHaveCount(0);
   await expect(indicadores.getByText(/^Margem:/)).toHaveCount(0);
   await indicadores.getByRole("link", { name: /^Contas ativas/ }).click();

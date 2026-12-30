@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { CHANNELS } from "../domain/workspace";
+import { CANAIS_PROCUREMENT, CHANNELS } from "../domain/workspace";
 
 export interface PermissoesCasca {
   gerenciarPessoas?: boolean;
@@ -64,16 +64,23 @@ function LinkMenu({
 function NavConteudo({
   nome,
   papel,
+  papelCodigo,
   permissoes,
 }: {
   nome?: string;
   papel?: string;
+  papelCodigo?: string;
   permissoes?: PermissoesCasca;
 }) {
   const pathname = usePathname();
   const search = useSearchParams();
   const canal = search.get("canal");
-  const canalAtual = canal && (CHANNELS as readonly string[]).includes(canal) ? canal : CHANNELS[0];
+  const restrito = papelCodigo === "procurement";
+  const canais = restrito ? CANAIS_PROCUREMENT : CHANNELS;
+  const canalAtual = canal && (canais as readonly string[]).includes(canal) ? canal : canais[0];
+  const itens = restrito
+    ? ITENS.filter((item) => item.href === "/workspace" || item.href === "/conhecimento")
+    : ITENS;
   const [maisAberto, setMaisAberto] = useState(false);
   const [ultimoPathname, setUltimoPathname] = useState(pathname);
   if (pathname !== ultimoPathname) {
@@ -103,7 +110,12 @@ function NavConteudo({
         if (evento.key === "Escape") fecharMais();
       }}
     >
-      <Link href="/" className="marca" aria-label="Virtusolis AI Hub, Dashboard" onClick={fecharMais}>
+      <Link
+        href={restrito ? `/workspace?canal=${encodeURIComponent(canais[0])}` : "/"}
+        className="marca"
+        aria-label={restrito ? "Virtusolis AI Hub, Workspace" : "Virtusolis AI Hub, Dashboard"}
+        onClick={fecharMais}
+      >
         <span className="marca-simbolo" aria-hidden="true">V</span>
         <span>
           <strong>Virtusolis</strong>
@@ -111,7 +123,7 @@ function NavConteudo({
         </span>
       </Link>
 
-      {ITENS.filter((item) => item.href !== "/cacador" || permissoes?.cacador === "comandar" || permissoes?.cacador === "ver").map((item) => (
+      {itens.filter((item) => item.href !== "/cacador" || permissoes?.cacador === "comandar" || permissoes?.cacador === "ver").map((item) => (
         <div key={item.href} className="nav-grupo">
           <LinkMenu
             item={item}
@@ -120,7 +132,7 @@ function NavConteudo({
           />
           {item.href === "/workspace" && (
             <div className="nav-canais" role="group" aria-label="Canais do Workspace">
-              {CHANNELS.map((canal) => (
+              {canais.map((canal) => (
                 <Link
                   key={canal}
                   href={`/workspace?canal=${encodeURIComponent(canal)}`}
@@ -136,28 +148,28 @@ function NavConteudo({
         </div>
       ))}
 
-      {permissoes?.gestao90 && (
+      {!restrito && permissoes?.gestao90 && (
         <LinkMenu
           item={{ href: "/gestao-90-dias", rotulo: "Gestão 90 dias", icone: "◎" }}
           ativo={pathname === "/gestao-90-dias"}
           aoNavegar={fecharMais}
         />
       )}
-      {permissoes?.gerenciarPessoas && (
+      {!restrito && permissoes?.gerenciarPessoas && (
         <LinkMenu
           item={{ href: "/pessoas", rotulo: "Pessoas", nomeAcessivel: "Pessoas e papéis", icone: "♟" }}
           ativo={pathname === "/pessoas"}
           aoNavegar={fecharMais}
         />
       )}
-      {permissoes?.importarBase && (
+      {!restrito && permissoes?.importarBase && (
         <LinkMenu
           item={{ href: "/radar#importar-base", rotulo: "Importar base", icone: "⇪" }}
           ativo={false}
           aoNavegar={fecharMais}
         />
       )}
-      {permissoes?.backup && (
+      {!restrito && permissoes?.backup && (
         <LinkMenu
           item={{ href: "/backup", rotulo: "Backup", icone: "▣" }}
           ativo={pathname === "/backup"}
@@ -195,6 +207,7 @@ function NavConteudo({
 export function Nav(props: {
   nome?: string;
   papel?: string;
+  papelCodigo?: string;
   permissoes?: PermissoesCasca;
 }) {
   return (

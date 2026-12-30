@@ -207,11 +207,16 @@ describe("leitura do Dashboard por papel", () => {
   it("corta contatos e margem no servidor conforme o papel", async () => {
     for (const papel of PAPEIS) {
       const resposta = await pedir("/api/dashboard", `${papel}@exemplo.test`);
+      if (papel === "procurement") {
+        expect(resposta.status).toBe(403);
+        expect(JSON.stringify(resposta.corpo)).not.toContain("contato demo");
+        continue;
+      }
       expect(resposta.status).toBe(200);
       const serializado = JSON.stringify(resposta.corpo).toLowerCase();
       const dashboard = resposta.corpo.dashboard as Record<string, never>;
       const kpis = resposta.corpo.kpis as Record<string, never>;
-      if (["administrador", "diretora", "comercial", "procurement"].includes(papel)) {
+      if (["administrador", "diretora", "comercial"].includes(papel)) {
         expect(dashboard.contatos).toMatchObject({ total: 1 });
         expect(kpis.contacts).toBe(1);
       } else {
@@ -221,7 +226,7 @@ describe("leitura do Dashboard por papel", () => {
         expect(kpis).not.toHaveProperty("orphanContacts");
         expect(serializado).not.toContain("contato demo");
       }
-      if (["procurement", "processos", "estagiaria"].includes(papel)) {
+      if (["processos", "estagiaria"].includes(papel)) {
         expect(serializado).not.toContain("margem");
         expect(dashboard).not.toHaveProperty("margem");
       }

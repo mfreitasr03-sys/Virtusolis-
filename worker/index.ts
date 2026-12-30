@@ -26,7 +26,7 @@ import {
 } from "../src/domain/rules";
 import { PIPELINE_STAGES } from "../src/domain/types";
 import { UNCONFIRMED_ACCOUNT } from "../src/domain/pipelineLink";
-import { CHANNELS, montarCardWorkspace } from "../src/domain/workspace";
+import { CANAIS_PROCUREMENT, CHANNELS, montarCardWorkspace } from "../src/domain/workspace";
 import { hasMarginLeak } from "../src/domain/translator";
 import { dashboardKpis } from "../src/domain/kpis";
 import { accountCardFields } from "../src/domain/radarCard";
@@ -114,10 +114,16 @@ const PERMISSOES: Record<
   administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true, cacador: "comandar" },
   diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true, cacador: "comandar" },
   comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "comandar" },
-  procurement: { verMargem: false, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "ver" },
+  procurement: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum" },
   processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum" },
   estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum" },
 };
+
+/** Procurement é negado por padrão: só os canais de Compras do Workspace. */
+function canalPermitido(ator: Pessoa, canal: string): boolean {
+  return ator.papel !== "procurement" ||
+    (CANAIS_PROCUREMENT as readonly string[]).includes(canal);
+}
 
 interface Pessoa {
   id: string;
@@ -1420,6 +1426,9 @@ async function listarWorkspace(request: Request, env: Env, ator: Pessoa): Promis
   if (!(CHANNELS as readonly string[]).includes(canal)) {
     return erro("Canal inválido.", 400);
   }
+  if (!canalPermitido(ator, canal)) {
+    return erro("Seu papel não acessa este canal.", 403);
+  }
   const antesBruto = url.searchParams.get("antes");
   const antes = antesBruto === null ? null : Number(antesBruto);
   if (antes !== null && (!Number.isInteger(antes) || antes < 1)) {
@@ -1532,6 +1541,12 @@ async function criarWorkspace(request: Request, env: Env, ator: Pessoa): Promise
   if (!(CHANNELS as readonly string[]).includes(corpo.canal as string)) {
     return erro("Canal inválido. Nada foi enviado.", 400);
   }
+  if (!canalPermitido(ator, corpo.canal as string)) {
+    return erro("Seu papel não acessa este canal. Nada foi enviado.", 403);
+  }
+  if (ator.papel === "procurement" && tipo !== "mensagem") {
+    return erro("Seu papel envia só mensagem no Workspace. Nada foi enviado.", 403);
+  }
 
   let canal = corpo.canal as string;
   let origem: string | null = null;
@@ -1627,6 +1642,9 @@ async function criarWorkspace(request: Request, env: Env, ator: Pessoa): Promise
     .bind(chave)
     .first<LinhaWorkspace>();
   if (!linha) return erroDoBanco(new Error("item não encontrado após gravar"));
+  if (!canalPermitido(ator, linha.canal)) {
+    return erro("Seu papel não acessa este canal. Nada foi enviado.", 403);
+  }
   if (linha.criado_por !== ator.id) {
     return erro("Este envio já foi usado por outra pessoa. Recarregue a tela e tente de novo.", 409);
   }
@@ -1665,6 +1683,9 @@ async function apagarWorkspace(
   }
   const atual = await buscarWorkspace(env, id);
   if (!atual) return erro("Item não encontrado.", 404);
+  if (!canalPermitido(ator, atual.canal)) {
+    return erro("Seu papel não acessa este canal.", 403);
+  }
   if (atual.apagado_em) return respostaWorkspaceApagado(atual, ator);
   if (permissoes.apagar === "proprio" && !(await ehProprio(env, ator, atual.criado_por))) {
     return erro("Você só apaga o que criou.", 403);
@@ -1753,6 +1774,9 @@ async function atenderWorkspace(
     if (request.method === "GET") {
       const linha = await buscarWorkspace(env, id);
       if (!linha) return erro("Item não encontrado.", 404);
+      if (!canalPermitido(ator, linha.canal)) {
+        return erro("Seu papel não acessa este canal.", 403);
+      }
       if (linha.apagado_em && !PERMISSOES[ator.papel].restaurar) {
         return respostaWorkspaceApagado(linha, ator);
       }
@@ -4690,6 +4714,15 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
   if (resultado.estado === "sem-identidade") return erro(AVISOS["sem-identidade"], 401);
   if (resultado.estado !== "ok") return erro(AVISOS[resultado.estado], 403);
   const ator = resultado.pessoa;
+
+  // Procurement é negado por padrão: só Cotações e Workspace (canais
+  // conferidos dentro do Workspace). Rota nova nasce negada para ele.
+  if (ator.papel === "procurement") {
+    const permitido =
+      /^\/api\/cotacoes(\/.*)?$/.test(url.pathname) ||
+      /^\/api\/workspace(\/.*)?$/.test(url.pathname);
+    if (!permitido) return erro("Seu papel não acessa esta área.", 403);
+  }
 
   if (url.pathname === "/api/pessoas") {
     if (!PERMISSOES[ator.papel].gerenciarPessoas) {

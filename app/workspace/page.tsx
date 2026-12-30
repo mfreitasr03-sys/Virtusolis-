@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CHANNELS } from "../../src/domain/workspace";
+import { CANAIS_PROCUREMENT, CHANNELS } from "../../src/domain/workspace";
 import { AvisoLista } from "../../src/components/AvisoLista";
 import {
   AVISO_API_FORA,
@@ -37,9 +37,27 @@ const ordenarApagados = (itens: WorkspaceBanco[]) =>
 function WorkspaceConteudo() {
   const router = useRouter();
   const search = useSearchParams();
+  const [papel, setPapel] = useState<string | null>(null);
+  useEffect(() => {
+    const controle = new AbortController();
+    const prazo = setTimeout(() => controle.abort(), 5000);
+    fetch("/api/eu", { cache: "no-store", signal: controle.signal })
+      .then(async (resposta) => {
+        if (!resposta.ok) throw new Error("api");
+        const eu = (await resposta.json()) as { pessoa?: { papel?: string } };
+        setPapel(eu.pessoa?.papel ?? "");
+      })
+      .catch(() => setPapel(""))
+      .finally(() => clearTimeout(prazo));
+    return () => {
+      clearTimeout(prazo);
+      controle.abort();
+    };
+  }, []);
+  const canais = papel !== null && papel !== "procurement" && papel !== "" ? CHANNELS : CANAIS_PROCUREMENT;
   const canalInformado = search.get("canal") ?? "";
-  const canalValido = (CHANNELS as readonly string[]).includes(canalInformado);
-  const channel = canalValido ? canalInformado : CHANNELS[0];
+  const canalValido = (canais as readonly string[]).includes(canalInformado);
+  const channel = canalValido ? canalInformado : canais[0];
   const setChannel = (canal: string) =>
     router.push(`/workspace?canal=${encodeURIComponent(canal)}`, { scroll: false });
   const [rascunhos, setRascunhos] = useState<Record<string, string>>({});
@@ -186,6 +204,7 @@ function WorkspaceConteudo() {
   );
 
   useEffect(() => {
+    if (papel === null) return;
     canalRef.current = channel;
     void carregar(channel, true);
     const aoVoltar = () => {
@@ -199,7 +218,7 @@ function WorkspaceConteudo() {
       document.removeEventListener("visibilitychange", aoVoltar);
       window.removeEventListener("focus", aoVoltar);
     };
-  }, [channel, carregar]);
+  }, [channel, carregar, papel]);
 
   async function carregarAntigas() {
     const cursor = pagina?.proximoCursor;
@@ -448,13 +467,13 @@ function WorkspaceConteudo() {
       </header>
 
       {canalInformado && !canalValido && (
-        <p className="warn">Canal informado não existe; mostrando {CHANNELS[0]}.</p>
+        <p className="warn">Canal informado não existe ou não é do seu papel; mostrando {canais[0]}.</p>
       )}
       <div className="workspace-layout">
       <aside className="card workspace-channels" aria-label="Canais e regra do Workspace">
         <h2>Canais</h2>
       <div className="canais-tabs" role="group" aria-label="Canais">
-        {CHANNELS.map((c) => (
+        {canais.map((c) => (
           <button
             key={c}
             type="button"

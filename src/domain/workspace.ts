@@ -11,6 +11,9 @@ export const CHANNELS = [
   "#bd-operadoras",
 ] as const;
 
+/** Canais que o procurement pode ler e usar; o resto é negado no servidor. */
+export const CANAIS_PROCUREMENT = ["#cotacoes-rfq", "#comex-importacao"] as const;
+
 type CanalWorkspace = (typeof CHANNELS)[number];
 
 export interface DicaTela {

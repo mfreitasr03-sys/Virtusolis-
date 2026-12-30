@@ -347,7 +347,7 @@ describe("identidade, papéis e banco", () => {
     const esperado: Record<string, Record<string, unknown>> = {
       diretora: { verMargem: true, verContatos: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false },
       comercial: { verMargem: true, verContatos: true, apagar: "proprio", gerenciarPessoas: false },
-      procurement: { verMargem: false, verContatos: true, apagar: "proprio" },
+      procurement: { verMargem: false, verContatos: false, apagar: "proprio", cacador: "nenhum" },
       processos: { verMargem: false, verContatos: false, apagar: "proprio" },
       estagiaria: { verMargem: false, verContatos: false, apagar: "nada" },
     };
