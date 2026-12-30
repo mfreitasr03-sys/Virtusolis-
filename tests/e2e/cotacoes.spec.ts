@@ -70,6 +70,7 @@ test("cotações no celular 390 sem transbordar; processos sem acesso", async ({
   await entrarComo(page, tokens().procurement);
   await page.goto("/cotacoes", { waitUntil: "networkidle" });
   await expect(page.getByRole("heading", { name: "Cotações", exact: true })).toBeVisible();
+  await expect(page.getByText(/fora do backup/)).toHaveCount(0);
   const overflow = await page.evaluate(
     () => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth,
   );

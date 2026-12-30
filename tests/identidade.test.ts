@@ -54,7 +54,7 @@ function bancoLocal(comMigration = true) {
   if (comMigration) {
     for (const migration of [
       "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace",
-      "0004_backup", "0005_radar", "0006_vinculos_autor", "0011_cotacoes",
+      "0004_backup", "0005_radar", "0006_vinculos_autor", "0011_cotacoes", "0012_cotacoes_mutacao",
     ]) {
       banco.exec(readFileSync(`migrations/${migration}.sql`, "utf8"));
     }

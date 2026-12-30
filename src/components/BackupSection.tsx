@@ -22,6 +22,8 @@ const ROTULO_TIPO: Record<TipoBackup, string> = {
   autores: "Autores (id e nome)",
   vinculos: "Vínculos de autor restaurado",
   gestao90: "Gestão 90 dias",
+  cotacoes: "Cotações",
+  cotacoesHistorico: "Histórico de cotações",
 };
 
 function baixarJson(conteudo: string, nome: string) {
@@ -206,8 +208,9 @@ export default function BackupSection() {
         <article className="card">
           <h3>Backup compartilhado (administrador)</h3>
           <p>
-            Exporta RFQs com texto completo, Pipeline, Workspace, Gestão 90 dias e os
-            vínculos de autor restaurado do banco, incluindo apagados,
+            Exporta RFQs com texto completo, Pipeline, Workspace, Gestão 90 dias,
+            Cotações com o histórico delas e os vínculos de autor restaurado
+            do banco, incluindo apagados,
             autoria, datas e versões. Não leva e-mails,
             papéis nem a lista de pessoas: só id e nome de quem aparece como
             autor, editor ou quem apagou. A base de contas e contatos do

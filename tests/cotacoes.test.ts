@@ -30,6 +30,7 @@ function bancoLocal() {
     banco.exec(readFileSync(`migrations/${arquivo}`, "utf8"));
   }
   return {
+    banco,
     prepare(sql: string) {
       const comando = banco.prepare(sql);
       let valores: unknown[] = [];
@@ -45,16 +46,26 @@ function bancoLocal() {
           return { results: comando.all(...(valores as never[])) as T[] };
         },
         async run() {
+          return stmt.executar();
+        },
+        executar() {
           const resultado = comando.run(...(valores as never[]));
           return { meta: { changes: Number(resultado.changes) } };
         },
       };
       return stmt;
     },
-    async batch(statements: { run(): Promise<unknown> }[]) {
-      const resultados = [];
-      for (const stmt of statements) resultados.push(await stmt.run());
-      return resultados;
+    // Como o batch do D1: transação, tudo ou nada.
+    async batch(statements: { executar(): { meta: { changes: number } } }[]) {
+      banco.exec("BEGIN");
+      try {
+        const resultados = statements.map((stmt) => stmt.executar());
+        banco.exec("COMMIT");
+        return resultados;
+      } catch (problema) {
+        banco.exec("ROLLBACK");
+        throw problema;
+      }
     },
   };
 }
@@ -91,7 +102,10 @@ describe("cotações", () => {
     }
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   function token(email: string): string {
     const agora = Math.floor(Date.now() / 1000);
@@ -323,12 +337,24 @@ describe("cotações", () => {
     cotacao = itemDe(resposta.corpo);
     expect(cotacao).toMatchObject({ status: "cotada", moeda: "USD", custo: 1250.5 });
 
-    // Cotada é fechada: não cancela nem volta.
+    // Cotada é fechada: não cancela, não volta e não edita campo nenhum.
     expect(
       (await mudar(cotacao.id, cotacao.versao, { status: "cancelada", motivo: "x" }, "comercial")).status,
     ).toBe(422);
     expect(
       (await mudar(cotacao.id, cotacao.versao, { status: "em-cotacao" }, "procurement")).status,
+    ).toBe(422);
+    expect(
+      (await mudar(cotacao.id, cotacao.versao, { status: "solicitada" }, "comercial")).status,
+    ).toBe(422);
+    expect(
+      (await mudar(cotacao.id, cotacao.versao, { titulo: "Outro título" }, "comercial")).status,
+    ).toBe(422);
+    expect(
+      (await mudar(cotacao.id, cotacao.versao, { fabricante: "Outro" }, "procurement")).status,
+    ).toBe(422);
+    expect(
+      (await mudar(cotacao.id, cotacao.versao, { custo: 999 }, "procurement")).status,
     ).toBe(422);
 
     const detalhe = await pedir(`/api/cotacoes/${cotacao.id}`, { token: como("procurement") });
@@ -529,4 +555,287 @@ describe("cotações", () => {
     });
     expect(semOrigem.status).toBe(400);
   });
+
+  // Falha forçada no histórico: a mudança inteira volta atrás, porque
+  // cotação e histórico gravam no mesmo batch (transação do D1).
+  function bancoTeste(): DatabaseSync {
+    return (env.DB as { banco: DatabaseSync }).banco;
+  }
+  function falharHistorico() {
+    bancoTeste().exec(
+      `CREATE TRIGGER falhar_historico_teste
+       BEFORE INSERT ON cotacoes_historico
+       BEGIN SELECT RAISE(ABORT, 'falha forçada no histórico'); END`,
+    );
+  }
+  function pararFalhaHistorico() {
+    bancoTeste().exec("DROP TRIGGER falhar_historico_teste");
+  }
+  function contar(tabela: string): number {
+    return (bancoTeste()
+      .prepare(`SELECT COUNT(*) AS total FROM ${tabela}`)
+      .get() as { total: number }).total;
+  }
+  async function acoesHistorico(id: string): Promise<string[]> {
+    const detalhe = await pedir(`/api/cotacoes/${id}`, { token: admin() });
+    return (detalhe.corpo as unknown as { historico: { acao: string }[] })
+      .historico.map((h) => h.acao);
+  }
+
+  function pessoaId(email: string): string {
+    return (bancoTeste()
+      .prepare("SELECT id FROM pessoas WHERE email = ?")
+      .get(email) as { id: string }).id;
+  }
+  // Congela o relógio para a mudança vencedora e a perdedora caírem no
+  // mesmo milissegundo, como numa corrida de verdade.
+  function congelarAgora(): string {
+    const agora = new Date();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(agora);
+    return agora.toISOString();
+  }
+  // Simula outra mudança gravando entre a leitura e o UPDATE desta
+  // requisição: o efeito roda quando o UPDATE é preparado, antes de
+  // executar. Devolve a função que desfaz a simulação.
+  function simularVencedor(efeito: () => void): () => void {
+    const db = env.DB as { prepare: (sql: string) => unknown };
+    const original = db.prepare.bind(db);
+    let disparou = false;
+    db.prepare = (sql: string) => {
+      if (!disparou && sql.includes("UPDATE cotacoes")) {
+        disparou = true;
+        efeito();
+      }
+      return original(sql);
+    };
+    return () => {
+      db.prepare = original;
+    };
+  }
+
+  it("criar é atômico: falha no histórico não grava a cotação nem consome a chave", async () => {
+    const opp = await criarOportunidade();
+    const corpo = {
+      chaveEnvio: randomUUID(), origemTipo: "oportunidade", origemId: opp.id,
+    };
+    falharHistorico();
+    const falhou = await pedir("/api/cotacoes", {
+      metodo: "POST", token: como("comercial"), corpo,
+    });
+    expect(falhou.status).toBe(500);
+    expect(contar("cotacoes")).toBe(0);
+    expect(contar("cotacoes_historico")).toBe(0);
+    pararFalhaHistorico();
+    const repetida = await pedir("/api/cotacoes", {
+      metodo: "POST", token: como("comercial"), corpo,
+    });
+    expect(repetida.status).toBe(201);
+    expect(await acoesHistorico(itemDe(repetida.corpo).id)).toEqual(["criada"]);
+    // Envio repetido com a mesma chave não gera segundo histórico.
+    const deNovo = await pedir("/api/cotacoes", {
+      metodo: "POST", token: como("comercial"), corpo,
+    });
+    expect(deNovo.status).toBe(200);
+    expect(contar("cotacoes_historico")).toBe(1);
+  });
+
+  it("editar é atômico: falha no histórico mantém status, versão e histórico", async () => {
+    const opp = await criarOportunidade();
+    const cotacao = await criarCotacao(opp.id);
+    falharHistorico();
+    const falhou = await mudar(cotacao.id, 1, { status: "solicitada" }, "comercial");
+    expect(falhou.status).toBe(500);
+    pararFalhaHistorico();
+    const detalhe = await pedir(`/api/cotacoes/${cotacao.id}`, { token: admin() });
+    expect(itemDe(detalhe.corpo)).toMatchObject({ status: "nova", versao: 1 });
+    expect(await acoesHistorico(cotacao.id)).toEqual(["criada"]);
+    const ok = await mudar(cotacao.id, 1, { status: "solicitada" }, "comercial");
+    expect(ok.status).toBe(200);
+    expect(await acoesHistorico(cotacao.id)).toEqual([
+      "criada", "status:nova->solicitada",
+    ]);
+    // Conflito de versão não grava histórico.
+    const conflito = await mudar(
+      cotacao.id, 1, { quantidade: "20 unidades" }, "comercial",
+    );
+    expect(conflito.status).toBe(409);
+    expect(contar("cotacoes_historico")).toBe(2);
+  });
+
+  it("apagar é atômico: falha no histórico mantém a cotação visível", async () => {
+    const opp = await criarOportunidade();
+    const cotacao = await criarCotacao(opp.id);
+    falharHistorico();
+    const falhou = await pedir(`/api/cotacoes/${cotacao.id}`, {
+      metodo: "DELETE", token: como("comercial"), corpo: { versao: 1 },
+    });
+    expect(falhou.status).toBe(500);
+    pararFalhaHistorico();
+    const detalhe = await pedir(`/api/cotacoes/${cotacao.id}`, { token: admin() });
+    expect(itemDe(detalhe.corpo)).toMatchObject({ versao: 1, apagadoEm: null });
+    expect(await acoesHistorico(cotacao.id)).toEqual(["criada"]);
+    // Apagar com versão errada também não grava histórico.
+    const conflito = await pedir(`/api/cotacoes/${cotacao.id}`, {
+      metodo: "DELETE", token: como("comercial"), corpo: { versao: 99 },
+    });
+    expect(conflito.status).toBe(409);
+    expect(contar("cotacoes_historico")).toBe(1);
+    const ok = await pedir(`/api/cotacoes/${cotacao.id}`, {
+      metodo: "DELETE", token: como("comercial"), corpo: { versao: 1 },
+    });
+    expect(ok.status).toBe(200);
+    expect(await acoesHistorico(cotacao.id)).toEqual(["criada", "apagada"]);
+  });
+
+  it("recuperar apagada é atômico: falha no histórico mantém apagada", async () => {
+    const opp = await criarOportunidade();
+    const cotacao = await criarCotacao(opp.id);
+    // Recuperar quem não está apagada não grava histórico.
+    const naoApagada = await pedir(`/api/cotacoes/${cotacao.id}/restaurar`, {
+      metodo: "POST", token: como("diretora"), corpo: {},
+    });
+    expect(naoApagada.status).toBe(409);
+    expect(contar("cotacoes_historico")).toBe(1);
+    expect((await pedir(`/api/cotacoes/${cotacao.id}`, {
+      metodo: "DELETE", token: como("comercial"), corpo: { versao: 1 },
+    })).status).toBe(200);
+    falharHistorico();
+    const falhou = await pedir(`/api/cotacoes/${cotacao.id}/restaurar`, {
+      metodo: "POST", token: como("diretora"), corpo: {},
+    });
+    expect(falhou.status).toBe(500);
+    pararFalhaHistorico();
+    const linha = bancoTeste()
+      .prepare("SELECT apagado_em, versao FROM cotacoes WHERE id = ?")
+      .get(cotacao.id) as { apagado_em: string | null; versao: number };
+    expect(linha.apagado_em).toBeTruthy();
+    expect(linha.versao).toBe(2);
+    expect(await acoesHistorico(cotacao.id)).toEqual(["criada", "apagada"]);
+    const ok = await pedir(`/api/cotacoes/${cotacao.id}/restaurar`, {
+      metodo: "POST", token: como("diretora"), corpo: {},
+    });
+    expect(ok.status).toBe(200);
+    expect(await acoesHistorico(cotacao.id)).toEqual([
+      "criada", "apagada", "restaurada",
+    ]);
+  });
+
+  // Corrida do mesmo ator no mesmo milissegundo: a mudança que perde o
+  // conflito recebe 409 e não pode gravar um segundo histórico casando
+  // com a versão/data/autor/status que a vencedora acabou de gravar.
+  it("conflito do mesmo ator no mesmo milissegundo não duplica histórico ao editar, apagar e restaurar", async () => {
+    const opp = await criarOportunidade();
+    const comercialId = pessoaId("comercial@exemplo.test");
+    const diretoraId = pessoaId("diretora@exemplo.test");
+
+    // Editar: vencedora já levou a nova para solicitada na versão 2.
+    const editada = await criarCotacao(opp.id);
+    let agora = congelarAgora();
+    let desfazer = simularVencedor(() => {
+      bancoTeste()
+        .prepare(
+          "UPDATE cotacoes SET status = 'solicitada', versao = 2, " +
+            "atualizado_por = ?, atualizado_em = ? WHERE id = ?",
+        )
+        .run(comercialId, agora, editada.id);
+    });
+    let resposta;
+    try {
+      resposta = await mudar(editada.id, 1, { status: "solicitada" }, "comercial");
+    } finally {
+      desfazer();
+      vi.useRealTimers();
+    }
+    expect(resposta.status).toBe(409);
+    expect(await acoesHistorico(editada.id)).toEqual(["criada"]);
+
+    // Apagar: vencedora já apagou na versão 2, mesmo ator e instante.
+    const apagada = await criarCotacao(opp.id);
+    agora = congelarAgora();
+    desfazer = simularVencedor(() => {
+      bancoTeste()
+        .prepare(
+          "UPDATE cotacoes SET apagado_por = ?, apagado_em = ?, versao = 2, " +
+            "atualizado_por = ?, atualizado_em = ? WHERE id = ?",
+        )
+        .run(comercialId, agora, comercialId, agora, apagada.id);
+    });
+    try {
+      resposta = await pedir(`/api/cotacoes/${apagada.id}`, {
+        metodo: "DELETE", token: como("comercial"), corpo: { versao: 1 },
+      });
+    } finally {
+      desfazer();
+      vi.useRealTimers();
+    }
+    expect(resposta.status).toBe(409);
+    expect(await acoesHistorico(apagada.id)).toEqual(["criada"]);
+
+    // Restaurar: vencedora já recuperou na versão 3, mesma diretora.
+    const restaurada = await criarCotacao(opp.id);
+    expect((await pedir(`/api/cotacoes/${restaurada.id}`, {
+      metodo: "DELETE", token: como("comercial"), corpo: { versao: 1 },
+    })).status).toBe(200);
+    agora = congelarAgora();
+    desfazer = simularVencedor(() => {
+      bancoTeste()
+        .prepare(
+          "UPDATE cotacoes SET apagado_por = NULL, apagado_em = NULL, " +
+            "restaurado_por = ?, restaurado_em = ?, versao = 3, " +
+            "atualizado_por = ?, atualizado_em = ? WHERE id = ?",
+        )
+        .run(diretoraId, agora, diretoraId, agora, restaurada.id);
+    });
+    try {
+      resposta = await pedir(`/api/cotacoes/${restaurada.id}/restaurar`, {
+        metodo: "POST", token: como("diretora"), corpo: {},
+      });
+    } finally {
+      desfazer();
+      vi.useRealTimers();
+    }
+    expect(resposta.status).toBe(409);
+    expect(await acoesHistorico(restaurada.id)).toEqual(["criada", "apagada"]);
+  });
+
+  // Entre a leitura e o UPDATE, a cotação foi recuperada, editada e
+  // apagada de novo: está apagada, mas em outra versão e outro status.
+  // Restaurar por cima disso apagaria esse ciclo sem histórico.
+  it("restaurar não pega cotação apagada de novo em outra versão: 409 sem histórico", async () => {
+    const opp = await criarOportunidade();
+    const cotacao = await criarCotacao(opp.id);
+    expect((await pedir(`/api/cotacoes/${cotacao.id}`, {
+      metodo: "DELETE", token: como("comercial"), corpo: { versao: 1 },
+    })).status).toBe(200);
+    const comercialId = pessoaId("comercial@exemplo.test");
+    const agora = congelarAgora();
+    const desfazer = simularVencedor(() => {
+      bancoTeste()
+        .prepare(
+          "UPDATE cotacoes SET status = 'solicitada', versao = 5, " +
+            "apagado_por = ?, apagado_em = ?, atualizado_por = ?, " +
+            "atualizado_em = ? WHERE id = ?",
+        )
+        .run(comercialId, agora, comercialId, agora, cotacao.id);
+    });
+    let resposta;
+    try {
+      resposta = await pedir(`/api/cotacoes/${cotacao.id}/restaurar`, {
+        metodo: "POST", token: como("diretora"), corpo: {},
+      });
+    } finally {
+      desfazer();
+      vi.useRealTimers();
+    }
+    expect(resposta.status).toBe(409);
+    expect(JSON.stringify(resposta.corpo)).toContain("conflito");
+    const linha = bancoTeste()
+      .prepare("SELECT status, versao, apagado_em FROM cotacoes WHERE id = ?")
+      .get(cotacao.id) as { status: string; versao: number; apagado_em: string | null };
+    expect(linha).toMatchObject({ status: "solicitada", versao: 5 });
+    expect(linha.apagado_em).toBeTruthy();
+    expect(await acoesHistorico(cotacao.id)).toEqual(["criada", "apagada"]);
+  });
+
 });
