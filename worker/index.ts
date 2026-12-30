@@ -1485,9 +1485,13 @@ function ehLadoCompras(ator: Pessoa): boolean {
 
 /**
  * Histórico como statement do mesmo batch da mudança: tudo ou nada.
- * A condição só deixa gravar se a mudança pegou de verdade (criação com
- * esse id e chave, ou linha já na versão, data, autor e estado novos);
- * conflito de versão ou envio repetido não gera histórico.
+ * A condição só deixa gravar se a mudança pegou de verdade: na criação,
+ * a linha com esse id e chave; em editar/apagar/restaurar, a linha com
+ * o token único que o UPDATE daquela tentativa gravou (mutacao_id).
+ * Versão, data, autor e status não provam nada sozinhos: um conflito do
+ * mesmo ator no mesmo milissegundo casaria com a mudança vencedora e
+ * duplicaria o histórico. O SQLite/D1 não aceita UPDATE dentro de CTE,
+ * então o token faz o papel do RETURNING.
  */
 function statementHistoricoCotacao(
   env: Env,
@@ -1876,10 +1880,10 @@ async function alterarCotacao(
       };
       const faltando = [
         ...(final.custo === null ? ["custo"] : []),
-        ...(final.moeda ? [] : ["moeda"]),
-        ...(final.incoterm ? [] : ["incoterm"]),
-        ...(final.leadTime ? [] : ["lead time"]),
-        ...(final.validadeCotacao ? [] : ["validade da cotação"]),
+        ...(final.moeda.trim() ? [] : ["moeda"]),
+        ...(final.incoterm.trim() ? [] : ["incoterm"]),
+        ...(final.leadTime.trim() ? [] : ["lead time"]),
+        ...(final.validadeCotacao.trim() ? [] : ["validade da cotação"]),
       ];
       if (faltando.length > 0) {
         return erro(
@@ -1926,20 +1930,20 @@ async function alterarCotacao(
   ]
     .filter(Boolean)
     .join(" · ");
+  const mutacaoId = crypto.randomUUID();
   let resultado: D1Result;
   try {
     [resultado] = await env.DB.batch([
       env.DB.prepare(
         `UPDATE cotacoes SET ${atribuicoes.join(", ")},
-           versao = versao + 1, atualizado_por = ?, atualizado_em = ?
+           versao = versao + 1, atualizado_por = ?, atualizado_em = ?,
+           mutacao_id = ?
          WHERE id = ? AND versao = ? AND apagado_em IS NULL`,
-      ).bind(...valores, ator.id, agora, id, versao),
+      ).bind(...valores, ator.id, agora, mutacaoId, id, versao),
       statementHistoricoCotacao(
         env, id, acao, atual.status, novoStatus ?? atual.status,
         motivoHistorico, ator, agora,
-        "versao = ? AND atualizado_em = ? AND atualizado_por = ? " +
-          "AND status = ? AND apagado_em IS NULL",
-        [versao + 1, agora, ator.id, novoStatus ?? atual.status],
+        "mutacao_id = ?", [mutacaoId],
       ),
     ]);
   } catch (problema) {
@@ -1993,19 +1997,18 @@ async function apagarCotacao(
     return erro("Você só apaga o que criou.", 403);
   }
   const agora = new Date().toISOString();
+  const mutacaoId = crypto.randomUUID();
   let resultado: D1Result;
   try {
     [resultado] = await env.DB.batch([
       env.DB.prepare(
         `UPDATE cotacoes SET apagado_por = ?, apagado_em = ?, versao = versao + 1,
-           atualizado_por = ?, atualizado_em = ?
+           atualizado_por = ?, atualizado_em = ?, mutacao_id = ?
          WHERE id = ? AND versao = ? AND apagado_em IS NULL`,
-      ).bind(ator.id, agora, ator.id, agora, id, versao),
+      ).bind(ator.id, agora, ator.id, agora, mutacaoId, id, versao),
       statementHistoricoCotacao(
         env, id, "apagada", atual.status, atual.status, "", ator, agora,
-        "versao = ? AND atualizado_em = ? AND atualizado_por = ? " +
-          "AND status = ? AND apagado_em = ? AND apagado_por = ?",
-        [versao + 1, agora, ator.id, atual.status, agora, ator.id],
+        "mutacao_id = ?", [mutacaoId],
       ),
     ]);
   } catch (problema) {
@@ -2040,29 +2043,41 @@ async function restaurarCotacao(
   const atual = await buscarCotacao(env, id);
   if (!atual) return erro("Cotação não encontrada.", 404);
   const agora = new Date().toISOString();
+  const mutacaoId = crypto.randomUUID();
   let resultado: D1Result;
   try {
     [resultado] = await env.DB.batch([
       env.DB.prepare(
         `UPDATE cotacoes SET apagado_por = NULL, apagado_em = NULL,
            restaurado_por = ?, restaurado_em = ?, versao = versao + 1,
-           atualizado_por = ?, atualizado_em = ?
-         WHERE id = ? AND apagado_em IS NOT NULL`,
-      ).bind(ator.id, agora, ator.id, agora, id),
+           atualizado_por = ?, atualizado_em = ?, mutacao_id = ?
+         WHERE id = ? AND versao = ? AND apagado_em IS NOT NULL`,
+      ).bind(ator.id, agora, ator.id, agora, mutacaoId, id, atual.versao),
       statementHistoricoCotacao(
         env, id, "restaurada", atual.status, atual.status, "", ator, agora,
-        "versao = ? AND atualizado_em = ? AND atualizado_por = ? " +
-          "AND status = ? AND apagado_em IS NULL " +
-          "AND restaurado_em = ? AND restaurado_por = ?",
-        [atual.versao + 1, agora, ator.id, atual.status, agora, ator.id],
+        "mutacao_id = ?", [mutacaoId],
       ),
     ]);
   } catch (problema) {
     return erroDoBanco(problema);
   }
-  if (resultado.meta.changes === 0) return erro("Esta cotação não está apagada.", 409);
   const linha = await buscarCotacao(env, id);
   if (!linha) return erro("Cotação não encontrada.", 404);
+  if (resultado.meta.changes === 0) {
+    // Apagada em outra versão: foi recuperada, mexida e apagada de novo
+    // depois da leitura. Restaurar por cima apagaria esse ciclo.
+    if (linha.apagado_em) {
+      return json(
+        {
+          erro: `Outra pessoa alterou esta cotação (${linha.atualizado_nome ?? "equipe"}). Confira a versão atual antes de recuperar.`,
+          conflito: true,
+          atual: cotacaoPublica(linha),
+        },
+        409,
+      );
+    }
+    return erro("Esta cotação não está apagada.", 409);
+  }
   return json({ item: cotacaoPublica(linha) });
 }
 
@@ -2989,18 +3004,30 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
   if (tipo === "cotacoesHistorico") {
     const statusHistorico = (valor: unknown) =>
       valor === null || (STATUS_COTACAO as readonly string[]).includes(valor as string);
-    // Ações que o sistema grava; outra coisa no arquivo é formato inválido.
+    // Ações que o sistema grava; outra coisa no arquivo é formato
+    // inválido. Ação e de/para precisam contar a mesma história:
+    // criada nasce de nada para nova, edição/apagar/restaurar não muda
+    // o status, e status:X->Y guarda exatamente X e Y, com X diferente
+    // de Y. Se a transição em si é permitida hoje não se confere: regra
+    // de negócio pode mudar e backup antigo precisa continuar válido.
     const acao = registro.acao;
     const transicao = typeof acao === "string"
       ? acao.match(/^status:([a-z-]+)->([a-z-]+)$/)
       : null;
+    const mesmoStatus =
+      registro.deStatus !== null && registro.deStatus === registro.paraStatus;
     const acaoValida =
-      acao === "criada" || acao === "apagada" || acao === "restaurada" ||
-      acao === "edicao" || acao === "edicao-comercial" ||
-      acao === "edicao-compras" ||
+      (acao === "criada" &&
+        registro.deStatus === null && registro.paraStatus === "nova") ||
+      ((acao === "apagada" || acao === "restaurada" ||
+        acao === "edicao" || acao === "edicao-comercial" ||
+        acao === "edicao-compras") && mesmoStatus) ||
       (transicao !== null &&
         (STATUS_COTACAO as readonly string[]).includes(transicao[1]) &&
-        (STATUS_COTACAO as readonly string[]).includes(transicao[2]));
+        (STATUS_COTACAO as readonly string[]).includes(transicao[2]) &&
+        transicao[1] !== transicao[2] &&
+        registro.deStatus === transicao[1] &&
+        registro.paraStatus === transicao[2]);
     return idValido(registro.cotacaoId) && acaoValida &&
         statusHistorico(registro.deStatus) &&
         statusHistorico(registro.paraStatus) &&
@@ -3048,9 +3075,13 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
     }
     // Cotada fechada sem os dados de Compras ficaria travada e
     // inconsistente: o arquivo precisa trazer o que a transição exige.
+    // Só espaços não conta: a API apara os campos antes de conferir.
+    const preenchido = (valor: unknown) =>
+      typeof valor === "string" && valor.trim().length > 0;
     if (registro.status === "cotada" &&
-        (custo === null || !registro.moeda || !registro.incoterm ||
-         !registro.leadTime || !registro.validadeCotacao)) {
+        (custo === null || !preenchido(registro.moeda) ||
+         !preenchido(registro.incoterm) || !preenchido(registro.leadTime) ||
+         !preenchido(registro.validadeCotacao))) {
       return invalido;
     }
     return { invalido: false, regraDiferente: false };

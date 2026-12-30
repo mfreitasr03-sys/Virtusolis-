@@ -690,7 +690,13 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   cotação copia os campos). Arquivo versão 2 ou 3 trazendo cotações é
   recusado. Criar, editar, apagar e recuperar gravam cotação e
   histórico no mesmo batch do D1 (transação: tudo ou nada; conflito de
-  versão ou envio repetido não gera histórico). Fora desta etapa: PO
+  versão ou envio repetido não gera histórico). Editar, apagar e
+  recuperar gravam um token único da tentativa (`mutacao_id`,
+  `migrations/0012_cotacoes_mutacao.sql`, fora do backup) e o histórico
+  só entra se a linha estiver com esse token: conflito do mesmo ator
+  no mesmo milissegundo não duplica o registro. Recuperar também exige
+  a versão lida no UPDATE; apagada de novo em outra versão responde
+  409 sem restaurar por cima. Fora desta etapa: PO
   cliente/fábrica, importação, entrega, ERP, e-mail e anexos no
   sistema (só link externo). Handoff manual da Gestão 90 e o canal
   #cotacoes-rfq não mudam.

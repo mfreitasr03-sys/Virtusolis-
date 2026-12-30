@@ -35,7 +35,7 @@ type Corpo = Record<string, never>;
 function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
   const banco = new DatabaseSync(":memory:");
   for (const migration of [
-    "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace", "0004_backup", "0005_radar", "0006_vinculos_autor", "0009_gestao_90_dias", "0011_cotacoes",
+    "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace", "0004_backup", "0005_radar", "0006_vinculos_autor", "0009_gestao_90_dias", "0011_cotacoes", "0012_cotacoes_mutacao",
   ]) {
     banco.exec(readFileSync(`migrations/${migration}.sql`, "utf8"));
   }
@@ -1214,6 +1214,15 @@ describe("Backup compartilhado no banco", () => {
         cotacaoManual("cotacao-moeda", { moeda: "usd" }),
         cotacaoManual("cotacao-link", { linkAnexos: "javascript:alert(1)" }),
         cotacaoManual("cotacao-cotada-incompleta", { status: "cotada" }),
+        // Só espaços não é incoterm/lead time: a API apara e recusaria.
+        cotacaoManual("cotacao-cotada-incoterm-espacos", {
+          status: "cotada", custo: 10, moeda: "USD", incoterm: "   ",
+          leadTime: "45 dias", validadeCotacao: "2027-03-01",
+        }),
+        cotacaoManual("cotacao-cotada-leadtime-espacos", {
+          status: "cotada", custo: 10, moeda: "USD", incoterm: "FOB",
+          leadTime: "  ", validadeCotacao: "2027-03-01",
+        }),
         cotacaoManual("cotacao-chave", { chaveEnvio: "segredo" }),
         cotacaoManual("cotacao-titulo-longo", { titulo: "x".repeat(501) }),
         cotacaoManual("cotacao-data-numero", { dataResposta: 20270201 }),
@@ -1224,16 +1233,36 @@ describe("Backup compartilhado no banco", () => {
         historicoManual("hist-status", "cotacao-valida", { deStatus: "inventado" }),
         historicoManual("hist-data", "cotacao-valida", { feitoEm: "ontem" }),
         historicoManual("hist-orfao", "cotacao-que-nao-existe"),
+        // Ação e de/para precisam contar a mesma história.
+        historicoManual("hist-criada-incoerente", "cotacao-valida", {
+          deStatus: "nova", paraStatus: "nova",
+        }),
+        historicoManual("hist-status-invertido", "cotacao-valida", {
+          acao: "status:nova->solicitada",
+          deStatus: "solicitada", paraStatus: "nova",
+        }),
+        historicoManual("hist-status-igual", "cotacao-valida", {
+          acao: "status:nova->nova", deStatus: "nova", paraStatus: "nova",
+        }),
+        historicoManual("hist-apagada-incoerente", "cotacao-valida", {
+          acao: "apagada", deStatus: "nova", paraStatus: "solicitada",
+        }),
+        historicoManual("hist-edicao-incoerente", "cotacao-valida", {
+          acao: "edicao-compras", deStatus: null, paraStatus: "nova",
+        }),
+        historicoManual("hist-restaurada-incoerente", "cotacao-valida", {
+          acao: "restaurada", deStatus: "nova", paraStatus: null,
+        }),
       ],
       autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
     }, 4);
     const preparada = await restaurarArquivo(ambiente, arquivo);
     const cotacoes = preparada.conferencia.totais.cotacoes;
-    expect(cotacoes).toMatchObject({ total: 13, novos: 1, invalidos: 12 });
+    expect(cotacoes).toMatchObject({ total: 15, novos: 1, invalidos: 14 });
     expect(cotacoes.novos + cotacoes.iguais + cotacoes.diferentes + cotacoes.invalidos)
       .toBe(cotacoes.total);
     const historico = preparada.conferencia.totais.cotacoesHistorico;
-    expect(historico).toMatchObject({ total: 5, novos: 1, invalidos: 4 });
+    expect(historico).toMatchObject({ total: 11, novos: 1, invalidos: 10 });
     expect(historico.novos + historico.iguais + historico.diferentes + historico.invalidos)
       .toBe(historico.total);
     const confirmada = await confirmarRestauracao(
@@ -1244,6 +1273,50 @@ describe("Backup compartilhado no banco", () => {
       .prepare("SELECT COUNT(*) AS total FROM cotacoes")
       .get() as { total: number };
     expect(total.total).toBe(0);
+  });
+
+  it("cotada completa e histórico coerente de cada ação restauram", async () => {
+    const arquivo = arquivoManual({
+      cotacoes: [cotacaoManual("cotacao-cotada", {
+        status: "cotada", custo: 10, moeda: "USD", incoterm: " FOB ",
+        leadTime: " 45 dias ", validadeCotacao: "2027-03-01",
+      })],
+      cotacoesHistorico: [
+        historicoManual("hist-1", "cotacao-cotada"),
+        historicoManual("hist-2", "cotacao-cotada", {
+          acao: "edicao-comercial", deStatus: "nova", paraStatus: "nova",
+        }),
+        historicoManual("hist-3", "cotacao-cotada", {
+          acao: "status:nova->solicitada",
+          deStatus: "nova", paraStatus: "solicitada",
+        }),
+        historicoManual("hist-4", "cotacao-cotada", {
+          acao: "edicao-compras",
+          deStatus: "solicitada", paraStatus: "solicitada",
+        }),
+        historicoManual("hist-5", "cotacao-cotada", {
+          acao: "apagada", deStatus: "solicitada", paraStatus: "solicitada",
+        }),
+        historicoManual("hist-6", "cotacao-cotada", {
+          acao: "restaurada",
+          deStatus: "solicitada", paraStatus: "solicitada",
+        }),
+        historicoManual("hist-7", "cotacao-cotada", {
+          acao: "edicao", deStatus: "solicitada", paraStatus: "solicitada",
+        }),
+      ],
+      autores: [{ id: "autor-ausente", nome: "Autor Ausente" }],
+    }, 4);
+    const preparada = await restaurarArquivo(ambiente, arquivo);
+    expect(preparada.conferencia.invalidos).toBe(0);
+    expect(preparada.conferencia.totais.cotacoesHistorico)
+      .toMatchObject({ total: 7, novos: 7, invalidos: 0 });
+    expect((await confirmarRestauracao(
+      preparada.restauracaoId, false, ambiente.pedirCliente(),
+    )).ok).toBe(true);
+    expect(ambiente.banco
+      .prepare("SELECT COUNT(*) AS total FROM cotacoes_historico")
+      .get()).toMatchObject({ total: 7 });
   });
 
   it("histórico órfão bloqueia; histórico de cotação existente entra depois", async () => {
