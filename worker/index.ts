@@ -47,6 +47,9 @@ import {
   gestao90Padrao, score90, tarefaPessoalPadrao,
   validarGestao90, validarTarefaPessoal90, type Gestao90,
 } from "../src/domain/gestao90";
+import {
+  buscarPortalSimulado, chaveDedupe, motivoFiltro, validarCriterios,
+} from "../src/domain/cacador";
 
 interface D1Result {
   meta: { changes: number; rows_written?: number };
@@ -105,14 +108,15 @@ const PERMISSOES: Record<
     backup: boolean;
     importarBase: boolean;
     gestao90: boolean;
+    cacador: "comandar" | "ver" | "nenhum";
   }
 > = {
-  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true },
-  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true },
-  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false },
-  procurement: { verMargem: false, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false },
-  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false },
-  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false },
+  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true, cacador: "comandar" },
+  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true, cacador: "comandar" },
+  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "comandar" },
+  procurement: { verMargem: false, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "ver" },
+  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum" },
+  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum" },
 };
 
 interface Pessoa {
@@ -4337,6 +4341,297 @@ async function atenderGestao90(request: Request, env: Env, ator: Pessoa, resto: 
   return erro("Rota de API não encontrada.", 404);
 }
 
+// --- Caçador de RFQs agente ----------------------------------------------
+// Comando, fila, candidatos e auditoria no D1. Até o e-mail corporativo
+// só o portal simulado busca; portal real é conector desligado no
+// domínio. Senha, cookie e sessão nunca são gravados aqui. Achado é
+// candidato até aprovação humana; aprovar cria uma única RFQ.
+
+interface LinhaTarefaCacador {
+  id: string; portal: string; criterios: string; estado: string;
+  dono_id: string; resumo: string; criado_em: string; atualizado_em: string;
+}
+interface LinhaCandidato {
+  id: string; tarefa_id: string; portal: string; numero: string;
+  comprador: string; titulo: string; descricao: string; prazo: string;
+  link: string; termo: string; evidencia: string; estado: string;
+  motivo_rejeicao: string; rfq_id: string | null;
+  exclusiva_frictape: number; onshore: number;
+  criado_em: string; atualizado_em: string;
+}
+
+async function auditarCacador(
+  env: Env, ator: Pessoa, acao: string,
+  tarefaId: string | null, candidatoId: string | null, detalhe: string,
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO cacador_auditoria (id, tarefa_id, candidato_id, ator_id, acao, detalhe, criado_em)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(crypto.randomUUID(), tarefaId, candidatoId, ator.id, acao, detalhe,
+    new Date().toISOString()).run();
+}
+
+function tarefaPublica(l: LinhaTarefaCacador) {
+  return {
+    id: l.id, portal: l.portal, donoId: l.dono_id, criterios: JSON.parse(l.criterios),
+    estado: l.estado, resumo: l.resumo,
+    criadoEm: l.criado_em, atualizadoEm: l.atualizado_em,
+  };
+}
+function candidatoPublico(l: LinhaCandidato) {
+  return {
+    id: l.id, tarefaId: l.tarefa_id, portal: l.portal, numero: l.numero,
+    comprador: l.comprador, titulo: l.titulo, descricao: l.descricao,
+    prazo: l.prazo, link: l.link, termo: l.termo, evidencia: l.evidencia,
+    estado: l.estado, motivoRejeicao: l.motivo_rejeicao, rfqId: l.rfq_id,
+    criadoEm: l.criado_em,
+  };
+}
+
+async function estadoCacador(env: Env, ator: Pessoa): Promise<Response> {
+  const tarefas = await env.DB.prepare(
+    "SELECT * FROM cacador_tarefas ORDER BY criado_em DESC LIMIT 20",
+  ).bind().all<LinhaTarefaCacador>();
+  const candidatos = await env.DB.prepare(
+    "SELECT * FROM cacador_candidatos ORDER BY criado_em DESC LIMIT 100",
+  ).bind().all<LinhaCandidato>();
+  const auditoria = await env.DB.prepare(
+    `SELECT a.acao, a.detalhe, a.criado_em, p.nome AS ator_nome
+     FROM cacador_auditoria a LEFT JOIN pessoas p ON p.id = a.ator_id
+     ORDER BY a.criado_em DESC, a.rowid DESC LIMIT 30`,
+  ).bind().all<{ acao: string; detalhe: string; criado_em: string; ator_nome: string | null }>();
+  return json({
+    nivel: PERMISSOES[ator.papel].cacador, euId: ator.id,
+    tarefas: tarefas.results.map(tarefaPublica),
+    candidatos: candidatos.results.map(candidatoPublico),
+    auditoria: auditoria.results.map((a) => ({
+      acao: a.acao, detalhe: a.detalhe, atorNome: a.ator_nome, criadoEm: a.criado_em,
+    })),
+  });
+}
+
+async function atenderCacador(
+  request: Request, env: Env, ator: Pessoa, resto: string,
+): Promise<Response> {
+  const nivel = PERMISSOES[ator.papel].cacador;
+  if (nivel === "nenhum") {
+    return erro("Seu papel não acessa o Caçador de RFQs.", 403);
+  }
+  if (resto === "") {
+    if (request.method === "GET") return estadoCacador(env, ator);
+    if (request.method !== "POST") return erro("Método não permitido.", 405);
+    if (nivel !== "comandar") return erro("Seu papel só visualiza o Caçador.", 403);
+    const corpo = await lerCorpo(request);
+    if (corpo instanceof Response) return corpo;
+    const criterios = validarCriterios(corpo.criterios);
+    if (typeof criterios === "string") return erro(criterios, 422);
+    const agora = new Date().toISOString();
+    const id = crypto.randomUUID();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO cacador_tarefas (id, portal, criterios, estado, dono_id, resumo, criado_em, atualizado_em)
+         VALUES (?, ?, ?, 'aguardando_login', ?, '', ?, ?)`,
+      ).bind(id, criterios.portal, JSON.stringify(criterios), ator.id, agora, agora),
+      env.DB.prepare(
+        `INSERT INTO cacador_auditoria (id, tarefa_id, candidato_id, ator_id, acao, detalhe, criado_em)
+         VALUES (?, ?, NULL, ?, 'comando', ?, ?)`,
+      ).bind(crypto.randomUUID(), id, ator.id,
+        `Portal ${criterios.portal}, termos ${criterios.termos.join(", ")}, janela ${criterios.janelaDias} dias, limite ${criterios.limite}. Aguardando login do usuário.`, agora),
+    ]);
+    return estadoCacador(env, ator);
+  }
+
+  const tarefaMatch = resto.match(/^\/tarefas\/([^/]+)\/(confirmar-login|cancelar)$/);
+  if (tarefaMatch) {
+    if (request.method !== "POST") return erro("Método não permitido.", 405);
+    if (nivel !== "comandar") return erro("Seu papel só visualiza o Caçador.", 403);
+    const corpoTarefa = await lerCorpo(request);
+    if (corpoTarefa instanceof Response) return corpoTarefa;
+    const id = decodificarId(tarefaMatch[1]);
+    if (id === null) return erro("Endereço inválido.", 400);
+    const tarefa = await env.DB.prepare("SELECT * FROM cacador_tarefas WHERE id = ?")
+      .bind(id).first<LinhaTarefaCacador>();
+    if (!tarefa) return erro("Tarefa não encontrada.", 404);
+    if (tarefa.dono_id !== ator.id) {
+      return erro("Só quem comandou a busca confirma o login ou cancela: a sessão do portal é pessoal.", 403);
+    }
+    const agora = new Date().toISOString();
+    if (tarefaMatch[2] === "cancelar") {
+      const resultados = await env.DB.batch([
+        env.DB.prepare(
+          `UPDATE cacador_tarefas SET estado = 'cancelada', atualizado_em = ?
+           WHERE id = ? AND estado = 'aguardando_login'`,
+        ).bind(agora, id),
+        env.DB.prepare(
+          `INSERT INTO cacador_auditoria (id, tarefa_id, candidato_id, ator_id, acao, detalhe, criado_em)
+           SELECT ?, ?, NULL, ?, 'cancelamento', 'Busca cancelada pelo usuário.', ?
+           WHERE EXISTS (SELECT 1 FROM cacador_tarefas WHERE id = ? AND estado = 'cancelada')`,
+        ).bind(crypto.randomUUID(), id, ator.id, agora, id),
+      ]);
+      if (resultados[0].meta.changes === 0) {
+        return erro("Esta tarefa não está aguardando login e não pode ser cancelada agora.", 409);
+      }
+      return estadoCacador(env, ator);
+    }
+    // Confirmar login: o usuário logou no portal; só agora o agente busca.
+    // No simulado, o conector roda aqui; portal real roda no serviço do
+    // agente (pasta agente/) depois dos gates, nunca neste Worker.
+    if (tarefa.estado !== "aguardando_login") {
+      return erro("Esta tarefa não está aguardando login.", 409);
+    }
+    const criterios = validarCriterios(JSON.parse(tarefa.criterios));
+    if (typeof criterios === "string") return erro(criterios, 422);
+    const transicao = await env.DB.prepare(
+      "UPDATE cacador_tarefas SET estado = 'buscando', atualizado_em = ? WHERE id = ? AND estado = 'aguardando_login'",
+    ).bind(agora, id).run();
+    if (transicao.meta.changes === 0) {
+      return erro("Esta tarefa não está aguardando login.", 409);
+    }
+    await auditarCacador(env, ator, "login-confirmado", id, null,
+      "Usuário confirmou login no portal; agente iniciou a busca dentro do limite.");
+    const brutos = buscarPortalSimulado(criterios);
+    let novos = 0, duplicados = 0, filtrados = 0;
+    for (const bruto of brutos) {
+      if (novos + duplicados >= criterios.limite) break;
+      const filtro = motivoFiltro(bruto);
+      if (filtro) { filtrados += 1; continue; }
+      // Rejeitado reaparece como novo numa busca futura; aprovado nunca
+      // volta, para não gerar segunda RFQ do mesmo achado.
+      const r = await env.DB.prepare(
+        `INSERT INTO cacador_candidatos
+           (id, tarefa_id, portal, numero, comprador, titulo, descricao, prazo,
+            link, termo, evidencia, chave_dedupe, estado, exclusiva_frictape,
+            onshore, criado_em, atualizado_em)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'novo', ?, ?, ?, ?)
+         ON CONFLICT(chave_dedupe) DO UPDATE SET
+           tarefa_id = excluded.tarefa_id, titulo = excluded.titulo,
+           descricao = excluded.descricao, prazo = excluded.prazo,
+           link = excluded.link, termo = excluded.termo,
+           evidencia = excluded.evidencia, estado = 'novo',
+           motivo_rejeicao = '', revisado_por = NULL, revisado_em = NULL,
+           atualizado_em = excluded.atualizado_em
+         WHERE cacador_candidatos.estado = 'rejeitado'`,
+      ).bind(
+        crypto.randomUUID(), id, criterios.portal, bruto.numero, bruto.comprador,
+        bruto.titulo, bruto.descricao, bruto.prazo, bruto.link, bruto.termo,
+        bruto.evidencia, chaveDedupe(criterios.portal, bruto),
+        bruto.exclusivaFrictape ? 1 : 0, bruto.onshore ? 1 : 0, agora, agora,
+      ).run();
+      if (r.meta.changes > 0) novos += 1; else duplicados += 1;
+    }
+    const resumo = `${novos} candidato(s) novo(s), ${duplicados} duplicado(s) deduplicado(s), ${filtrados} filtrado(s) fora do escopo.`;
+    const fim = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE cacador_tarefas SET estado = 'aguardando_revisao', resumo = ?, atualizado_em = ?
+         WHERE id = ? AND estado = 'buscando'`,
+      ).bind(resumo, fim, id),
+      env.DB.prepare(
+        `INSERT INTO cacador_auditoria (id, tarefa_id, candidato_id, ator_id, acao, detalhe, criado_em)
+         VALUES (?, ?, NULL, ?, 'busca-concluida', ?, ?)`,
+      ).bind(crypto.randomUUID(), id, ator.id, resumo, fim),
+    ]);
+    return estadoCacador(env, ator);
+  }
+
+  const candidatoMatch = resto.match(/^\/candidatos\/([^/]+)\/(aprovar|rejeitar)$/);
+  if (candidatoMatch) {
+    if (request.method !== "POST") return erro("Método não permitido.", 405);
+    if (nivel !== "comandar") return erro("Seu papel só visualiza o Caçador.", 403);
+    const corpoCandidato = await lerCorpo(request);
+    if (corpoCandidato instanceof Response) return corpoCandidato;
+    const id = decodificarId(candidatoMatch[1]);
+    if (id === null) return erro("Endereço inválido.", 400);
+    const candidato = await env.DB.prepare("SELECT * FROM cacador_candidatos WHERE id = ?")
+      .bind(id).first<LinhaCandidato>();
+    if (!candidato) return erro("Candidato não encontrado.", 404);
+    if (candidato.estado !== "novo") {
+      return erro("Este candidato já foi revisado.", 409);
+    }
+    const agora = new Date().toISOString();
+    if (candidatoMatch[2] === "rejeitar") {
+      const motivo = textoDoCorpo(corpoCandidato, "motivo", 500);
+      if (motivo === null) return erro("Motivo longo demais: o limite é 500 caracteres.", 400);
+      if (!motivo.trim()) return erro("Rejeitar exige motivo.", 400);
+      const resultados = await env.DB.batch([
+        env.DB.prepare(
+          `UPDATE cacador_candidatos SET estado = 'rejeitado', motivo_rejeicao = ?,
+             revisado_por = ?, revisado_em = ?, atualizado_em = ?
+           WHERE id = ? AND estado = 'novo'`,
+        ).bind(motivo.trim(), ator.id, agora, agora, id),
+        env.DB.prepare(
+          `INSERT INTO cacador_auditoria (id, tarefa_id, candidato_id, ator_id, acao, detalhe, criado_em)
+           SELECT ?, ?, ?, ?, 'rejeicao', ?, ?
+           WHERE EXISTS (SELECT 1 FROM cacador_candidatos WHERE id = ? AND estado = 'rejeitado')`,
+        ).bind(crypto.randomUUID(), candidato.tarefa_id, id, ator.id,
+          `Candidato ${candidato.numero || candidato.titulo} rejeitado: ${motivo.trim()}`, agora, id),
+        env.DB.prepare(
+          `UPDATE cacador_tarefas SET estado = 'concluida', atualizado_em = ?
+           WHERE id = ? AND estado = 'aguardando_revisao'
+             AND NOT EXISTS (SELECT 1 FROM cacador_candidatos WHERE tarefa_id = ? AND estado = 'novo')`,
+        ).bind(agora, candidato.tarefa_id, candidato.tarefa_id),
+      ]);
+      if (resultados[0].meta.changes === 0) return erro("Este candidato já foi revisado.", 409);
+      return estadoCacador(env, ator);
+    }
+    // Aprovar cria uma única RFQ, sem contato nem margem automáticos.
+    if (candidato.exclusiva_frictape === 1 || candidato.onshore === 1) {
+      return erro("Candidato fora do escopo (Frictape exclusiva ou onshore) não vira RFQ caçada.", 422);
+    }
+    if (candidato.numero) {
+      const existente = await env.DB.prepare(
+        "SELECT id FROM rfqs WHERE referencia = ? AND apagado_em IS NULL LIMIT 1",
+      ).bind(candidato.numero).first<{ id: string }>();
+      if (existente) {
+        return erro(`Já existe RFQ com a referência ${candidato.numero}; aprovar de novo duplicaria.`, 409);
+      }
+    }
+    const dados = validarRfq({
+      conta: candidato.comprador, titulo: candidato.titulo,
+      referencia: candidato.numero, prazo: candidato.prazo,
+      texto: `${candidato.descricao}\nEvidência: ${candidato.evidencia}\nOrigem: ${candidato.portal} ${candidato.link}`,
+      exclusiva: candidato.exclusiva_frictape === 1,
+    });
+    if (dados instanceof Response) return dados;
+    const rfqId = crypto.randomUUID();
+    const resultados = await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE cacador_candidatos SET estado = 'aprovado', rfq_id = ?,
+           revisado_por = ?, revisado_em = ?, atualizado_em = ?
+         WHERE id = ? AND estado = 'novo'`,
+      ).bind(rfqId, ator.id, agora, agora, id),
+      env.DB.prepare(
+        `INSERT INTO rfqs (id, chave_envio, conta, titulo, referencia, prazo, texto,
+           exclusiva, produtos, versao, criado_por, criado_em, atualizado_por, atualizado_em)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM cacador_candidatos WHERE id = ? AND estado = 'aprovado' AND rfq_id = ?)`,
+      ).bind(
+        rfqId, `cacador:${id}`, dados.conta, dados.titulo, dados.referencia,
+        dados.prazo, dados.texto, dados.exclusiva ? 1 : 0,
+        JSON.stringify(dados.produtos),
+        ator.id, agora, ator.id, agora, id, rfqId,
+      ),
+      env.DB.prepare(
+        `INSERT INTO cacador_auditoria (id, tarefa_id, candidato_id, ator_id, acao, detalhe, criado_em)
+         SELECT ?, ?, ?, ?, 'aprovacao', ?, ?
+         WHERE EXISTS (SELECT 1 FROM cacador_candidatos WHERE id = ? AND estado = 'aprovado' AND rfq_id = ?)`,
+      ).bind(crypto.randomUUID(), candidato.tarefa_id, id, ator.id,
+        `Candidato ${candidato.numero || candidato.titulo} aprovado e virado RFQ.${dados.aviso ? ` ${dados.aviso}` : ""}`,
+        agora, id, rfqId),
+      env.DB.prepare(
+        `UPDATE cacador_tarefas SET estado = 'concluida', atualizado_em = ?
+         WHERE id = ? AND estado = 'aguardando_revisao'
+           AND NOT EXISTS (SELECT 1 FROM cacador_candidatos WHERE tarefa_id = ? AND estado = 'novo')`,
+      ).bind(agora, candidato.tarefa_id, candidato.tarefa_id),
+    ]);
+    if (resultados[0].meta.changes === 0 || resultados[1].meta.changes === 0) {
+      return erro("Este candidato já foi revisado.", 409);
+    }
+    return estadoCacador(env, ator);
+  }
+  return erro("Rota de API não encontrada.", 404);
+}
+
 // --- Rotas -----------------------------------------------------------------
 
 const worker = {
@@ -4465,6 +4760,11 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
   if (url.pathname === "/api/rfq/avaliar") {
     if (request.method !== "POST") return erro("Método não permitido.", 405);
     return avaliarRfq(request, env, ator);
+  }
+
+  const cacador = url.pathname.match(/^\/api\/cacador(\/.*)?$/);
+  if (cacador) {
+    return atenderCacador(request, env, ator, cacador[1] ?? "");
   }
 
   const gestao90 = url.pathname.match(/^\/api\/gestao-90(\/.*)?$/);

@@ -10,6 +10,7 @@ export interface PermissoesCasca {
   importarBase?: boolean;
   backup?: boolean;
   gestao90?: boolean;
+  cacador?: "comandar" | "ver" | "nenhum";
 }
 
 interface ItemMenu {
@@ -24,7 +25,7 @@ interface ItemMenu {
 
 const ITENS: ItemMenu[] = [
   { href: "/", rotulo: "Dashboard", rotuloCurto: "Início", icone: "▦", principal: 1 },
-  { href: "/cacador", rotulo: "Caçador de RFQs", nomeAcessivel: "Caçador de RFQs, manual", icone: "◎", selo: "Manual" },
+  { href: "/cacador", rotulo: "Caçador de RFQs", nomeAcessivel: "Caçador de RFQs, agente", icone: "◎", selo: "Agente" },
   { href: "/rfq", rotulo: "RFQ Intelligence", rotuloCurto: "RFQ", icone: "▤", principal: 3 },
   { href: "/radar", rotulo: "BD Radar", rotuloCurto: "Radar", icone: "⌁", principal: 2 },
   { href: "/tradutor", rotulo: "Technical Translator", icone: "文" },
@@ -110,7 +111,7 @@ function NavConteudo({
         </span>
       </Link>
 
-      {ITENS.map((item) => (
+      {ITENS.filter((item) => item.href !== "/cacador" || permissoes?.cacador === "comandar" || permissoes?.cacador === "ver").map((item) => (
         <div key={item.href} className="nav-grupo">
           <LinkMenu
             item={item}

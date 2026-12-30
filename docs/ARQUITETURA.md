@@ -603,7 +603,7 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
 ## 16. Existe hoje vs planejado
 
 - **Existe hoje**: casca visual do protótipo (sidebar no desktop, barra
-  inferior com “Mais” no celular e Caçador apenas como orientação do
+  inferior com “Mais” no celular e Caçador agente em portal simulado e orientação do
   fluxo manual), Dashboard, BD Radar, RFQ Intelligence manual, Technical
   Translator, Pipeline, guia rápido do portfólio, Workspace e Dicas da
   tela; RFQs, Pipeline e Workspace compartilhados no D1 (etapas 2 e 3)
@@ -648,3 +648,35 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   (restaurar só acrescenta se ainda não existir; existente diferente
   é contado e não sobrescrito). Arquivo versão 2 continua restaurável.
   A tarefa pessoal Frictape fica fora do backup, por ser individual.
+
+### Caçador de RFQs agente (portal simulado)
+
+- Tela `/cacador` e API `/api/cacador`: administrador, diretora e
+  comercial comandam, confirmam login, aprovam e rejeitam com motivo;
+  procurement só visualiza; processos e estagiária recebem 403 sem
+  dados e não veem o item no menu. Permissão conferida no servidor.
+- Fluxo: comando cria tarefa `aguardando_login`; usuário loga no
+  portal (senha, 2FA e CAPTCHA fora do sistema, nunca salvos); ao
+  confirmar, o agente busca dentro do limite e grava candidatos com
+  evidência em `cacador_candidatos` (`migrations/0010_cacador_agente.sql`),
+  deduplicados por portal+número. Frictape exclusiva e onshore são
+  filtrados e nunca viram candidato. Aprovar cria uma única RFQ, sem
+  contato nem margem automáticos; nada entra direto no Pipeline e
+  CRM/ERP/tributário não são alterados.
+- Motor de navegador é serviço separado do Worker (`agente/motor.ts`):
+  fila, sessão assistida, timeout, cancelamento e parada segura.
+  Hoje é código testado localmente contra a página simulada, ainda não
+  hospedado nem ligado ao sistema publicado; a busca simulada da tela
+  roda no Worker com o mesmo conector do domínio. Petronect é
+  adaptador desligado que recusa sem credencial.
+- Gates para portal real: e-mail corporativo e troca do primeiro
+  administrador, portal piloto com termos revisados, hospedagem do
+  motor e custo confirmados na fonte, critérios aprovados e piloto
+  com usuário presente. Busca agendada sem usuário exige decisão
+  separada.
+- Backup avaliado: fila, candidatos e auditoria do Caçador ficam fora
+  do arquivo versão 3; candidato aprovado já entra como RFQ e
+  pendente se recupera refazendo a busca; aprovar recusa referência
+  que já existe como RFQ, para restore não gerar segunda RFQ do mesmo
+  achado. Auditoria operacional vive
+  em `cacador_auditoria`, sem senha, token ou cookie.

@@ -14,7 +14,7 @@ test("casca desktop mostra módulos do protótipo e atalhos do administrador", a
   const menu = page.getByRole("navigation", { name: "Módulos" });
   for (const nome of [
     "Dashboard",
-    "Caçador de RFQs, manual",
+    "Caçador de RFQs, agente",
     "RFQ Intelligence",
     "BD Radar",
     "Technical Translator",
@@ -104,7 +104,7 @@ test("casca celular tem cinco itens, Mais abre o restante e nada transborda", as
 
   await mais.click();
   for (const nome of [
-    "Caçador de RFQs, manual",
+    "Caçador de RFQs, agente",
     "Technical Translator",
     "Technical Knowledge",
     "Workspace",

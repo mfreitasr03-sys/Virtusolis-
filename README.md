@@ -13,8 +13,14 @@ A leitura de RFQ com IA usa o Workers AI da própria Cloudflare, sem
 chave nem Secret: sem o binding `AI`, o botão fica desativado e o
 preenchimento manual funciona igual. A casca visual segue o protótipo:
 sidebar no desktop e barra inferior com “Mais” no celular. O item
-Caçador de RFQs é só orientação do fluxo manual; Caçador de portal
-(Etapa 3), busca automática, monitoramento e conector não existem. Arquitetura e o que é planejado:
+Caçador de RFQs é agente assistido em teste no portal simulado:
+comando, confirmação de login (simulada, nenhum portal abre ainda),
+busca, candidatos com evidência e aprovação humana antes de virar RFQ.
+O motor de navegador é código separado em `agente/`, testado local e
+ainda não hospedado. Portal real (Petronect) é
+conector desligado até e-mail corporativo, termos revisados, hospedagem
+e custo confirmados; busca automática sem usuário e monitoramento não
+existem. Arquitetura e o que é planejado:
 [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
 Dados reais de contatos nomeados nunca entram neste repositório nem nos
@@ -178,3 +184,9 @@ baseline, handoff Comercial-Compras e rotina semanal, sem substituir
 CRM, ERP ou sistema tributário. A tarefa pessoal Frictape só aparece
 na conta do administrador e não entra no backup; o documento da
 Gestão 90 dias entra no backup versão 3 (versão 2 continua legível).
+
+Caçador agente (`/cacador`): administrador, diretora e comercial
+comandam e aprovam; procurement só visualiza; processos e estagiária
+não acessam. Senha nunca é salva. Fila, candidatos e auditoria ficam
+fora do backup versão 3 (aprovado já entra como RFQ). Serviço do agente
+e gates: [`agente/README.md`](agente/README.md).
