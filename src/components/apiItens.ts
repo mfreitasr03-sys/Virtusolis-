@@ -28,6 +28,8 @@ export interface RfqBanco extends Autoria {
   exclusive: boolean;
   products: string[];
   text?: string;
+  cotacaoId?: string | null;
+  cotacaoStatus?: string | null;
 }
 
 export interface OportunidadeBanco extends Autoria {
@@ -40,6 +42,57 @@ export interface OportunidadeBanco extends Autoria {
   exclusiveFrictape: boolean;
   nextAction?: string;
   followUpDate?: string;
+  cotacaoId?: string | null;
+  cotacaoStatus?: string | null;
+}
+
+export interface CotacaoBanco extends Autoria {
+  id: string;
+  origemTipo: "rfq" | "oportunidade";
+  origemId: string;
+  status: string;
+  conta: string;
+  titulo: string;
+  referencia: string;
+  produtos: string;
+  itens: string;
+  quantidade: string;
+  especificacao: string;
+  certificacoes: string;
+  localEntrega: string;
+  prazoRfq: string;
+  dataResposta: string;
+  linkAnexos: string;
+  observacoesComercial: string;
+  fabricante: string;
+  custo: number | null;
+  moeda: string;
+  incoterm: string;
+  leadTime: string;
+  validadeCotacao: string;
+  observacoesCompras: string;
+}
+
+export interface HistoricoCotacao {
+  acao: string;
+  deStatus: string | null;
+  paraStatus: string | null;
+  motivo: string;
+  feitoPorNome: string;
+  feitoEm: string;
+}
+
+export interface ListaCotacoes {
+  itens: CotacaoBanco[];
+  apagados?: CotacaoBanco[];
+  permissoes: {
+    cotacoes: "comercial" | "compras" | "ambos" | "nenhum";
+    apagar: "tudo" | "proprio" | "nada";
+    restaurar: boolean;
+  };
+  euId: string;
+  papel: string;
+  autoresVinculados: string[];
 }
 
 export interface PermissoesItens {
@@ -53,6 +106,7 @@ export interface ListaItens<T> {
   apagados?: T[];
   permissoes: PermissoesItens;
   euId: string;
+  papel?: string;
   autoresVinculados: string[];
 }
 

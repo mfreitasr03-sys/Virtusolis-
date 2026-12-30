@@ -11,7 +11,7 @@ test.beforeEach(async ({ page, request }) => {
   await entrarComo(page, tokens().admin);
 });
 
-const ROUTES = ["/", "/radar", "/rfq", "/tradutor", "/pipeline", "/conhecimento", "/workspace"];
+const ROUTES = ["/", "/radar", "/rfq", "/tradutor", "/pipeline", "/cotacoes", "/conhecimento", "/workspace"];
 const WIDTHS = [1280, 390];
 
 async function visit(page: Page, route: string, width: number) {
@@ -33,11 +33,11 @@ async function visit(page: Page, route: string, width: number) {
 }
 
 for (const width of WIDTHS) {
-  test(`7 telas em ${width}px`, async ({ page }) => {
+  test(`8 telas em ${width}px`, async ({ page }) => {
     for (const route of ROUTES) await visit(page, route, width);
   });
 
-  test(`7 telas em ${width}px com localStorage bloqueado`, async ({ page }) => {
+  test(`8 telas em ${width}px com localStorage bloqueado`, async ({ page }) => {
     await page.addInitScript(() => {
       Object.defineProperty(window, "localStorage", {
         get() {
@@ -48,7 +48,7 @@ for (const width of WIDTHS) {
     for (const route of ROUTES) await visit(page, route, width);
   });
 
-  test(`7 telas em ${width}px com relógio em 10/01/2027`, async ({ page }) => {
+  test(`8 telas em ${width}px com relógio em 10/01/2027`, async ({ page }) => {
     await page.clock.install({ time: new Date("2027-01-10T12:00:00-03:00") });
     for (const route of ROUTES) await visit(page, route, width);
     await page.goto("/rfq", { waitUntil: "networkidle" });

@@ -30,7 +30,7 @@ const ROTULO_PAPEL: Record<string, string> = {
  * avisa e mantém as telas; RFQ, Pipeline e Workspace avisam e não gravam no
  * navegador como alternativa.
  */
-const TELAS_PROCUREMENT = ["/workspace", "/conhecimento"];
+const TELAS_PROCUREMENT = ["/cotacoes", "/workspace", "/conhecimento"];
 const INICIAL_PROCUREMENT = `/workspace?canal=${encodeURIComponent("#cotacoes-rfq")}`;
 
 export function Sessao({ children }: { children: ReactNode }) {

@@ -652,6 +652,36 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   é contado e não sobrescrito). Arquivo versão 2 continua restaurável.
   A tarefa pessoal Frictape fica fora do backup, por ser individual.
 
+### Cotações
+
+- Tela `/cotacoes` e API `/api/cotacoes` (`migrations/0011_cotacoes.sql`,
+  tabelas `cotacoes` e `cotacoes_historico`). O pedido nasce do botão
+  Pedir cotação numa RFQ ou oportunidade do Pipeline — exclusiva
+  Frictape só pelo Pipeline — e copia no servidor só conta, título,
+  referência, produto(s) e prazo da RFQ; texto bruto, valor,
+  probabilidade, próxima ação, margem e contatos não são copiados nem
+  existem na tabela, então a API de Compras nunca os devolve.
+- Lados conferidos no servidor (`PERMISSOES.cotacoes`): comercial e
+  diretora pedem/editam os campos do Comercial com a cotação nova,
+  solicitada ou devolvida; procurement edita os campos de Compras com
+  ela solicitada ou em cotação; administrador faz os dois lados;
+  processos e estagiária recebem 403 sem dados. Transições em
+  `src/domain/cotacoes.ts`: nova → solicitada → em-cotacao → cotada
+  (custo, moeda, incoterm, lead time e validade obrigatórios),
+  solicitada/em-cotacao → devolvida e qualquer aberta → cancelada,
+  sempre com motivo. Campo fora da lista fechada é recusado.
+- Autoria, versão com conflito, chave de envio e apagar recuperável
+  seguem o padrão de RFQ/Pipeline. Histórico guarda criação, edições,
+  transições, apagar e restaurar com quem, quando e motivo. Lista
+  ordenada pela data de resposta (sem data por último), com vencida e
+  validade vencida destacadas na tela; RFQ/Pipeline mostram o status da
+  cotação ligada só para o lado Comercial.
+- **Backup pendente (PR 3)**: cotações e histórico ainda não entram no
+  arquivo de backup; sem uso real antes disso. Fora desta etapa: PO
+  cliente/fábrica, importação, entrega, ERP, e-mail e anexos no
+  sistema (só link externo). Handoff manual da Gestão 90 e o canal
+  #cotacoes-rfq não mudam.
+
 ### Caçador de RFQs agente (portal simulado)
 
 - Tela `/cacador` e API `/api/cacador`: administrador, diretora e

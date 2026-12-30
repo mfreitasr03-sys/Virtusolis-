@@ -147,13 +147,13 @@ describe("procurement restrito", () => {
     }
   });
 
-  it("eu responde e cotações não é barrada pelo gate (rota nasce na PR 2)", async () => {
+  it("eu responde e cotações é acessível ao procurement", async () => {
     const eu = await pedir("/api/eu", { token: procurement() });
     expect(eu.status).toBe(200);
     expect(eu.corpo).toMatchObject({
       pessoa: { papel: "procurement", permissoes: { cacador: "nenhum", verContatos: false } },
     });
-    expect((await pedir("/api/cotacoes", { token: procurement() })).status).toBe(404);
+    expect((await pedir("/api/cotacoes", { token: procurement() })).status).toBe(200);
   });
 
   it("workspace só nos canais de Compras: ler, enviar e apagar o próprio", async () => {

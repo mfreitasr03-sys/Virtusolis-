@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { forecast, parseProbabilityInput, parseValueInput } from "../../src/domain/rules";
 import { PIPELINE_STAGES } from "../../src/domain/types";
 import { useAccountNameField, useInitialParam, useInitialParamField } from "../../src/components/localStore";
 import { hasSameAccountAndTitle } from "../../src/domain/pipelineLink";
 import { ConflitoItem, type CampoConflito } from "../../src/components/ConflitoItem";
+import { ROTULO_STATUS_COTACAO, type StatusCotacao } from "../../src/domain/cotacoes";
 import { AvisoLista } from "../../src/components/AvisoLista";
 import { createSubmitGuard } from "../../src/components/submitGuard";
 import {
@@ -84,6 +86,7 @@ export default function PipelinePage() {
   const [apagadas, setApagadas] = useState<OportunidadeBanco[]>([]);
   const [permissoes, setPermissoes] = useState<PermissoesItens | null>(null);
   const [euId, setEuId] = useState("");
+  const [papel, setPapel] = useState("");
   const [autoresVinculados, setAutoresVinculados] = useState<string[]>([]);
   const [salvando, setSalvando] = useState(false);
   // Geração do estado do formulário: reaplicar, editar outro item ou
@@ -139,6 +142,7 @@ export default function PipelinePage() {
       setApagadas(corpo.apagados ?? []);
       setPermissoes(corpo.permissoes);
       setEuId(corpo.euId);
+      setPapel(corpo.papel ?? "");
       setAutoresVinculados(corpo.autoresVinculados ?? []);
       return true;
     } catch {
@@ -488,6 +492,11 @@ export default function PipelinePage() {
               {opp.exclusiveFrictape ? " · EXCLUSIVA FRICTAPE (inbound)" : ""}{opp.nextAction ? ` · próxima ação: ${opp.nextAction}` : ""}{opp.followUpDate ? ` · follow-up ${opp.followUpDate}` : ""}
             </span>
             <span className="muted">{linhaAutoria(opp)}</span>
+            {opp.cotacaoStatus && (
+              <span className="muted">
+                Cotação: {ROTULO_STATUS_COTACAO[opp.cotacaoStatus as StatusCotacao] ?? opp.cotacaoStatus}
+              </span>
+            )}
             <div className="row-actions">
               <select
                 aria-label={`Estágio de ${opp.title}`}
@@ -499,6 +508,11 @@ export default function PipelinePage() {
                 {PIPELINE_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}
               </select>
               <button type="button" className="btn" onClick={() => pedirEditar(opp)}>Editar</button>
+              {["administrador", "diretora", "comercial"].includes(papel) && (
+                <Link className="btn" href={`/cotacoes?origemTipo=oportunidade&origemId=${opp.id}`}>
+                  Pedir cotação
+                </Link>
+              )}
               {podeApagar(opp) && confirmandoApagar !== opp.id && (
                 <button type="button" className="btn" onClick={() => setConfirmandoApagar(opp.id)}>
                   Apagar

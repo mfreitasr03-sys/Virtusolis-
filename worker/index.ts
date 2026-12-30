@@ -50,6 +50,10 @@ import {
 import {
   buscarPortalSimulado, chaveDedupe, motivoFiltro, validarCriterios,
 } from "../src/domain/cacador";
+import {
+  STATUS_COTACAO, transicaoCotacao,
+  type StatusCotacao,
+} from "../src/domain/cotacoes";
 
 interface D1Result {
   meta: { changes: number; rows_written?: number };
@@ -109,14 +113,15 @@ const PERMISSOES: Record<
     importarBase: boolean;
     gestao90: boolean;
     cacador: "comandar" | "ver" | "nenhum";
+    cotacoes: "comercial" | "compras" | "ambos" | "nenhum";
   }
 > = {
-  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true, cacador: "comandar" },
-  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true, cacador: "comandar" },
-  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "comandar" },
-  procurement: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum" },
-  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum" },
-  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum" },
+  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true, cacador: "comandar", cotacoes: "ambos" },
+  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true, cacador: "comandar", cotacoes: "comercial" },
+  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "comandar", cotacoes: "comercial" },
+  procurement: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "compras" },
+  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" },
+  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" },
 };
 
 /** Procurement é negado por padrão: só os canais de Compras do Workspace. */
@@ -719,6 +724,8 @@ interface LinhaItem {
   exclusiva_frictape?: number;
   proxima_acao?: string;
   follow_up?: string;
+  cotacao_id?: string | null;
+  cotacao_status?: string | null;
 }
 
 const SELECT_ITEM = (tabela: TipoItem, comTexto: boolean) => `
@@ -728,7 +735,15 @@ const SELECT_ITEM = (tabela: TipoItem, comTexto: boolean) => `
     COALESCE(pc.nome, vpc.nome, ac.nome) AS criado_nome,
     COALESCE(pa.nome, vpa.nome, aa.nome) AS atualizado_nome,
     COALESCE(px.nome, vpx.nome, ax.nome) AS apagado_nome,
-    COALESCE(pr.nome, vpr.nome) AS restaurado_nome
+    COALESCE(pr.nome, vpr.nome) AS restaurado_nome,
+    (SELECT c.id FROM cotacoes c
+      WHERE c.origem_tipo = ${tabela === "rfqs" ? "'rfq'" : "'oportunidade'"}
+        AND c.origem_id = i.id AND c.apagado_em IS NULL
+      ORDER BY c.criado_em DESC, c.rowid DESC LIMIT 1) AS cotacao_id,
+    (SELECT c.status FROM cotacoes c
+      WHERE c.origem_tipo = ${tabela === "rfqs" ? "'rfq'" : "'oportunidade'"}
+        AND c.origem_id = i.id AND c.apagado_em IS NULL
+      ORDER BY c.criado_em DESC, c.rowid DESC LIMIT 1) AS cotacao_status
     ${tabela === "rfqs"
       ? `, i.referencia, i.prazo, i.exclusiva, i.produtos ${comTexto ? ", i.texto" : ""}`
       : ", i.estagio, i.valor_brl, i.probabilidade, i.exclusiva_frictape, i.proxima_acao, i.follow_up"}
@@ -776,7 +791,7 @@ function autoria(linha: LinhaItem) {
 }
 
 /** A lista não traz o texto completo da RFQ, só a tela de edição. */
-function rfqPublica(linha: LinhaItem, comTexto = false) {
+function rfqPublica(linha: LinhaItem, comTexto = false, comCotacao = false) {
   let produtos: string[] = [];
   try {
     const parsed = JSON.parse(linha.produtos ?? "[]") as unknown;
@@ -793,11 +808,14 @@ function rfqPublica(linha: LinhaItem, comTexto = false) {
     exclusive: linha.exclusiva === 1,
     products: produtos,
     ...(comTexto ? { text: linha.texto ?? "" } : {}),
+    ...(comCotacao
+      ? { cotacaoId: linha.cotacao_id ?? null, cotacaoStatus: linha.cotacao_status ?? null }
+      : {}),
     ...autoria(linha),
   };
 }
 
-function oportunidadePublica(linha: LinhaItem) {
+function oportunidadePublica(linha: LinhaItem, comCotacao = false) {
   return {
     id: linha.id,
     accountName: linha.conta,
@@ -808,12 +826,23 @@ function oportunidadePublica(linha: LinhaItem) {
     exclusiveFrictape: linha.exclusiva_frictape === 1,
     nextAction: linha.proxima_acao || undefined,
     followUpDate: linha.follow_up || undefined,
+    ...(comCotacao
+      ? { cotacaoId: linha.cotacao_id ?? null, cotacaoStatus: linha.cotacao_status ?? null }
+      : {}),
     ...autoria(linha),
   };
 }
 
-function itemPublico(tipo: TipoItem, linha: LinhaItem, comTexto = false) {
-  return tipo === "rfqs" ? rfqPublica(linha, comTexto) : oportunidadePublica(linha);
+function itemPublico(tipo: TipoItem, linha: LinhaItem, comTexto = false, comCotacao = false) {
+  return tipo === "rfqs"
+    ? rfqPublica(linha, comTexto, comCotacao)
+    : oportunidadePublica(linha, comCotacao);
+}
+
+/** Status da cotação ligada só para quem acessa Cotações pelo lado Comercial. */
+function veCotacaoLigada(ator: Pessoa): boolean {
+  const lado = PERMISSOES[ator.papel].cotacoes;
+  return lado === "comercial" || lado === "ambos";
 }
 
 function textoDoCorpo(
@@ -974,7 +1003,7 @@ async function listarItens(env: Env, ator: Pessoa, tipo: TipoItem): Promise<Resp
     .bind()
     .all<LinhaItem>();
   const corpo: Record<string, unknown> = {
-    itens: results.map((linha) => itemPublico(tipo, linha)),
+    itens: results.map((linha) => itemPublico(tipo, linha, false, veCotacaoLigada(ator))),
     // A permissão de margem vem do servidor; a estratégia em si nunca vai
     // na resposta (as regras estão em código público, então esconder na
     // tela é apresentação por papel, não sigilo).
@@ -984,6 +1013,7 @@ async function listarItens(env: Env, ator: Pessoa, tipo: TipoItem): Promise<Resp
       restaurar: permissoes.restaurar,
     },
     euId: ator.id,
+    papel: ator.papel,
     autoresVinculados: await autoresVinculados(env, ator.id),
   };
   if (permissoes.restaurar) {
@@ -992,7 +1022,7 @@ async function listarItens(env: Env, ator: Pessoa, tipo: TipoItem): Promise<Resp
     )
       .bind()
       .all<LinhaItem>();
-    corpo.apagados = apagados.results.map((linha) => itemPublico(tipo, linha));
+    corpo.apagados = apagados.results.map((linha) => itemPublico(tipo, linha, false, veCotacaoLigada(ator)));
   }
   return json(corpo);
 }
@@ -1314,7 +1344,7 @@ async function atenderItens(
       if (linha.apagado_em && !PERMISSOES[ator.papel].restaurar) {
         return respostaApagado(tipo, linha, ator);
       }
-      return json({ item: itemPublico(tipo, linha, true) });
+      return json({ item: itemPublico(tipo, linha, true, veCotacaoLigada(ator)) });
     }
     if (request.method === "PATCH") return alterarItem(request, env, ator, tipo, id);
     if (request.method === "DELETE") return apagarItem(request, env, ator, tipo, id);
@@ -1323,6 +1353,770 @@ async function atenderItens(
   return erro("Rota de API não encontrada.", 404);
 }
 
+
+// --- Cotações ---------------------------------------------------------------
+// Cotação copia só os campos necessários da origem; Compras nunca lê
+// RFQ/Pipeline por aqui. Comercial edita os campos dele, Compras os
+// dela, administrador os dois lados. Processos e estagiária não acessam.
+
+interface LinhaCotacao {
+  id: string;
+  chave_envio: string;
+  origem_tipo: "rfq" | "oportunidade";
+  origem_id: string;
+  status: StatusCotacao;
+  conta: string;
+  titulo: string;
+  referencia: string;
+  produtos: string;
+  itens: string;
+  quantidade: string;
+  especificacao: string;
+  certificacoes: string;
+  local_entrega: string;
+  prazo_rfq: string;
+  data_resposta: string;
+  link_anexos: string;
+  observacoes_comercial: string;
+  fabricante: string;
+  custo: number | null;
+  moeda: string;
+  incoterm: string;
+  lead_time: string;
+  validade_cotacao: string;
+  observacoes_compras: string;
+  versao: number;
+  criado_por: string;
+  criado_em: string;
+  atualizado_por: string;
+  atualizado_em: string;
+  apagado_por: string | null;
+  apagado_em: string | null;
+  restaurado_por: string | null;
+  restaurado_em: string | null;
+  criado_nome: string | null;
+  atualizado_nome: string | null;
+  apagado_nome: string | null;
+  restaurado_nome: string | null;
+}
+
+const SELECT_COTACAO = `
+  SELECT i.*,
+    COALESCE(pc.nome, vpc.nome, ac.nome) AS criado_nome,
+    COALESCE(pa.nome, vpa.nome, aa.nome) AS atualizado_nome,
+    COALESCE(px.nome, vpx.nome, ax.nome) AS apagado_nome,
+    COALESCE(pr.nome, vpr.nome) AS restaurado_nome
+  FROM cotacoes i
+  LEFT JOIN pessoas pc ON pc.id = i.criado_por
+  LEFT JOIN pessoas pa ON pa.id = i.atualizado_por
+  LEFT JOIN pessoas px ON px.id = i.apagado_por
+  LEFT JOIN pessoas pr ON pr.id = i.restaurado_por
+  LEFT JOIN autores_backup ac ON ac.id = i.criado_por
+  LEFT JOIN autores_backup aa ON aa.id = i.atualizado_por
+  LEFT JOIN autores_backup ax ON ax.id = i.apagado_por
+  LEFT JOIN vinculos_autor_backup vc ON vc.autor_id = i.criado_por
+  LEFT JOIN pessoas vpc ON vpc.id = vc.pessoa_id
+  LEFT JOIN vinculos_autor_backup va ON va.autor_id = i.atualizado_por
+  LEFT JOIN pessoas vpa ON vpa.id = va.pessoa_id
+  LEFT JOIN vinculos_autor_backup vx ON vx.autor_id = i.apagado_por
+  LEFT JOIN pessoas vpx ON vpx.id = vx.pessoa_id
+  LEFT JOIN vinculos_autor_backup vr ON vr.autor_id = i.restaurado_por
+  LEFT JOIN pessoas vpr ON vpr.id = vr.pessoa_id`;
+
+async function buscarCotacao(env: Env, id: string): Promise<LinhaCotacao | null> {
+  return env.DB.prepare(`${SELECT_COTACAO} WHERE i.id = ?`).bind(id).first<LinhaCotacao>();
+}
+
+/**
+ * Resposta da cotação: lista fechada de campos. Margem, valor de venda,
+ * probabilidade e contatos não existem na tabela e nunca vão daqui,
+ * para nenhum papel.
+ */
+function cotacaoPublica(linha: LinhaCotacao) {
+  return {
+    id: linha.id,
+    origemTipo: linha.origem_tipo,
+    origemId: linha.origem_id,
+    status: linha.status,
+    conta: linha.conta,
+    titulo: linha.titulo,
+    referencia: linha.referencia,
+    produtos: linha.produtos,
+    itens: linha.itens,
+    quantidade: linha.quantidade,
+    especificacao: linha.especificacao,
+    certificacoes: linha.certificacoes,
+    localEntrega: linha.local_entrega,
+    prazoRfq: linha.prazo_rfq,
+    dataResposta: linha.data_resposta,
+    linkAnexos: linha.link_anexos,
+    observacoesComercial: linha.observacoes_comercial,
+    fabricante: linha.fabricante,
+    custo: linha.custo,
+    moeda: linha.moeda,
+    incoterm: linha.incoterm,
+    leadTime: linha.lead_time,
+    validadeCotacao: linha.validade_cotacao,
+    observacoesCompras: linha.observacoes_compras,
+    versao: linha.versao,
+    criadoPorId: linha.criado_por,
+    criadoPorNome: linha.criado_nome ?? "pessoa removida",
+    criadoEm: linha.criado_em,
+    atualizadoPorNome: linha.atualizado_nome ?? "pessoa removida",
+    atualizadoEm: linha.atualizado_em,
+    apagadoPorNome: linha.apagado_nome,
+    apagadoEm: linha.apagado_em,
+    restauradoPorNome: linha.restaurado_nome,
+    restauradoEm: linha.restaurado_em,
+  };
+}
+
+function ladoCotacoes(ator: Pessoa): "comercial" | "compras" | "ambos" | "nenhum" {
+  return PERMISSOES[ator.papel].cotacoes;
+}
+function ehLadoComercial(ator: Pessoa): boolean {
+  const lado = ladoCotacoes(ator);
+  return lado === "comercial" || lado === "ambos";
+}
+function ehLadoCompras(ator: Pessoa): boolean {
+  const lado = ladoCotacoes(ator);
+  return lado === "compras" || lado === "ambos";
+}
+
+async function registrarHistoricoCotacao(
+  env: Env,
+  cotacaoId: string,
+  acao: string,
+  deStatus: string | null,
+  paraStatus: string | null,
+  motivo: string,
+  ator: Pessoa,
+  agora: string,
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO cotacoes_historico
+       (id, cotacao_id, acao, de_status, para_status, motivo, feito_por, feito_em)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(crypto.randomUUID(), cotacaoId, acao, deStatus, paraStatus, motivo, ator.id, agora)
+    .run();
+}
+
+const CAMPOS_COMERCIAL_COTACAO: Record<string, { coluna: string; limite: number }> = {
+  conta: { coluna: "conta", limite: 300 },
+  titulo: { coluna: "titulo", limite: 500 },
+  referencia: { coluna: "referencia", limite: 200 },
+  produtos: { coluna: "produtos", limite: 1000 },
+  itens: { coluna: "itens", limite: 5000 },
+  quantidade: { coluna: "quantidade", limite: 500 },
+  especificacao: { coluna: "especificacao", limite: 5000 },
+  certificacoes: { coluna: "certificacoes", limite: 2000 },
+  localEntrega: { coluna: "local_entrega", limite: 500 },
+  prazoRfq: { coluna: "prazo_rfq", limite: 200 },
+  dataResposta: { coluna: "data_resposta", limite: 10 },
+  linkAnexos: { coluna: "link_anexos", limite: 2000 },
+  observacoesComercial: { coluna: "observacoes_comercial", limite: 5000 },
+};
+
+const CAMPOS_COMPRAS_COTACAO: Record<string, { coluna: string; limite: number }> = {
+  fabricante: { coluna: "fabricante", limite: 300 },
+  moeda: { coluna: "moeda", limite: 3 },
+  incoterm: { coluna: "incoterm", limite: 100 },
+  leadTime: { coluna: "lead_time", limite: 200 },
+  validadeCotacao: { coluna: "validade_cotacao", limite: 10 },
+  observacoesCompras: { coluna: "observacoes_compras", limite: 5000 },
+};
+
+function dataCotacaoValida(valor: string): boolean {
+  const partes = valor.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!partes) return false;
+  const data = new Date(Date.UTC(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3])));
+  return (
+    data.getUTCFullYear() === Number(partes[1]) &&
+    data.getUTCMonth() === Number(partes[2]) - 1 &&
+    data.getUTCDate() === Number(partes[3])
+  );
+}
+
+/** Valida um conjunto de campos de texto; devolve valores limpos ou o erro. */
+function validarCamposCotacao(
+  corpo: Record<string, unknown>,
+  campos: Record<string, { coluna: string; limite: number }>,
+): Record<string, string> | Response {
+  const valores: Record<string, string> = {};
+  for (const [campo, regra] of Object.entries(campos)) {
+    if (!(campo in corpo)) continue;
+    const bruto = textoDoCorpo(corpo, campo, regra.limite);
+    if (bruto === null) return erro(`Campo inválido: ${campo}. Confira e tente de novo.`, 400);
+    valores[campo] = bruto.trim();
+  }
+  if (valores.dataResposta && !dataCotacaoValida(valores.dataResposta)) {
+    return erro("Data em que precisa da resposta inválida.", 400);
+  }
+  if (valores.validadeCotacao && !dataCotacaoValida(valores.validadeCotacao)) {
+    return erro("Validade da cotação inválida.", 400);
+  }
+  if (valores.moeda) {
+    if (!/^[A-Za-z]{3}$/.test(valores.moeda)) {
+      return erro("Moeda inválida: informe o código de 3 letras (ex.: USD, EUR, BRL).", 400);
+    }
+    valores.moeda = valores.moeda.toUpperCase();
+  }
+  if (valores.linkAnexos) {
+    let url: URL | null = null;
+    try {
+      url = new URL(valores.linkAnexos);
+    } catch {
+      url = null;
+    }
+    if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) {
+      return erro("Link de anexos inválido: informe um endereço http ou https. O sistema não guarda arquivos.", 400);
+    }
+  }
+  return valores;
+}
+
+function custoDoCorpo(corpo: Record<string, unknown>): number | null | Response {
+  if (!("custo" in corpo) || corpo.custo === null || corpo.custo === "") return null;
+  if (typeof corpo.custo !== "number" || !Number.isFinite(corpo.custo) || corpo.custo <= 0) {
+    return erro("Custo inválido: informe um número maior que zero, ou deixe vazio.", 400);
+  }
+  return corpo.custo;
+}
+
+async function listarCotacoes(env: Env, ator: Pessoa): Promise<Response> {
+  const permissoes = PERMISSOES[ator.papel];
+  // Ordenada pela data limite: quem precisa de resposta antes vem
+  // primeiro; sem data vai para o fim.
+  const ordem = `ORDER BY (i.data_resposta = '') ASC, i.data_resposta ASC,
+    i.criado_em ASC, i.rowid ASC`;
+  const { results } = await env.DB.prepare(
+    `${SELECT_COTACAO} WHERE i.apagado_em IS NULL ${ordem}`,
+  )
+    .bind()
+    .all<LinhaCotacao>();
+  const corpo: Record<string, unknown> = {
+    itens: results.map(cotacaoPublica),
+    permissoes: {
+      cotacoes: permissoes.cotacoes,
+      apagar: permissoes.apagar,
+      restaurar: permissoes.restaurar,
+    },
+    euId: ator.id,
+    papel: ator.papel,
+    autoresVinculados: await autoresVinculados(env, ator.id),
+  };
+  if (permissoes.restaurar) {
+    const apagadas = await env.DB.prepare(
+      `${SELECT_COTACAO} WHERE i.apagado_em IS NOT NULL ORDER BY i.apagado_em DESC, i.rowid DESC`,
+    )
+      .bind()
+      .all<LinhaCotacao>();
+    corpo.apagados = apagadas.results.map(cotacaoPublica);
+  }
+  return json(corpo);
+}
+
+async function criarCotacao(request: Request, env: Env, ator: Pessoa): Promise<Response> {
+  if (!ehLadoComercial(ator)) {
+    return erro("Só Comercial, diretora ou administrador pede cotação.", 403);
+  }
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const chave = chaveEnvio(corpo);
+  if (!chave) return erro("Envio sem chave de conferência. Recarregue a tela e tente de novo.", 400);
+  const permitidos = new Set([
+    "chaveEnvio", "origemTipo", "origemId", ...Object.keys(CAMPOS_COMERCIAL_COTACAO),
+  ]);
+  const extra = Object.keys(corpo).find((campo) => !permitidos.has(campo));
+  if (extra) return erro(`Campo não aceito na cotação: ${extra}. Nada foi salvo.`, 400);
+  const origemTipo = corpo.origemTipo;
+  const origemId = corpo.origemId;
+  if (
+    (origemTipo !== "rfq" && origemTipo !== "oportunidade") ||
+    typeof origemId !== "string" || !origemId
+  ) {
+    return erro("Cotação nasce de uma RFQ ou de uma oportunidade do Pipeline.", 400);
+  }
+  const origem = await buscarItem(env, origemTipo === "rfq" ? "rfqs" : "oportunidades", origemId, false);
+  if (!origem || origem.apagado_em) return erro("Origem não encontrada.", 404);
+  if (origemTipo === "rfq" && origem.exclusiva === 1) {
+    return erro(
+      "Exclusiva Frictape vive no Pipeline: peça a cotação a partir da oportunidade, não da RFQ.",
+      422,
+    );
+  }
+  const enviados = validarCamposCotacao(corpo, CAMPOS_COMERCIAL_COTACAO);
+  if (enviados instanceof Response) return enviados;
+  // Cópia da origem: só o necessário. Texto bruto da RFQ, valor,
+  // probabilidade e próxima ação do Pipeline ficam de fora.
+  let produtosOrigem = "";
+  if (origemTipo === "rfq") {
+    try {
+      const parsed = JSON.parse(origem.produtos ?? "[]") as unknown;
+      if (Array.isArray(parsed)) {
+        produtosOrigem = parsed.filter((p) => typeof p === "string").join(", ");
+      }
+    } catch {
+      produtosOrigem = "";
+    }
+  }
+  const dados: Record<string, string> = {
+    conta: origem.conta,
+    titulo: origem.titulo,
+    referencia: origemTipo === "rfq" ? (origem.referencia ?? "") : "",
+    produtos: produtosOrigem,
+    itens: "",
+    quantidade: "",
+    especificacao: "",
+    certificacoes: "",
+    localEntrega: "",
+    prazoRfq: origemTipo === "rfq" ? (origem.prazo ?? "") : "",
+    dataResposta: "",
+    linkAnexos: "",
+    observacoesComercial: "",
+    ...enviados,
+  };
+  if (!dados.titulo.trim()) return erro("Informe o título da cotação.", 400);
+  if (!dados.conta.trim()) dados.conta = UNCONFIRMED_ACCOUNT;
+  const agora = new Date().toISOString();
+  const id = crypto.randomUUID();
+  let resultado: D1Result;
+  try {
+    resultado = await env.DB.prepare(
+      `INSERT INTO cotacoes (id, chave_envio, origem_tipo, origem_id, status,
+         conta, titulo, referencia, produtos, itens, quantidade, especificacao,
+         certificacoes, local_entrega, prazo_rfq, data_resposta, link_anexos,
+         observacoes_comercial, versao, criado_por, criado_em, atualizado_por, atualizado_em)
+       VALUES (?, ?, ?, ?, 'nova', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+       ON CONFLICT(chave_envio) DO NOTHING`,
+    )
+      .bind(
+        id, chave, origemTipo, origemId,
+        dados.conta, dados.titulo, dados.referencia, dados.produtos, dados.itens,
+        dados.quantidade, dados.especificacao, dados.certificacoes, dados.localEntrega,
+        dados.prazoRfq, dados.dataResposta, dados.linkAnexos, dados.observacoesComercial,
+        ator.id, agora, ator.id, agora,
+      )
+      .run();
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  if (resultado.meta.changes > 0) {
+    await registrarHistoricoCotacao(env, id, "criada", null, "nova", "", ator, agora);
+    const linha = await buscarCotacao(env, id);
+    if (!linha) return erroDoBanco(new Error("cotação não encontrada após gravar"));
+    return json({ item: cotacaoPublica(linha), repetido: false }, 201);
+  }
+  const linha = await env.DB.prepare(`${SELECT_COTACAO} WHERE i.chave_envio = ?`)
+    .bind(chave)
+    .first<LinhaCotacao>();
+  if (!linha) return erroDoBanco(new Error("cotação não encontrada após gravar"));
+  if (linha.criado_por !== ator.id) {
+    return erro("Este envio já foi usado por outra pessoa. Recarregue a tela e tente de novo.", 409);
+  }
+  if (linha.apagado_em) {
+    return json(
+      {
+        erro: `Esta cotação foi apagada por ${linha.apagado_nome ?? "outra pessoa"}. O que você digitou foi mantido.`,
+        apagado: true,
+        ...(PERMISSOES[ator.papel].restaurar ? { atual: cotacaoPublica(linha) } : {}),
+      },
+      410,
+    );
+  }
+  const mesmoConteudo =
+    linha.origem_tipo === origemTipo && linha.origem_id === origemId &&
+    linha.conta === dados.conta && linha.titulo === dados.titulo &&
+    linha.referencia === dados.referencia && linha.produtos === dados.produtos &&
+    linha.itens === dados.itens && linha.quantidade === dados.quantidade &&
+    linha.especificacao === dados.especificacao &&
+    linha.certificacoes === dados.certificacoes &&
+    linha.local_entrega === dados.localEntrega && linha.prazo_rfq === dados.prazoRfq &&
+    linha.data_resposta === dados.dataResposta && linha.link_anexos === dados.linkAnexos &&
+    linha.observacoes_comercial === dados.observacoesComercial;
+  if (!mesmoConteudo) {
+    return json(
+      {
+        erro: "O primeiro envio já tinha sido gravado, mas com conteúdo diferente do que você mudou depois. Confira a cotação na lista, revise o que digitou e salve.",
+        repetidoDiferente: true,
+        atual: cotacaoPublica(linha),
+      },
+      409,
+    );
+  }
+  return json({ item: cotacaoPublica(linha), repetido: true }, 200);
+}
+
+const STATUS_EDITA_COMERCIAL: StatusCotacao[] = ["nova", "solicitada", "devolvida"];
+const STATUS_EDITA_COMPRAS: StatusCotacao[] = ["solicitada", "em-cotacao"];
+
+async function alterarCotacao(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  id: string,
+): Promise<Response> {
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const permitidos = new Set([
+    "versao", "status", "motivo", "custo",
+    ...Object.keys(CAMPOS_COMERCIAL_COTACAO),
+    ...Object.keys(CAMPOS_COMPRAS_COTACAO),
+  ]);
+  const extra = Object.keys(corpo).find((campo) => !permitidos.has(campo));
+  if (extra) return erro(`Campo não aceito na cotação: ${extra}. Nada foi salvo.`, 400);
+  const versao = corpo.versao;
+  if (typeof versao !== "number" || !Number.isInteger(versao) || versao < 1) {
+    return erro("Edição sem a versão conferida. Atualize a tela e tente de novo.", 400);
+  }
+  const atual = await buscarCotacao(env, id);
+  if (!atual) return erro("Cotação não encontrada.", 404);
+  if (atual.apagado_em) {
+    return json(
+      {
+        erro: `Esta cotação foi apagada por ${atual.apagado_nome ?? "outra pessoa"}. O que você digitou foi mantido.`,
+        apagado: true,
+        ...(PERMISSOES[ator.papel].restaurar ? { atual: cotacaoPublica(atual) } : {}),
+      },
+      410,
+    );
+  }
+
+  const camposComercial = Object.keys(CAMPOS_COMERCIAL_COTACAO).filter((c) => c in corpo);
+  const camposCompras = [
+    ...Object.keys(CAMPOS_COMPRAS_COTACAO).filter((c) => c in corpo),
+    ...("custo" in corpo ? ["custo"] : []),
+  ];
+  if (camposComercial.length > 0) {
+    if (!ehLadoComercial(ator)) {
+      return erro("Compras não edita os campos do Comercial.", 403);
+    }
+    if (!STATUS_EDITA_COMERCIAL.includes(atual.status)) {
+      return erro(
+        "Campos do Comercial só mudam com a cotação nova, solicitada ou devolvida.",
+        422,
+      );
+    }
+  }
+  if (camposCompras.length > 0) {
+    if (!ehLadoCompras(ator)) {
+      return erro("Comercial não edita os campos de Compras.", 403);
+    }
+    if (!STATUS_EDITA_COMPRAS.includes(atual.status)) {
+      return erro(
+        "Campos de Compras só mudam com a cotação solicitada ou em cotação.",
+        422,
+      );
+    }
+  }
+
+  const valoresComercial = validarCamposCotacao(corpo, CAMPOS_COMERCIAL_COTACAO);
+  if (valoresComercial instanceof Response) return valoresComercial;
+  const valoresCompras = validarCamposCotacao(corpo, CAMPOS_COMPRAS_COTACAO);
+  if (valoresCompras instanceof Response) return valoresCompras;
+  const custo = custoDoCorpo(corpo);
+  if (custo instanceof Response) return custo;
+  if (valoresComercial.titulo !== undefined && !valoresComercial.titulo) {
+    return erro("Informe o título da cotação.", 400);
+  }
+
+  let novoStatus: StatusCotacao | null = null;
+  let motivo = "";
+  if ("motivo" in corpo) {
+    const bruto = textoDoCorpo(corpo, "motivo", 2000);
+    if (bruto === null) return erro("Motivo inválido.", 400);
+    motivo = bruto.trim();
+  }
+  if ("status" in corpo && corpo.status !== atual.status) {
+    if (!(STATUS_COTACAO as readonly string[]).includes(corpo.status as string)) {
+      return erro("Escolha um status válido.", 400);
+    }
+    novoStatus = corpo.status as StatusCotacao;
+    const transicao = transicaoCotacao(atual.status, novoStatus);
+    if (!transicao) {
+      return erro(
+        `Cotação ${atual.status} não vai para ${novoStatus}. Nada foi alterado.`,
+        422,
+      );
+    }
+    const pode =
+      transicao.lado === "comercial" ? ehLadoComercial(ator) : ehLadoCompras(ator);
+    if (!pode) {
+      return erro(
+        transicao.lado === "comercial"
+          ? "Só Comercial, diretora ou administrador faz esta mudança de status."
+          : "Só Compras ou administrador faz esta mudança de status.",
+        403,
+      );
+    }
+    if (transicao.motivoObrigatorio && !motivo) {
+      return erro("Informe o motivo desta mudança de status.", 400);
+    }
+    if (novoStatus === "cotada") {
+      const final = {
+        custo: "custo" in corpo ? custo : atual.custo,
+        moeda: valoresCompras.moeda ?? atual.moeda,
+        incoterm: valoresCompras.incoterm ?? atual.incoterm,
+        leadTime: valoresCompras.leadTime ?? atual.lead_time,
+        validadeCotacao: valoresCompras.validadeCotacao ?? atual.validade_cotacao,
+      };
+      const faltando = [
+        ...(final.custo === null ? ["custo"] : []),
+        ...(final.moeda ? [] : ["moeda"]),
+        ...(final.incoterm ? [] : ["incoterm"]),
+        ...(final.leadTime ? [] : ["lead time"]),
+        ...(final.validadeCotacao ? [] : ["validade da cotação"]),
+      ];
+      if (faltando.length > 0) {
+        return erro(
+          `Para marcar cotada, informe: ${faltando.join(", ")}. Nada foi alterado.`,
+          400,
+        );
+      }
+    }
+  }
+  if (camposComercial.length === 0 && camposCompras.length === 0 && !novoStatus) {
+    return erro("Nada para salvar nesta cotação.", 400);
+  }
+
+  const agora = new Date().toISOString();
+  const atribuicoes: string[] = [];
+  const valores: unknown[] = [];
+  for (const [campo, valor] of Object.entries(valoresComercial)) {
+    atribuicoes.push(`${CAMPOS_COMERCIAL_COTACAO[campo].coluna} = ?`);
+    valores.push(valor);
+  }
+  for (const [campo, valor] of Object.entries(valoresCompras)) {
+    atribuicoes.push(`${CAMPOS_COMPRAS_COTACAO[campo].coluna} = ?`);
+    valores.push(valor);
+  }
+  if ("custo" in corpo) {
+    atribuicoes.push("custo = ?");
+    valores.push(custo);
+  }
+  if (novoStatus) {
+    atribuicoes.push("status = ?");
+    valores.push(novoStatus);
+  }
+  let resultado: D1Result;
+  try {
+    resultado = await env.DB.prepare(
+      `UPDATE cotacoes SET ${atribuicoes.join(", ")},
+         versao = versao + 1, atualizado_por = ?, atualizado_em = ?
+       WHERE id = ? AND versao = ? AND apagado_em IS NULL`,
+    )
+      .bind(...valores, ator.id, agora, id, versao)
+      .run();
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  const linha = await buscarCotacao(env, id);
+  if (!linha) return erro("Cotação não encontrada.", 404);
+  if (resultado.meta.changes === 0) {
+    if (linha.apagado_em) {
+      return json(
+        {
+          erro: `Esta cotação foi apagada por ${linha.apagado_nome ?? "outra pessoa"}. O que você digitou foi mantido.`,
+          apagado: true,
+          ...(PERMISSOES[ator.papel].restaurar ? { atual: cotacaoPublica(linha) } : {}),
+        },
+        410,
+      );
+    }
+    return json(
+      {
+        erro: `Outra pessoa alterou esta cotação (${linha.atualizado_nome ?? "equipe"}). Confira a versão atual antes de salvar.`,
+        conflito: true,
+        atual: cotacaoPublica(linha),
+      },
+      409,
+    );
+  }
+  const acao = novoStatus
+    ? `status:${atual.status}->${novoStatus}`
+    : camposCompras.length > 0 && camposComercial.length === 0
+      ? "edicao-compras"
+      : camposComercial.length > 0 && camposCompras.length === 0
+        ? "edicao-comercial"
+        : "edicao";
+  const camposAlterados = [...camposComercial, ...camposCompras];
+  const motivoHistorico = [
+    motivo,
+    camposAlterados.length > 0 ? `Campos alterados: ${camposAlterados.join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  await registrarHistoricoCotacao(
+    env, id, acao, atual.status, novoStatus ?? atual.status, motivoHistorico, ator, agora,
+  );
+  return json({ item: cotacaoPublica(linha) });
+}
+
+async function apagarCotacao(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  id: string,
+): Promise<Response> {
+  const permissoes = PERMISSOES[ator.papel];
+  if (permissoes.apagar === "nada") return erro("Seu papel não apaga cotações.", 403);
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const versao = corpo.versao;
+  if (typeof versao !== "number" || !Number.isInteger(versao) || versao < 1) {
+    return erro("Exclusão sem a versão conferida. Atualize a tela e tente de novo.", 400);
+  }
+  const atual = await buscarCotacao(env, id);
+  if (!atual) return erro("Cotação não encontrada.", 404);
+  if (atual.apagado_em) {
+    return json({ erro: "Esta cotação já foi apagada.", apagado: true }, 410);
+  }
+  if (permissoes.apagar === "proprio" && !(await ehProprio(env, ator, atual.criado_por))) {
+    return erro("Você só apaga o que criou.", 403);
+  }
+  const agora = new Date().toISOString();
+  let resultado: D1Result;
+  try {
+    resultado = await env.DB.prepare(
+      `UPDATE cotacoes SET apagado_por = ?, apagado_em = ?, versao = versao + 1,
+         atualizado_por = ?, atualizado_em = ?
+       WHERE id = ? AND versao = ? AND apagado_em IS NULL`,
+    )
+      .bind(ator.id, agora, ator.id, agora, id, versao)
+      .run();
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  const linha = await buscarCotacao(env, id);
+  if (!linha) return erro("Cotação não encontrada.", 404);
+  if (resultado.meta.changes === 0) {
+    return json(
+      {
+        erro: `Outra pessoa alterou esta cotação (${linha.atualizado_nome ?? "equipe"}). Confira a versão atual antes de apagar.`,
+        conflito: true,
+        atual: cotacaoPublica(linha),
+      },
+      409,
+    );
+  }
+  await registrarHistoricoCotacao(
+    env, id, "apagada", atual.status, atual.status, "", ator, agora,
+  );
+  return json({ item: cotacaoPublica(linha) });
+}
+
+async function restaurarCotacao(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  id: string,
+): Promise<Response> {
+  if (!PERMISSOES[ator.papel].restaurar) {
+    return erro("Só administrador ou diretora recupera cotação apagada.", 403);
+  }
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const atual = await buscarCotacao(env, id);
+  if (!atual) return erro("Cotação não encontrada.", 404);
+  const agora = new Date().toISOString();
+  let resultado: D1Result;
+  try {
+    resultado = await env.DB.prepare(
+      `UPDATE cotacoes SET apagado_por = NULL, apagado_em = NULL,
+         restaurado_por = ?, restaurado_em = ?, versao = versao + 1,
+         atualizado_por = ?, atualizado_em = ?
+       WHERE id = ? AND apagado_em IS NOT NULL`,
+    )
+      .bind(ator.id, agora, ator.id, agora, id)
+      .run();
+  } catch (problema) {
+    return erroDoBanco(problema);
+  }
+  if (resultado.meta.changes === 0) return erro("Esta cotação não está apagada.", 409);
+  await registrarHistoricoCotacao(
+    env, id, "restaurada", atual.status, atual.status, "", ator, agora,
+  );
+  const linha = await buscarCotacao(env, id);
+  if (!linha) return erro("Cotação não encontrada.", 404);
+  return json({ item: cotacaoPublica(linha) });
+}
+
+interface LinhaHistoricoCotacao {
+  acao: string;
+  de_status: string | null;
+  para_status: string | null;
+  motivo: string;
+  feito_em: string;
+  feito_nome: string | null;
+}
+
+async function historicoCotacao(env: Env, id: string) {
+  const { results } = await env.DB.prepare(
+    `SELECT h.acao, h.de_status, h.para_status, h.motivo, h.feito_em,
+       COALESCE(p.nome, vp.nome, a.nome) AS feito_nome
+     FROM cotacoes_historico h
+     LEFT JOIN pessoas p ON p.id = h.feito_por
+     LEFT JOIN autores_backup a ON a.id = h.feito_por
+     LEFT JOIN vinculos_autor_backup v ON v.autor_id = h.feito_por
+     LEFT JOIN pessoas vp ON vp.id = v.pessoa_id
+     WHERE h.cotacao_id = ?
+     ORDER BY h.feito_em ASC, h.rowid ASC`,
+  )
+    .bind(id)
+    .all<LinhaHistoricoCotacao>();
+  return results.map((linha) => ({
+    acao: linha.acao,
+    deStatus: linha.de_status,
+    paraStatus: linha.para_status,
+    motivo: linha.motivo,
+    feitoPorNome: linha.feito_nome ?? "pessoa removida",
+    feitoEm: linha.feito_em,
+  }));
+}
+
+async function atenderCotacoes(
+  request: Request,
+  env: Env,
+  ator: Pessoa,
+  resto: string,
+): Promise<Response> {
+  if (ladoCotacoes(ator) === "nenhum") {
+    return erro("Seu papel não acessa Cotações.", 403);
+  }
+  if (resto === "") {
+    if (request.method === "GET") return listarCotacoes(env, ator);
+    if (request.method === "POST") return criarCotacao(request, env, ator);
+    return erro("Método não permitido.", 405);
+  }
+  const restaurar = resto.match(/^\/([^/]+)\/restaurar$/);
+  if (restaurar) {
+    if (request.method !== "POST") return erro("Método não permitido.", 405);
+    const idRestaurar = decodificarId(restaurar[1]);
+    if (idRestaurar === null) return erro("Endereço inválido.", 400);
+    return restaurarCotacao(request, env, ator, idRestaurar);
+  }
+  const item = resto.match(/^\/([^/]+)$/);
+  if (item) {
+    const id = decodificarId(item[1]);
+    if (id === null) return erro("Endereço inválido.", 400);
+    if (request.method === "GET") {
+      const linha = await buscarCotacao(env, id);
+      if (!linha) return erro("Cotação não encontrada.", 404);
+      if (linha.apagado_em && !PERMISSOES[ator.papel].restaurar) {
+        return json({ erro: "Esta cotação foi apagada.", apagado: true }, 410);
+      }
+      return json({
+        item: cotacaoPublica(linha),
+        historico: await historicoCotacao(env, id),
+      });
+    }
+    if (request.method === "PATCH") return alterarCotacao(request, env, ator, id);
+    if (request.method === "DELETE") return apagarCotacao(request, env, ator, id);
+    return erro("Método não permitido.", 405);
+  }
+  return erro("Rota de API não encontrada.", 404);
+}
 
 // --- Workspace compartilhado -------------------------------------------------
 
@@ -4813,6 +5607,11 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
   const backup = url.pathname.match(/^\/api\/backup(\/.*)?$/);
   if (backup) {
     return atenderBackup(request, env, ator, backup[1] ?? "");
+  }
+
+  const cotacoes = url.pathname.match(/^\/api\/cotacoes(\/.*)?$/);
+  if (cotacoes) {
+    return atenderCotacoes(request, env, ator, cotacoes[1] ?? "");
   }
 
   const workspace = url.pathname.match(/^\/api\/workspace(\/.*)?$/);
