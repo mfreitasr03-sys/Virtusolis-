@@ -21,6 +21,7 @@ const ROTULO_TIPO: Record<TipoBackup, string> = {
   workspace: "Workspace",
   autores: "Autores (id e nome)",
   vinculos: "Vínculos de autor restaurado",
+  gestao90: "Gestão 90 dias",
 };
 
 function baixarJson(conteudo: string, nome: string) {
@@ -205,13 +206,13 @@ export default function BackupSection() {
         <article className="card">
           <h3>Backup compartilhado (administrador)</h3>
           <p>
-            Exporta RFQs com texto completo, Pipeline, Workspace e os
+            Exporta RFQs com texto completo, Pipeline, Workspace, Gestão 90 dias e os
             vínculos de autor restaurado do banco, incluindo apagados,
             autoria, datas e versões. Não leva e-mails,
             papéis nem a lista de pessoas: só id e nome de quem aparece como
             autor, editor ou quem apagou. A base de contas e contatos do
             Radar não entra neste backup: ela se recupera reimportando a
-            planilha oficial no BD Radar. O arquivo contém dados da empresa
+            planilha oficial no BD Radar. A tarefa pessoal Frictape não entra, por ser individual. O arquivo contém dados da empresa
             e deve ser
             guardado em local seguro.
           </p>

@@ -10,13 +10,14 @@
  * servidor confere o papel em cada pedido.
  */
 
-export type TipoBackup = "rfqs" | "oportunidades" | "workspace" | "autores" | "vinculos";
+export type TipoBackup = "rfqs" | "oportunidades" | "workspace" | "autores" | "vinculos" | "gestao90";
 export const TIPOS_BACKUP: TipoBackup[] = [
   "rfqs",
   "oportunidades",
   "workspace",
   "autores",
   "vinculos",
+  "gestao90",
 ];
 
 export interface ArquivoBackup {
@@ -76,6 +77,7 @@ const LIMITE_PAGINA: Record<TipoBackup, number> = {
   workspace: 100,
   autores: 200,
   vinculos: 200,
+  gestao90: 1,
 };
 
 export type ResultadoExportacao =
@@ -124,7 +126,7 @@ export async function exportarBackupCompartilhado(
         ok: true,
         arquivo: {
           sistema: "virtusolis-ai-hub",
-          versao: 2,
+          versao: 3,
           exportadoEm: agora().toISOString(),
           dados,
         },
@@ -157,7 +159,7 @@ export function lerArquivoBackup(texto: string): ArquivoBackup | { aviso: string
         "Este é o arquivo antigo do navegador, que não entra na restauração compartilhada: ele não tem os ids, a autoria e as datas do banco. Exporte o backup compartilhado e restaure esse arquivo.",
     };
   }
-  if (arquivo.sistema !== "virtusolis-ai-hub" || arquivo.versao !== 2 ||
+  if (arquivo.sistema !== "virtusolis-ai-hub" || (arquivo.versao !== 2 && arquivo.versao !== 3) ||
       typeof arquivo.dados !== "object" || arquivo.dados === null) {
     return { aviso: "Versão de arquivo de backup desconhecida. Nada foi restaurado." };
   }
@@ -175,7 +177,7 @@ export function lerArquivoBackup(texto: string): ArquivoBackup | { aviso: string
   }
   return {
     sistema: "virtusolis-ai-hub",
-    versao: 2,
+    versao: arquivo.versao as number,
     exportadoEm: typeof arquivo.exportadoEm === "string" ? arquivo.exportadoEm : "",
     dados,
   };
@@ -191,18 +193,18 @@ export function partirArquivo(
 ): Record<TipoBackup, Record<string, unknown>[]>[] {
   const partes: Record<TipoBackup, Record<string, unknown>[]>[] = [];
   let atual: Record<TipoBackup, Record<string, unknown>[]> = {
-    rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [],
+    rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [], gestao90: [],
   };
   let bytesAtual = 2;
   let itensAtual = 0;
   const fechar = () => {
     if (itensAtual > 0) partes.push(atual);
-    atual = { rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [] };
+    atual = { rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [], gestao90: [] };
     bytesAtual = 2;
     itensAtual = 0;
   };
   for (const tipo of TIPOS_BACKUP) {
-    for (const item of arquivo.dados[tipo]) {
+    for (const item of arquivo.dados[tipo] ?? []) {
       const bytes = new TextEncoder().encode(JSON.stringify(item)).length + 1;
       if (itensAtual > 0 &&
           (bytesAtual + bytes > TETO_PARTE_BYTES || itensAtual >= TETO_ITENS_PARTE)) {

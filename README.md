@@ -170,3 +170,11 @@ roda sobre os arquivos de publicação servidos pelo wrangler).
   “Modalidade a confirmar”; margem nunca vaza para a minuta à fábrica.
 - Virtusolis não atende onshore; Wolf Safety é cross-sell, não abre conta.
 - Nada inventado: sem métrica, preço, prazo ou vencedor sem fonte.
+
+
+Gestão 90 dias (`/gestao-90-dias`) é restrita ao administrador e à
+diretora: scorecard ponderado com meta de 80%, plano 30/60/90,
+baseline, handoff Comercial-Compras e rotina semanal, sem substituir
+CRM, ERP ou sistema tributário. A tarefa pessoal Frictape só aparece
+na conta do administrador e não entra no backup; o documento da
+Gestão 90 dias entra no backup versão 3 (versão 2 continua legível).

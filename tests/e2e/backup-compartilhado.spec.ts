@@ -45,7 +45,7 @@ for (const width of WIDTHS) {
       const arquivo = JSON.parse(
         readFileSync((await download.path()) as string).toString(),
       );
-      expect(arquivo.versao).toBe(2);
+      expect(arquivo.versao).toBe(3);
       expect(
         arquivo.dados.workspace.some(
           (item: { texto: string }) => item.texto === texto,

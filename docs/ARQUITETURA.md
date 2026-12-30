@@ -622,3 +622,29 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   versionados,
   Caçador de portal, envio real,
   abordagem de pessoas, deploy e cobrança.
+
+
+### Gestão dos 90 dias (meta individual)
+
+- Tela `/gestao-90-dias` e API `/api/gestao-90` são restritas a
+  **administrador e diretora** no servidor; comercial, procurement,
+  processos e estagiária não veem o item no menu e recebem 403 sem
+  nenhum dado. É a meta individual do Coordenador Comercial, não um
+  módulo da equipe.
+- Documento único versionado em `gestao_90`
+  (`migrations/0009_gestao_90_dias.sql`): scorecard com pesos
+  20/20/15/15/10/10/5/5 e meta mínima de 80% (score só fecha com
+  nota em todos os critérios, calculado no servidor), plano 30/60/90
+  com responsável, prazo, status e evidência, baseline de prazo de
+  proposta e conversão com fonte única, handoff Comercial-Compras com
+  SLA e devolução motivada, rotina semanal e qualidade do CRM.
+- CRM, ERP e sistema tributário continuam oficiais e donos dos dados
+  deles: não há integração nem cadastro duplicado nesta etapa.
+- A tarefa pessoal Frictape fica em `gestao_90_tarefa_pessoal`, por
+  pessoa, e só o administrador dono a lê ou grava. A diretora vê a
+  nota e a evidência do critério Frictape no scorecard, não a tarefa
+  nem o certificado pessoal.
+- Backup: arquivo versão 3 inclui o documento da Gestão 90 dias
+  (restaurar só acrescenta se ainda não existir; existente diferente
+  é contado e não sobrescrito). Arquivo versão 2 continua restaurável.
+  A tarefa pessoal Frictape fica fora do backup, por ser individual.

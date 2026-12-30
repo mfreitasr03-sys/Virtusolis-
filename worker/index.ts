@@ -43,6 +43,10 @@ import {
   validarSugestoesIa,
 } from "../src/domain/leituraIa";
 import type { SeedData } from "../src/domain/types";
+import {
+  gestao90Padrao, score90, tarefaPessoalPadrao,
+  validarGestao90, validarTarefaPessoal90, type Gestao90,
+} from "../src/domain/gestao90";
 
 interface D1Result {
   meta: { changes: number; rows_written?: number };
@@ -100,14 +104,15 @@ const PERMISSOES: Record<
     gerenciarPessoas: boolean;
     backup: boolean;
     importarBase: boolean;
+    gestao90: boolean;
   }
 > = {
-  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true },
-  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false },
-  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false },
-  procurement: { verMargem: false, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false },
-  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false },
-  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false },
+  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true },
+  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true },
+  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false },
+  procurement: { verMargem: false, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false },
+  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false },
+  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false },
 };
 
 interface Pessoa {
@@ -1775,7 +1780,7 @@ async function atenderWorkspace(
 // quando. O arquivo pode ter sido alterado à mão: a autoria dele é
 // exibida, mas não vale como prova.
 
-const BACKUP_VERSAO = 2;
+const BACKUP_VERSAO = 3;
 const LIMITE_CORPO_PARTE = 1_900_000;
 const LIMITE_BLOCO_BYTES = 2_000_000;
 const MAX_PARTES = 1_000;
@@ -1793,8 +1798,8 @@ const CANAL_DA_ORIGEM: Record<string, string> = {
   translator: "#comex-importacao",
 };
 
-type TipoBackup = "rfqs" | "oportunidades" | "workspace" | "autores" | "vinculos";
-const TIPOS_BACKUP: TipoBackup[] = ["rfqs", "oportunidades", "workspace", "autores", "vinculos"];
+type TipoBackup = "rfqs" | "oportunidades" | "workspace" | "autores" | "vinculos" | "gestao90";
+const TIPOS_BACKUP: TipoBackup[] = ["rfqs", "oportunidades", "workspace", "autores", "vinculos", "gestao90"];
 
 interface MarcaBackup {
   rfqs: [number, number];
@@ -1802,6 +1807,7 @@ interface MarcaBackup {
   workspace: [number, number];
   autores: [number, number];
   vinculos: string;
+  gestao90: [number, number];
 }
 
 async function marcaBackup(env: Env): Promise<MarcaBackup> {
@@ -1814,6 +1820,8 @@ async function marcaBackup(env: Env): Promise<MarcaBackup> {
        (SELECT COUNT(*) FROM workspace_itens) AS ws_total,
        (SELECT COALESCE(SUM(versao), 0) FROM workspace_itens) AS ws_versao,
        (SELECT COUNT(*) FROM autores_backup) AS autores_total,
+       (SELECT COUNT(*) FROM gestao_90) AS gestao_total,
+       (SELECT COALESCE(SUM(versao), 0) FROM gestao_90) AS gestao_versao,
        (SELECT COALESCE(GROUP_CONCAT(autor_id || '>' || pessoa_id || '>' ||
           vinculado_por || '>' || vinculado_em, '|'), '')
         FROM (SELECT * FROM vinculos_autor_backup ORDER BY autor_id)) AS vinculos`,
@@ -1827,6 +1835,7 @@ async function marcaBackup(env: Env): Promise<MarcaBackup> {
     workspace: [Number(l.ws_total ?? 0), Number(l.ws_versao ?? 0)],
     autores: [Number(l.autores_total ?? 0), 0],
     vinculos: String(l.vinculos ?? ""),
+    gestao90: [Number(l.gestao_total ?? 0), Number(l.gestao_versao ?? 0)],
   };
 }
 
@@ -1846,6 +1855,7 @@ const AUTORES_UNIAO = [
      SELECT autor_id AS id FROM vinculos_autor_backup
      UNION SELECT vinculado_por FROM vinculos_autor_backup
    )`,
+  `SELECT atualizado_por AS id FROM gestao_90`,
 ].join(" UNION ");
 
 function autoriaArquivo(linha: Record<string, unknown>) {
@@ -1901,6 +1911,17 @@ async function exportarBackup(request: Request, env: Env): Promise<Response> {
     itens = results.map((linha) => ({
       autorId: linha.autor_id, pessoaId: linha.pessoa_id,
       vinculadoPor: linha.vinculado_por, vinculadoEm: linha.vinculado_em,
+    }));
+  } else if (tipo === "gestao90") {
+    // Documento da Gestão 90 dias entra no backup; a tarefa pessoal
+    // Frictape fica fora, por ser individual do administrador.
+    const { results } = await env.DB.prepare(
+      "SELECT dados, versao, atualizado_por, atualizado_em FROM gestao_90 WHERE id = 1 AND ? = '' LIMIT ?",
+    ).bind(depois, limite).all<Record<string, unknown>>();
+    itens = results.map((linha) => ({
+      id: "gestao-90", dados: JSON.parse(String(linha.dados)),
+      versao: linha.versao, atualizadoPor: linha.atualizado_por,
+      atualizadoEm: linha.atualizado_em,
     }));
   } else if (tipo === "rfqs") {
     const { results } = await env.DB.prepare(
@@ -1971,6 +1992,7 @@ const CAMPOS_BACKUP: Record<TipoBackup, string[]> = {
   workspace: [...CAMPOS_COMUNS, "seq", "canal", "tipo", "origem", "titulo", "texto"],
   autores: ["id", "nome"],
   vinculos: ["autorId", "pessoaId", "vinculadoPor", "vinculadoEm"],
+  gestao90: ["id", "dados", "versao", "atualizadoPor", "atualizadoEm"],
 };
 
 function comprimento(texto: string): number {
@@ -2038,6 +2060,13 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
   }
   if (!idValido(registro.id)) return invalido;
 
+  if (tipo === "gestao90") {
+    return registro.id === "gestao-90" && validarGestao90(registro.dados) &&
+        Number.isInteger(registro.versao) && (registro.versao as number) >= 1 && (registro.versao as number) <= 1_000_000 &&
+        idValido(registro.atualizadoPor) && dataValida(registro.atualizadoEm)
+      ? { invalido: false, regraDiferente: false }
+      : invalido;
+  }
   if (tipo === "autores") {
     return textoValido(registro.nome, 120, true)
       ? { invalido: false, regraDiferente: false }
@@ -2146,6 +2175,7 @@ interface LinhaRestauracao {
   marca: string | null;
   conferencia: string | null;
   resultado: string | null;
+  versao_arquivo?: number;
 }
 
 async function restauracaoAtual(env: Env): Promise<LinhaRestauracao | null> {
@@ -2164,7 +2194,7 @@ async function iniciarRestauracao(
 ): Promise<Response> {
   const corpo = await lerCorpo(request);
   if (corpo instanceof Response) return corpo;
-  if (corpo.versao !== BACKUP_VERSAO) {
+  if (corpo.versao !== BACKUP_VERSAO && corpo.versao !== 2) {
     return erro(
       corpo.versao === 1
         ? "Este é o arquivo antigo do navegador, que não entra na restauração compartilhada: ele não tem os ids, a autoria e as datas do banco. Exporte o backup compartilhado e restaure esse arquivo."
@@ -2184,16 +2214,16 @@ async function iniciarRestauracao(
       env.DB.prepare("DELETE FROM backup_partes").bind(),
       env.DB.prepare(
         `INSERT INTO backup_restauracao
-           (id, restauracao_id, iniciado_por, estado, total_partes, marca, conferencia, resultado, atualizado_em)
-         VALUES (1, ?, ?, 'preparando', ?, NULL, NULL, NULL, ?)
+           (id, restauracao_id, iniciado_por, estado, total_partes, marca, conferencia, resultado, atualizado_em, versao_arquivo)
+         VALUES (1, ?, ?, 'preparando', ?, NULL, NULL, NULL, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            restauracao_id = excluded.restauracao_id,
            iniciado_por = excluded.iniciado_por,
            estado = 'preparando',
            total_partes = excluded.total_partes,
            marca = NULL, conferencia = NULL, resultado = NULL,
-           atualizado_em = excluded.atualizado_em`,
-      ).bind(restauracaoId, ator.id, corpo.totalPartes, agora),
+           atualizado_em = excluded.atualizado_em, versao_arquivo = excluded.versao_arquivo`,
+      ).bind(restauracaoId, ator.id, corpo.totalPartes, agora, corpo.versao),
     ]);
   } catch (problema) {
     return erroDoBanco(problema);
@@ -2223,6 +2253,9 @@ async function receberParte(request: Request, env: Env, ator: Pessoa): Promise<R
   const bloco = blocoBruto as Record<string, unknown>;
   if (Object.keys(bloco).some((tipo) => !TIPOS_BACKUP.includes(tipo as TipoBackup))) {
     return erro("Parte do arquivo com tipo desconhecido. Nada foi restaurado.", 400);
+  }
+  if ((atual.versao_arquivo ?? 2) < 3 && Array.isArray(bloco.gestao90) && bloco.gestao90.length > 0) {
+    return erro("Arquivo versão 2 não contém Gestão 90 dias. Nada foi restaurado.", 400);
   }
   const blocoNormalizado: Record<string, unknown[]> = {};
   const resumo: Record<string, { invalidos: number; regraDiferente: number }> = {};
@@ -2336,6 +2369,9 @@ const REFS_ARQUIVO_SQL = [
      UNION SELECT json_extract(value, '$.vinculadoPor')
      FROM backup_partes p, json_each(p.bloco, '$.vinculos')
    )`,
+  `SELECT json_extract(value, '$.atualizadoPor') AS id
+   FROM backup_partes p, json_each(p.bloco, '$.gestao90')
+   WHERE json_extract(value, '$.atualizadoPor') IS NOT NULL`,
 ].join(" UNION ");
 
 // Citações por item, para dizer quantos itens citam o autor ausente.
@@ -2360,6 +2396,10 @@ const CITACOES_ARQUIVO_SQL = [
             json_extract(value, '$.autorId')
      FROM backup_partes p, json_each(p.bloco, '$.vinculos')
    )`,
+  `SELECT json_extract(value, '$.atualizadoPor') AS autor,
+          json_extract(value, '$.id') AS item
+   FROM backup_partes p, json_each(p.bloco, '$.gestao90')
+   WHERE json_extract(value, '$.atualizadoPor') IS NOT NULL`,
 ].join(" UNION ");
 
 const ITEM_VALIDO = `f.ordem = 1 AND COALESCE(json_extract(f.item, '$._invalido'), 0) <> 1`;
@@ -2423,6 +2463,25 @@ async function conferirRestauracao(
       regraDiferente: 0,
     };
   }
+  const gestaoLinha = await env.DB.prepare(
+    `SELECT COUNT(*) AS total,
+       COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND e.id IS NULL THEN 1 ELSE 0 END), 0) AS novos,
+       COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND e.id IS NOT NULL
+         AND e.dados = json_extract(f.item, '$.dados')
+         AND e.versao = ${JE("versao")} THEN 1 ELSE 0 END), 0) AS iguais,
+       COALESCE(SUM(CASE WHEN NOT (${ITEM_VALIDO}) THEN 1 ELSE 0 END), 0) AS invalidos
+     FROM ${ITENS_RANQUEADOS("gestao90")}
+     LEFT JOIN gestao_90 e ON e.id = 1`,
+  ).bind().first<Record<string, number>>();
+  const gestaoTotal = gestaoLinha?.total ?? 0;
+  const gestaoNovos = gestaoLinha?.novos ?? 0;
+  const gestaoIguais = gestaoLinha?.iguais ?? 0;
+  const gestaoInvalidos = gestaoLinha?.invalidos ?? 0;
+  totais.gestao90 = {
+    total: gestaoTotal, novos: gestaoNovos, iguais: gestaoIguais,
+    diferentes: gestaoTotal - gestaoNovos - gestaoIguais - gestaoInvalidos,
+    invalidos: gestaoInvalidos, regraDiferente: 0,
+  };
   const autoresLinha = await env.DB.prepare(
     `SELECT COUNT(*) AS total,
        COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND p.id IS NULL AND a.id IS NULL THEN 1 ELSE 0 END), 0) AS novos,
@@ -2547,7 +2606,7 @@ async function conferirRestauracao(
   const estimativaLinhasGravadas =
     totais.rfqs.novos * 3 + totais.oportunidades.novos * 3 +
     totais.workspace.novos * 4 + totais.autores.novos * 2 +
-    totais.vinculos.novos * 2 +
+    totais.vinculos.novos * 2 + totais.gestao90.novos * 2 +
     atual.total_partes + 1;
   const conferencia = {
     totais,
@@ -2741,6 +2800,14 @@ async function confirmarRestauracao(
               WHERE e.seq = json_extract(item, '$.seq'))
          ORDER BY json_extract(item, '$.seq'), json_extract(item, '$.id')`,
       ).bind(ator.id, agora),
+      env.DB.prepare(
+        `INSERT INTO gestao_90 (id, dados, versao, atualizado_por, atualizado_em)
+         SELECT 1, json_extract(f.item, '$.dados'), ${JE("versao")},
+           ${JE("atualizadoPor")}, ${JE("atualizadoEm")}
+         FROM ${ITENS_ARQUIVO("gestao90")}
+         WHERE COALESCE(json_extract(f.item, '$._invalido'), 0) <> 1
+           AND NOT EXISTS (SELECT 1 FROM gestao_90 e WHERE e.id = 1)`,
+      ).bind(),
       env.DB.prepare("DELETE FROM backup_partes").bind(),
       env.DB.prepare(
         `UPDATE backup_restauracao
@@ -4177,6 +4244,99 @@ async function atenderRadar(
 }
 
 
+
+// --- Gestão dos 90 dias ---------------------------------------------------
+// Meta individual do Coordenador Comercial: só administrador e diretora.
+// Outros papéis recebem 403 sem nenhum dado. A tarefa pessoal Frictape
+// é separada e só o administrador dono a lê ou grava; a diretora vê o
+// scorecard (inclusive a nota do critério) e o plano, não a tarefa.
+
+async function lerGestao90(env: Env): Promise<{ dados: Gestao90; versao: number }> {
+  const linha = await env.DB.prepare("SELECT dados, versao FROM gestao_90 WHERE id = 1")
+    .bind().first<{ dados: string; versao: number }>();
+  if (!linha) return { dados: gestao90Padrao(), versao: 0 };
+  const dados = JSON.parse(linha.dados) as unknown;
+  if (!validarGestao90(dados)) throw new Error("gestao90 inválida no banco");
+  return { dados, versao: linha.versao };
+}
+
+async function atenderGestao90(request: Request, env: Env, ator: Pessoa, resto: string): Promise<Response> {
+  if (!PERMISSOES[ator.papel].gestao90) {
+    return erro("Gestão dos 90 dias é restrita ao administrador e à diretora.", 403);
+  }
+  if (resto === "") {
+    if (request.method === "GET") {
+      const { dados, versao } = await lerGestao90(env);
+      const base = { gestao: dados, versao, score: score90(dados) };
+      if (ator.papel !== "administrador") return json(base);
+      const tarefa = await env.DB.prepare(
+        "SELECT dados, versao FROM gestao_90_tarefa_pessoal WHERE pessoa_id = ?",
+      ).bind(ator.id).first<{ dados: string; versao: number }>();
+      return json({
+        ...base,
+        tarefaPessoal: tarefa ? JSON.parse(tarefa.dados) : tarefaPessoalPadrao(),
+        tarefaVersao: tarefa?.versao ?? 0,
+      });
+    }
+    if (request.method === "PUT") {
+      const corpo = await lerCorpo(request, 600_000);
+      if (corpo instanceof Response) return corpo;
+      if (!validarGestao90(corpo.gestao) || !Number.isInteger(corpo.versao) || (corpo.versao as number) < 0) {
+        return erro("Dados da Gestão 90 dias inválidos. Nada foi gravado.", 400);
+      }
+      const agora = new Date().toISOString();
+      const resultado = corpo.versao === 0
+        ? await env.DB.prepare(
+            `INSERT INTO gestao_90 (id, dados, versao, atualizado_por, atualizado_em)
+             SELECT 1, ?, 1, ?, ?
+             WHERE NOT EXISTS (SELECT 1 FROM gestao_90 WHERE id = 1)`,
+          ).bind(JSON.stringify(corpo.gestao), ator.id, agora).run()
+        : await env.DB.prepare(
+            `UPDATE gestao_90 SET dados = ?, versao = versao + 1,
+               atualizado_por = ?, atualizado_em = ?
+             WHERE id = 1 AND versao = ?`,
+          ).bind(JSON.stringify(corpo.gestao), ator.id, agora, corpo.versao).run();
+      if (resultado.meta.changes === 0) {
+        return erro("A Gestão 90 dias mudou desde que você abriu. Recarregue antes de gravar.", 409);
+      }
+      const atual = await lerGestao90(env);
+      return json({ gestao: atual.dados, versao: atual.versao, score: score90(atual.dados) });
+    }
+    return erro("Método não permitido.", 405);
+  }
+  if (resto === "/tarefa-pessoal") {
+    if (ator.papel !== "administrador") {
+      return erro("A tarefa pessoal Frictape é só do administrador.", 403);
+    }
+    if (request.method !== "PUT") return erro("Método não permitido.", 405);
+    const corpo = await lerCorpo(request, 16_384);
+    if (corpo instanceof Response) return corpo;
+    if (!validarTarefaPessoal90(corpo.tarefa) || !Number.isInteger(corpo.versao) || (corpo.versao as number) < 0) {
+      return erro("Tarefa pessoal inválida. Nada foi gravado.", 400);
+    }
+    const agora = new Date().toISOString();
+    const resultado = corpo.versao === 0
+      ? await env.DB.prepare(
+          `INSERT INTO gestao_90_tarefa_pessoal (pessoa_id, dados, versao, atualizado_em)
+           SELECT ?, ?, 1, ?
+           WHERE NOT EXISTS (SELECT 1 FROM gestao_90_tarefa_pessoal WHERE pessoa_id = ?)`,
+        ).bind(ator.id, JSON.stringify(corpo.tarefa), agora, ator.id).run()
+      : await env.DB.prepare(
+          `UPDATE gestao_90_tarefa_pessoal SET dados = ?, versao = versao + 1,
+             atualizado_em = ?
+           WHERE pessoa_id = ? AND versao = ?`,
+        ).bind(JSON.stringify(corpo.tarefa), agora, ator.id, corpo.versao).run();
+    if (resultado.meta.changes === 0) {
+      return erro("A tarefa pessoal mudou desde que você abriu. Recarregue antes de gravar.", 409);
+    }
+    const linha = await env.DB.prepare(
+      "SELECT dados, versao FROM gestao_90_tarefa_pessoal WHERE pessoa_id = ?",
+    ).bind(ator.id).first<{ dados: string; versao: number }>();
+    return json({ tarefaPessoal: linha ? JSON.parse(linha.dados) : corpo.tarefa, tarefaVersao: linha?.versao ?? 1 });
+  }
+  return erro("Rota de API não encontrada.", 404);
+}
+
 // --- Rotas -----------------------------------------------------------------
 
 const worker = {
@@ -4305,6 +4465,11 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
   if (url.pathname === "/api/rfq/avaliar") {
     if (request.method !== "POST") return erro("Método não permitido.", 405);
     return avaliarRfq(request, env, ator);
+  }
+
+  const gestao90 = url.pathname.match(/^\/api\/gestao-90(\/.*)?$/);
+  if (gestao90) {
+    return atenderGestao90(request, env, ator, gestao90[1] ?? "");
   }
 
   const radar = url.pathname.match(/^\/api\/radar(\/.*)?$/);
