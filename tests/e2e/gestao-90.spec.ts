@@ -33,7 +33,11 @@ test("Gestão 90 dias só aparece para administrador e diretora; tarefa pessoal 
     await page.goto("/", { waitUntil: "networkidle" });
     await expect(page.getByRole("link", { name: "Gestão 90 dias", exact: true })).toHaveCount(0);
     await page.goto("/gestao-90-dias", { waitUntil: "networkidle" });
-    await expect(page.getByText(/restrita ao administrador e à diretora/)).toBeVisible();
+    if (papel === "procurement") {
+      await expect(page).toHaveURL(/\/workspace/);
+    } else {
+      await expect(page.getByText(/restrita ao administrador e à diretora/)).toBeVisible();
+    }
     await expect(page.getByRole("heading", { name: "Scorecard da avaliação ponderada" })).toHaveCount(0);
   }
 });

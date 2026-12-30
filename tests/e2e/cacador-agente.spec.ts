@@ -24,17 +24,16 @@ test("Caçador agente: comando, login confirmado, candidatos e papéis", async (
   await expect(page.getByText(/Evidência:/).first()).toBeVisible();
   await semTransbordar(page);
 
-  await entrarComo(page, tokens().procurement);
-  await page.goto("/cacador", { waitUntil: "networkidle" });
-  await expect(page.getByText(/Seu papel só visualiza o Caçador/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Enviar comando" })).toHaveCount(0);
-
-  for (const papel of ["processos", "estagiaria"] as const) {
+  for (const papel of ["procurement", "processos", "estagiaria"] as const) {
     await entrarComo(page, tokens()[papel]);
     await page.goto("/", { waitUntil: "networkidle" });
     await expect(page.getByRole("link", { name: /Caçador de RFQs/ })).toHaveCount(0);
     await page.goto("/cacador", { waitUntil: "networkidle" });
-    await expect(page.getByText(/não acessa o Caçador/)).toBeVisible();
+    if (papel === "procurement") {
+      await expect(page).toHaveURL(/\/workspace/);
+    } else {
+      await expect(page.getByText(/não acessa o Caçador/)).toBeVisible();
+    }
     await expect(page.getByText(/SIM-001/)).toHaveCount(0);
   }
 });

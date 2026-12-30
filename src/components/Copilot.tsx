@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CHANNELS, dicasDaTela, telaDasDicas } from "../domain/workspace";
 import { compartilharCard } from "./apiItens";
 import { createSubmitGuard } from "./submitGuard";
@@ -11,6 +11,17 @@ export function Copilot() {
   const [open, setOpen] = useState(false);
   const [channel, setChannel] = useState<string>(CHANNELS[0]);
   const [notice, setNotice] = useState("");
+  const [restrito, setRestrito] = useState(true);
+
+  useEffect(() => {
+    fetch("/api/eu", { cache: "no-store" })
+      .then(async (resposta) => {
+        if (!resposta.ok) return;
+        const eu = (await resposta.json()) as { pessoa?: { papel?: string } };
+        setRestrito(eu.pessoa?.papel === "procurement");
+      })
+      .catch(() => {});
+  }, []);
   const submitGuard = useRef(createSubmitGuard());
   const tentativa = useRef({ chave: crypto.randomUUID() });
 
@@ -49,6 +60,8 @@ export function Copilot() {
               <li key={suggestion.id}>{suggestion.texto}</li>
             ))}
           </ul>
+          {!restrito && (
+            <>
           <label>
             Compartilhar sugestões em
             <select
@@ -66,6 +79,8 @@ export function Copilot() {
           <button type="button" className="btn" onClick={() => void share()}>
             Compartilhar no Workspace
           </button>
+            </>
+          )}
           {notice && <p className="ok">{notice}</p>}
         </div>
       )}

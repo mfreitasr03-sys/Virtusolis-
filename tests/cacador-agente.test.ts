@@ -90,15 +90,15 @@ describe("Caçador agente", () => {
     expect((await motor.cancelar("t2")).estado).toBe("cancelada");
   });
 
-  it("papéis: comandar, só ver e sem acesso recebem o nível certo", async () => {
+  it("papéis: quem comanda recebe o nível certo e procurement não acessa", async () => {
     for (const papel of PAPEIS) {
       const r = await pedir("/api/cacador", papel);
-      if (papel === "processos" || papel === "estagiaria") {
+      if (papel === "procurement" || papel === "processos" || papel === "estagiaria") {
         expect(r.status).toBe(403);
         expect(JSON.stringify(r.corpo)).not.toMatch(/candidatos/);
       } else {
         expect(r.status).toBe(200);
-        expect(r.corpo.nivel).toBe(papel === "procurement" ? "ver" : "comandar");
+        expect(r.corpo.nivel).toBe("comandar");
       }
     }
     const negado = await pedir("/api/cacador", "procurement", "POST",

@@ -189,12 +189,12 @@ describe("Workspace compartilhado no banco", () => {
   };
   const camposDicas = { tela: "/radar", dicas: ["radar-primeira-onda"] };
 
-  it("equipe ativa vê as mesmas mensagens e cards, com autor do servidor", async () => {
+  it("equipe ativa fora do procurement vê as mesmas mensagens e cards, com autor do servidor", async () => {
     const mensagem = await enviarMensagem("comercial", { texto: "<b>olá</b>\nsegunda linha" });
     expect(mensagem).toMatchObject({ criadoPorNome: "Pessoa comercial", tipo: "mensagem" });
     const card = await enviarCard("radar", "#bd-operadoras", camposRadar, "processos");
     expect(card.status).toBe(201);
-    for (const papel of [...PAPEIS, "admin"]) {
+    for (const papel of [...PAPEIS.filter((p) => p !== "procurement"), "admin"]) {
       const lista = await pedir(canal(), { token: como(papel) });
       expect((lista.corpo as unknown as { itens: unknown[] }).itens).toHaveLength(1);
       const bd = await pedir(canal("#bd-operadoras"), { token: como(papel) });
@@ -349,7 +349,7 @@ describe("Workspace compartilhado no banco", () => {
 
     for (const papel of ["comercial", "procurement", "processos", "estagiaria"]) {
       const detalhe = await pedir(`/api/workspace/${mensagem.id}`, { token: como(papel) });
-      expect(detalhe.status).toBe(410);
+      expect(detalhe.status).toBe(papel === "procurement" ? 403 : 410);
       expect(JSON.stringify(detalhe.corpo)).not.toContain("conteúdo apagado exemplo");
       const lista = await pedir(canal(), { token: como(papel) });
       expect(JSON.stringify(lista.corpo)).not.toContain("conteúdo apagado exemplo");

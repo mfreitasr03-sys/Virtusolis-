@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { Nav, type PermissoesCasca } from "./Nav";
 
 interface Eu {
@@ -29,8 +30,19 @@ const ROTULO_PAPEL: Record<string, string> = {
  * avisa e mantém as telas; RFQ, Pipeline e Workspace avisam e não gravam no
  * navegador como alternativa.
  */
+const TELAS_PROCUREMENT = ["/workspace", "/conhecimento"];
+const INICIAL_PROCUREMENT = `/workspace?canal=${encodeURIComponent("#cotacoes-rfq")}`;
+
 export function Sessao({ children }: { children: ReactNode }) {
   const [eu, setEu] = useState<Eu | null>(null);
+  const pathname = usePathname();
+  const router = useRouter();
+  const restrito = eu?.estado === "ok" && eu.pessoa?.papel === "procurement";
+  const telaNegada = restrito && !TELAS_PROCUREMENT.includes(pathname);
+
+  useEffect(() => {
+    if (telaNegada) router.replace(INICIAL_PROCUREMENT);
+  }, [telaNegada, router]);
 
   useEffect(() => {
     const controle = new AbortController();
@@ -76,7 +88,7 @@ export function Sessao({ children }: { children: ReactNode }) {
 
   return (
     <div className="app-shell">
-      <Nav nome={eu.pessoa?.nome} papel={papel} permissoes={eu.pessoa?.permissoes} />
+      <Nav nome={eu.pessoa?.nome} papel={papel} papelCodigo={eu.pessoa?.papel} permissoes={eu.pessoa?.permissoes} />
       <div className="app-content">
         <header className="sessao-barra">
           <span className="sessao-sistema">
@@ -90,7 +102,13 @@ export function Sessao({ children }: { children: ReactNode }) {
             <span className="warn">{eu.aviso}</span>
           )}
         </header>
-        {children}
+        {telaNegada ? (
+          <main className="aviso-shell">
+            <p className="warn">Seu papel não acessa esta tela. Levando você para o Workspace…</p>
+          </main>
+        ) : (
+          children
+        )}
       </div>
     </div>
   );

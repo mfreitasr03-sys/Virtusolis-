@@ -53,7 +53,7 @@ function bancoLocal() {
   };
 }
 
-const PAPEIS = ["diretora", "comercial", "procurement", "processos", "estagiaria"] as const;
+const PAPEIS = ["diretora", "comercial", "processos", "estagiaria"] as const;
 
 describe("RFQs e Pipeline compartilhados no banco", () => {
   let chave: ReturnType<typeof gerarChave>;
@@ -189,7 +189,7 @@ describe("RFQs e Pipeline compartilhados no banco", () => {
 
   it("quem não vê margem recebe a permissão falsa e nenhuma estratégia na resposta", async () => {
     await criarRfq();
-    for (const papel of ["procurement", "processos", "estagiaria"]) {
+    for (const papel of ["processos", "estagiaria"]) {
       const lista = await pedir("/api/rfqs", { token: como(papel) });
       expect(lista.corpo).toMatchObject({ permissoes: { verMargem: false } });
       expect(JSON.stringify(lista.corpo)).not.toContain("marginStrategy");
@@ -239,7 +239,7 @@ describe("RFQs e Pipeline compartilhados no banco", () => {
     await pedir(`/api/oportunidades/${opp.id}`, {
       metodo: "DELETE", token: como("comercial"), corpo: { versao: opp.versao },
     });
-    for (const papel of ["comercial", "procurement", "processos", "estagiaria"]) {
+    for (const papel of ["comercial", "processos", "estagiaria"]) {
       const lista = await pedir("/api/oportunidades", { token: como(papel) });
       expect((lista.corpo as unknown as { itens: unknown[] }).itens).toHaveLength(0);
       expect(lista.corpo).not.toHaveProperty("apagados");

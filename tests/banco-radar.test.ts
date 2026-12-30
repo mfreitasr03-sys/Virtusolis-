@@ -475,10 +475,8 @@ describe("Base do Radar no banco", () => {
     expect(selComercial.buyerContact).toBe("Compradora Fictícia");
 
     const procurement = await ambiente.pedir(caminho, { email: "procurement@exemplo.test" });
-    const selProcurement = procurement.corpo.selecionada as Corpo;
-    expect(selProcurement.contatos).toHaveLength(1);
-    expect(JSON.stringify(procurement.corpo)).not.toContain("estrategiaMargem");
-    expect(JSON.stringify(procurement.corpo)).not.toContain("margem");
+    expect(procurement.status).toBe(403);
+    expect(JSON.stringify(procurement.corpo)).not.toContain("Compradora Fictícia");
 
     for (const email of ["processos@exemplo.test", "estagiaria@exemplo.test"]) {
       const resposta = await ambiente.pedir(caminho, { email });

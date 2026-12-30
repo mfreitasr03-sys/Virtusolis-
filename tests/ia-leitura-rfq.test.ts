@@ -171,15 +171,16 @@ describe("leitura de RFQ com IA (Workers AI simulado)", () => {
     expect(usoPessoa()).toMatchObject({ leituras: 1, neurons: 42.5 });
   });
 
-  it("todos os papéis que criam RFQ usam, inclusive processos e estagiária", async () => {
-    for (const papel of PAPEIS) {
+  it("papéis que criam RFQ usam; procurement é negado sem chamar a IA", async () => {
+    for (const papel of PAPEIS.filter((p) => p !== "procurement")) {
       expect((await ler(papel)).status).toBe(200);
     }
+    expect((await ler("procurement")).status).toBe(403);
     const semCadastro = await pedir("/api/rfq/ia/ler", {
       metodo: "POST", token: token("ninguem@exemplo.test"), corpo: { texto: "x" },
     });
     expect(semCadastro.status).toBe(403);
-    expect(pedidosIa).toHaveLength(PAPEIS.length);
+    expect(pedidosIa).toHaveLength(PAPEIS.length - 1);
   });
 
   it("sem binding o estado diz não configurada e ler recusa sem chamar a IA", async () => {
