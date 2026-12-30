@@ -32,7 +32,7 @@ test("comercial pede pelo Pipeline, procurement cota, status volta ao Pipeline",
   await expect(page.getByText("Vencida", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Solicitar cotação" }).click();
-  await expect(page.getByText("Solicitada", { exact: true })).toBeVisible();
+  await expect(page.getByRole("article").getByText("Solicitada", { exact: true })).toBeVisible();
 
   // Procurement vê a cotação, sem valor de venda nem probabilidade.
   await entrarComo(page, tokens().procurement);
@@ -41,7 +41,7 @@ test("comercial pede pelo Pipeline, procurement cota, status volta ao Pipeline",
   await expect(page.locator("main")).not.toContainText("987.654");
   await expect(page.locator("main")).not.toContainText("73%");
   await page.getByRole("button", { name: "Começar cotação" }).click();
-  await expect(page.getByText("Em cotação", { exact: true })).toBeVisible();
+  await expect(page.getByRole("article").getByText("Em cotação", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Editar e histórico" }).click();
   await expect(page.getByRole("heading", { name: "Editar cotação" })).toBeVisible();
@@ -55,7 +55,7 @@ test("comercial pede pelo Pipeline, procurement cota, status volta ao Pipeline",
   // Validade no passado: depois de cotada, o alerta aparece.
   await page.getByLabel("Validade da cotação").fill("2020-02-01");
   await page.getByRole("button", { name: "Salvar e marcar cotada" }).click();
-  await expect(page.getByText("Cotada", { exact: true })).toBeVisible();
+  await expect(page.getByRole("article").getByText("Cotada", { exact: true })).toBeVisible();
   await expect(page.getByText("Validade vencida", { exact: true })).toBeVisible();
   await expect(page.getByText(/custo USD/)).toBeVisible();
 
