@@ -75,12 +75,13 @@ export function Sessao({ children }: { children: ReactNode }) {
   }
 
   if (pathname === "/entrar") return <>{children}</>;
-  if (eu.estado === "sem-cadastro" || eu.estado === "desativada" || eu.estado === "aguardando-aprovacao") {
+  if (eu.estado === "sem-cadastro" || eu.estado === "desativada" || eu.estado === "aguardando-aprovacao" || eu.estado === "sem-identidade" || eu.estado === "totp-necessario") {
     return (
       <main className="aviso-shell">
         <h1>Virtusolis AI Hub</h1>
         <p className="warn">{eu.aviso}</p>
         {eu.email && <p className="muted">Login: {eu.email}</p>}
+        <p><a href="/entrar">Entrar ou criar conta</a></p>
       </main>
     );
   }

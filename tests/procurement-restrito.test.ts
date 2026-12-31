@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
+import { cookieSessaoTeste, emailDoTokenTeste } from "./sessao-teste";
 
 /**
  * Procurement negado por padrão: só /api/eu, /api/cotacoes e os canais
@@ -29,6 +30,7 @@ function bancoLocal() {
     banco.exec(readFileSync(`migrations/${arquivo}`, "utf8"));
   }
   return {
+    banco,
     prepare(sql: string) {
       const comando = banco.prepare(sql);
       let valores: unknown[] = [];
@@ -105,7 +107,7 @@ describe("procurement restrito", () => {
     const request = new Request(`https://sistema.exemplo.test${caminho}`, {
       method: opcoes.metodo ?? "GET",
       headers: {
-        ...(opcoes.token ? { "cf-access-jwt-assertion": opcoes.token } : {}),
+        ...(opcoes.token ? { cookie: cookieSessaoTeste((env.DB as { banco: DatabaseSync }).banco, emailDoTokenTeste(opcoes.token), "admin@exemplo.test") } : {}),
         ...(opcoes.corpo !== undefined
           ? { "content-type": "application/json", origin: "https://sistema.exemplo.test" }
           : {}),

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
+import { cookieSessaoTeste } from "./sessao-teste";
 
 /** Dashboard: agregados do banco com corte de contatos/margem por papel. */
 const EQUIPE = "equipe-exemplo.cloudflareaccess.com";
@@ -33,7 +34,7 @@ describe("leitura do Dashboard por papel", () => {
     const resposta = await worker.fetch(new Request(`https://sistema.exemplo.test${caminho}`, {
       method: corpo === undefined ? "GET" : "POST",
       headers: {
-        "cf-access-jwt-assertion": token(email),
+        cookie: cookieSessaoTeste(banco, email, "administrador@exemplo.test"),
         ...(corpo === undefined ? {} : { "content-type": "application/json", origin: "https://sistema.exemplo.test" }),
       },
       body: corpo === undefined ? undefined : JSON.stringify(corpo),

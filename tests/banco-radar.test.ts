@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
+import { cookieSessaoTeste } from "./sessao-teste";
 import { converterPlanilhaRadar } from "../src/domain/planilhaRadar";
 import { partirBaseRadar } from "../src/components/importarRadar";
 import type { SeedData } from "../src/domain/types";
@@ -127,7 +128,7 @@ function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
     const request = new Request(`https://sistema.exemplo.test${caminho}`, {
       method: opcoes.metodo ?? "GET",
       headers: {
-        ...(opcoes.email ? { "cf-access-jwt-assertion": token(opcoes.email) } : {}),
+        ...(opcoes.email ? { cookie: cookieSessaoTeste(banco, opcoes.email, "admin@exemplo.test") } : {}),
         ...(opcoes.corpo !== undefined
           ? { "content-type": "application/json", origin: "https://sistema.exemplo.test" }
           : {}),

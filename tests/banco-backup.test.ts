@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
+import { cookieSessaoTeste } from "./sessao-teste";
 import {
   exportarBackupCompartilhado,
   lerArquivoBackup,
@@ -154,7 +155,7 @@ function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
     const request = new Request(`https://sistema.exemplo.test${caminho}`, {
       method: opcoes.metodo ?? "GET",
       headers: {
-        ...(opcoes.email ? { "cf-access-jwt-assertion": token(opcoes.email) } : {}),
+        ...(opcoes.email ? { cookie: cookieSessaoTeste(banco, opcoes.email, "admin@exemplo.test") } : {}),
         ...(opcoes.corpo !== undefined
           ? { "content-type": "application/json", origin: "https://sistema.exemplo.test" }
           : {}),
@@ -407,7 +408,7 @@ describe("Backup compartilhado no banco", () => {
     expect(itens[0].restauradoPorNome).toBe("admin");
     expect(itens[0].restauradoEm).toBeTruthy();
     const semCadastro = await novo.pedir("/api/eu", { email: "comercial@exemplo.test" });
-    expect(semCadastro.corpo.estado).toBe("sem-cadastro");
+    expect(semCadastro.corpo.estado).toBe("sem-identidade");
     // Chave reservada gravada; envio normal não pode usá-la.
     const chaves = novo.banco
       .prepare("SELECT chave_envio FROM workspace_itens")

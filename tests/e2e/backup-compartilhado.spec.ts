@@ -25,7 +25,7 @@ for (const width of WIDTHS) {
       const texto = `Mensagem para backup ${width} ${randomUUID()}`;
       const criada = await request.post("/api/workspace", {
         headers: {
-          "cf-access-jwt-assertion": tokens().comercial,
+          cookie: tokens().comercial,
           origin: "http://127.0.0.1:3100",
         },
         data: {

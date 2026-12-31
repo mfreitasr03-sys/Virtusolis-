@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
+import { cookieSessaoTeste, emailDoTokenTeste } from "./sessao-teste";
 
 /**
  * Identidade e papéis com D1 local de verdade (SQLite executando a mesma
@@ -117,14 +118,16 @@ describe("identidade, papéis e banco", () => {
 
   async function pedir(
     caminho: string,
-    opcoes: { metodo?: string; token?: string; corpo?: unknown; cabecalhos?: Record<string, string> } = {},
+    opcoes: { metodo?: string; token?: string; access?: boolean; corpo?: unknown; cabecalhos?: Record<string, string> } = {},
     ambiente: Record<string, unknown> = env,
     ctx?: Record<string, unknown>,
   ) {
     const request = new Request(`https://sistema.exemplo.test${caminho}`, {
       method: opcoes.metodo ?? "GET",
       headers: {
-        ...(opcoes.token ? { "cf-access-jwt-assertion": opcoes.token } : {}),
+        ...(opcoes.token ? (opcoes.access
+          ? { "cf-access-jwt-assertion": opcoes.token }
+          : { cookie: cookieSessaoTeste(banco.banco, emailDoTokenTeste(opcoes.token), "admin@exemplo.test") }) : {}),
         ...(opcoes.corpo !== undefined
           ? { "content-type": "application/json", origin: "https://sistema.exemplo.test" }
           : {}),
@@ -161,17 +164,17 @@ describe("identidade, papéis e banco", () => {
     const outroEnv = { ...env, PRIMEIRO_ADMIN_EMAIL: "outra@exemplo.test" };
     const eu = await pedir(
       "/api/eu",
-      { token: tokenPara(chave, "outra@exemplo.test") },
+      { access: true, token: tokenPara(chave, "outra@exemplo.test") },
       outroEnv,
     );
     expect(eu.corpo).toMatchObject({ estado: "sem-cadastro" });
   });
 
   it("login sem cadastro não acessa e recebe aviso claro", async () => {
-    const eu = await pedir("/api/eu", { token: tokenPara(chave, "ninguem@exemplo.test") });
+    const eu = await pedir("/api/eu", { access: true, token: tokenPara(chave, "ninguem@exemplo.test") });
     expect(eu.corpo).toMatchObject({ estado: "sem-cadastro" });
     const pessoas = await pedir("/api/pessoas", {
-      token: tokenPara(chave, "ninguem@exemplo.test"),
+      access: true, token: tokenPara(chave, "ninguem@exemplo.test"),
     });
     expect(pessoas.status).toBe(403);
   });
@@ -198,7 +201,7 @@ describe("identidade, papéis e banco", () => {
       tokenPara(chave, "admin@exemplo.test", { aud: "outro-destino" }),
       tokenPara(outraChave, "admin@exemplo.test"),
     ]) {
-      const eu = await pedir("/api/eu", { token });
+      const eu = await pedir("/api/eu", { token, access: true });
       expect(eu.corpo).toMatchObject({ estado: "sem-identidade" });
     }
   });
@@ -216,7 +219,7 @@ describe("identidade, papéis e banco", () => {
       assinar(chave, dados, { alg: "HS256" }),
       `${assinar(chave, dados).split(".").slice(0, 2).join(".")}.`,
     ]) {
-      const eu = await pedir("/api/eu", { token });
+      const eu = await pedir("/api/eu", { token, access: true });
       expect(eu.corpo).toMatchObject({ estado: "sem-identidade" });
     }
   });
@@ -230,15 +233,15 @@ describe("identidade, papéis e banco", () => {
 
   it("sem configuração do Access, token dele não entra e API nega", async () => {
     const semConfig = { DB: banco };
-    const eu = await pedir("/api/eu", { token: tokenAdmin() }, semConfig);
+    const eu = await pedir("/api/eu", { access: true, token: tokenAdmin() }, semConfig);
     expect(eu.corpo).toMatchObject({ estado: "sem-identidade" });
-    const pessoas = await pedir("/api/pessoas", { token: tokenAdmin() }, semConfig);
+    const pessoas = await pedir("/api/pessoas", { access: true, token: tokenAdmin() }, semConfig);
     expect(pessoas.status).toBe(401);
   });
 
   it("chaves públicas ilegíveis negam o acesso", async () => {
     chavesPublicadas = null;
-    const eu = await pedir("/api/eu", { token: tokenAdmin() });
+    const eu = await pedir("/api/eu", { access: true, token: tokenAdmin() });
     expect(eu.corpo).toMatchObject({ estado: "sem-identidade" });
   });
 
@@ -258,7 +261,7 @@ describe("identidade, papéis e banco", () => {
       ["variavel-invalida", tokenAdmin(), { ...env, ACCESS_TEAM_DOMAIN: `https://${EQUIPE}/` }, undefined],
     ];
     for (const [motivo, token, ambiente, ctx] of casos) {
-      const eu = await pedir("/api/eu", token ? { token } : {}, ambiente, ctx);
+      const eu = await pedir("/api/eu", token ? { token, access: true } : {}, ambiente, ctx);
       expect(eu.corpo).toMatchObject({
         estado: motivo === "variavel-invalida" ? "configuracao-invalida" : "sem-identidade",
         diagnostico: {
@@ -274,7 +277,7 @@ describe("identidade, papéis e banco", () => {
       if (token) expect(JSON.stringify(eu.corpo)).not.toContain(token);
     }
     for (const audInvalido of [" aud ", AUD.slice(1), `${AUD}0`, `${AUD.slice(0, 63)}g`, AUD.toUpperCase()]) {
-      const variavel = await pedir("/api/eu", { token: tokenAdmin() }, { ...env, ACCESS_AUD: audInvalido });
+      const variavel = await pedir("/api/eu", { access: true, token: tokenAdmin() }, { ...env, ACCESS_AUD: audInvalido });
       expect(variavel.corpo).toMatchObject({
         estado: "configuracao-invalida",
         diagnostico: { motivo: "variavel-invalida", variavel: "ACCESS_AUD" },
@@ -297,7 +300,7 @@ describe("identidade, papéis e banco", () => {
     const hashCurto = (valor: string) =>
       createHash("sha256").update(valor).digest("hex").slice(0, 8);
     const eu = await pedir("/api/eu", {
-      token: tokenPara(chave, "admin@exemplo.test", { aud: audsComprovante }),
+      access: true, token: tokenPara(chave, "admin@exemplo.test", { aud: audsComprovante }),
     });
     expect(eu.corpo).toMatchObject({
       estado: "sem-identidade",
@@ -313,7 +316,7 @@ describe("identidade, papéis e banco", () => {
     for (const valor of [AUD, ...audsComprovante]) expect(resposta).not.toContain(valor);
 
     const outroMotivo = await pedir("/api/eu", {
-      token: tokenPara(chave, "admin@exemplo.test", { iss: "https://outra.cloudflareaccess.com" }),
+      access: true, token: tokenPara(chave, "admin@exemplo.test", { iss: "https://outra.cloudflareaccess.com" }),
     });
     const diagnosticoOutro = (outroMotivo.corpo as unknown as { diagnostico: Record<string, unknown> }).diagnostico;
     for (const campo of ["audComprovante", "audSecret", "tamanhoAudSecret", "tamanhoAudComprovante"]) {
@@ -321,7 +324,7 @@ describe("identidade, papéis e banco", () => {
     }
 
     const unico = await pedir("/api/eu", {
-      token: tokenPara(chave, "admin@exemplo.test", { aud: "aud-ficticio-unico" }),
+      access: true, token: tokenPara(chave, "admin@exemplo.test", { aud: "aud-ficticio-unico" }),
     });
     expect(unico.corpo).toMatchObject({
       diagnostico: {
@@ -330,17 +333,18 @@ describe("identidade, papéis e banco", () => {
       },
     });
     const comCorreto = await pedir("/api/eu", {
-      token: tokenPara(chave, "admin@exemplo.test", { aud: ["aud-ficticio-um", AUD] }),
+      access: true, token: tokenPara(chave, "admin@exemplo.test", { aud: ["aud-ficticio-um", AUD] }),
     });
-    expect(comCorreto.corpo).toMatchObject({ estado: "ok" });
+    // Access válido não contorna a verificação em duas etapas.
+    expect(comCorreto.corpo).toMatchObject({ estado: "totp-necessario" });
   });
 
   it("troca periódica de chaves não derruba o acesso", async () => {
-    await pedir("/api/eu", { token: tokenAdmin() });
+    await pedir("/api/eu", { access: true, token: tokenAdmin() });
     const chaveNova = gerarChave("chave-2");
     chavesPublicadas = { keys: [chaveNova.publica] };
-    const eu = await pedir("/api/eu", { token: tokenPara(chaveNova, "admin@exemplo.test") });
-    expect(eu.corpo).toMatchObject({ estado: "ok" });
+    const eu = await pedir("/api/eu", { access: true, token: tokenPara(chaveNova, "admin@exemplo.test") });
+    expect(eu.corpo).toMatchObject({ estado: "totp-necessario" });
   });
 
   it("cada papel recebe as permissões decididas no servidor", async () => {
@@ -511,11 +515,11 @@ describe("identidade, papéis e banco", () => {
 
   it("tabela inexistente e endereço malformado respondem erro em JSON, sem detalhe interno", async () => {
     const semTabela = { ...env, DB: bancoLocal(false) };
-    const pessoas = await pedir("/api/pessoas", { token: tokenAdmin() }, semTabela);
+    const pessoas = await pedir("/api/pessoas", { access: true, token: tokenAdmin() }, semTabela);
     expect(pessoas.status).toBe(500);
     expect(pessoas.corpo).toHaveProperty("erro");
     expect(JSON.stringify(pessoas.corpo)).not.toContain("no such table");
-    const eu = await pedir("/api/eu", { token: tokenAdmin() }, semTabela);
+    const eu = await pedir("/api/eu", { access: true, token: tokenAdmin() }, semTabela);
     expect(eu.status).toBe(500);
     expect(eu.corpo).toHaveProperty("erro");
 
@@ -537,19 +541,19 @@ describe("identidade, papéis e banco", () => {
       "nao-e-endereco",
     ]) {
       const ambiente = { ...env, ACCESS_CERTS_URL: url };
-      const eu = await pedir("/api/eu", { token: tokenAdmin() }, ambiente);
+      const eu = await pedir("/api/eu", { access: true, token: tokenAdmin() }, ambiente);
       expect(JSON.stringify(eu.corpo)).toContain("Configuração inválida");
-      const pessoas = await pedir("/api/pessoas", { token: tokenAdmin() }, ambiente);
+      const pessoas = await pedir("/api/pessoas", { access: true, token: tokenAdmin() }, ambiente);
       expect(pessoas.status).toBe(503);
       expect(JSON.stringify(pessoas.corpo)).toContain("Configuração inválida");
     }
     for (const url of ["http://localhost:3101/certs", "http://127.0.0.1:3101/certs"]) {
       const eu = await pedir(
         "/api/eu",
-        { token: tokenAdmin() },
+        { access: true, token: tokenAdmin() },
         { ...env, ACCESS_CERTS_URL: `${url}?caso=${randomUUID()}` },
       );
-      expect(eu.corpo).toMatchObject({ estado: "ok" });
+      expect(eu.corpo).toMatchObject({ estado: "totp-necessario" });
     }
   });
 

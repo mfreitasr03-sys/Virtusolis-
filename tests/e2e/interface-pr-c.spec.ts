@@ -21,7 +21,7 @@ test.beforeEach(async ({ request }) => {
   await limparItens(request);
   await limparWorkspace(request);
   const headers = {
-    "cf-access-jwt-assertion": tokens().admin,
+    cookie: tokens().admin,
     origin: "http://127.0.0.1:3100",
   };
   for (const [indice, estagio, valorBrl, probabilidade] of [

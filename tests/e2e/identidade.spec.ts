@@ -24,7 +24,7 @@ for (const width of [1280, 390]) {
     const contexto = await browser.newContext({
       baseURL: "http://127.0.0.1:3100",
       viewport: { width, height: width === 390 ? 844 : 900 },
-      extraHTTPHeaders: { "cf-access-jwt-assertion": tokens().admin },
+      extraHTTPHeaders: { cookie: tokens().admin },
     });
     const page = await contexto.newPage();
     await page.goto("/");
@@ -54,11 +54,11 @@ for (const width of [1280, 390]) {
     const contexto = await browser.newContext({
       baseURL: "http://127.0.0.1:3100",
       viewport: { width, height: width === 390 ? 844 : 900 },
-      extraHTTPHeaders: { "cf-access-jwt-assertion": tokens().semCadastro },
+      extraHTTPHeaders: { cookie: tokens().semCadastro },
     });
     const page = await contexto.newPage();
     await page.goto("/");
-    await expect(page.getByText(/ainda não está cadastrado/)).toBeVisible();
+    await expect(page.getByText(/Identidade não confirmada/)).toBeVisible();
     await expect(page.getByRole("link", { name: "BD Radar" })).toHaveCount(0);
     await contexto.close();
   });
@@ -70,7 +70,7 @@ for (const width of [1280, 390]) {
     const contexto = await browser.newContext({
       baseURL: "http://127.0.0.1:3100",
       viewport: { width, height: width === 390 ? 844 : 900 },
-      extraHTTPHeaders: { "cf-access-jwt-assertion": tokens().admin },
+      extraHTTPHeaders: { cookie: tokens().admin },
     });
     const abaA = await contexto.newPage();
     const abaB = await contexto.newPage();
@@ -119,7 +119,7 @@ for (const width of [1280, 390]) {
     const contexto = await browser.newContext({
       baseURL: "http://127.0.0.1:3100",
       viewport: { width, height: width === 390 ? 844 : 900 },
-      extraHTTPHeaders: { "cf-access-jwt-assertion": tokens().admin },
+      extraHTTPHeaders: { cookie: tokens().admin },
     });
     const page = await contexto.newPage();
     await page.goto("/pessoas");
@@ -142,24 +142,11 @@ for (const width of [1280, 390]) {
   test(`quem não é administrador vê só o aviso em /pessoas em ${width}px`, async ({
     browser,
   }) => {
-    const admin = await browser.newContext({
-      baseURL: "http://127.0.0.1:3100",
-      viewport: { width, height: width === 390 ? 844 : 900 },
-      extraHTTPHeaders: { "cf-access-jwt-assertion": tokens().admin },
-    });
-    const paginaAdmin = await admin.newPage();
-    await paginaAdmin.goto("/pessoas");
-    await paginaAdmin.getByLabel("Nome", { exact: true }).fill(`Nao Admin ${width}`);
-    await paginaAdmin.getByLabel("E-mail do login").fill(`nao-admin-${width}@exemplo.test`);
-    await paginaAdmin.getByRole("button", { name: "Cadastrar" }).click();
-    await expect(paginaAdmin.getByText("Pessoa cadastrada.")).toBeVisible();
-    await admin.close();
-
     const contexto = await browser.newContext({
       baseURL: "http://127.0.0.1:3100",
       viewport: { width, height: width === 390 ? 844 : 900 },
       extraHTTPHeaders: {
-        "cf-access-jwt-assertion": width === 390 ? tokens().naoAdmin390 : tokens().naoAdmin1280,
+        cookie: width === 390 ? tokens().naoAdmin390 : tokens().naoAdmin1280,
       },
     });
     const page = await contexto.newPage();
