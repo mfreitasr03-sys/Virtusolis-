@@ -129,7 +129,7 @@ function slug(nome: string): string {
 async function prepararBaseConhecida(request: APIRequestContext) {
   const empresas = [...CONTAS_COMUNS, "Operadora Antiga da Base"];
   const cabecalhos = {
-    "cf-access-jwt-assertion": tokens().admin,
+    cookie: tokens().admin,
     origin: "http://127.0.0.1:3100",
   };
   const inicio = await request.post("/api/radar/importar/iniciar", {

@@ -5,7 +5,7 @@
  * código do Worker que será publicado; nenhum atalho de identidade.
  */
 import { spawn, execFileSync } from "node:child_process";
-import { generateKeyPairSync, createSign } from "node:crypto";
+import { generateKeyPairSync, createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -25,33 +25,25 @@ createServer((request, response) => {
   response.end(JSON.stringify({ keys: [{ kid, kty: "RSA", n: jwk.n, e: jwk.e }] }));
 }).listen(PORTA_CHAVES, "127.0.0.1");
 
-function token(email) {
-  const agora = Math.floor(Date.now() / 1000);
-  const codificar = (valor) => Buffer.from(JSON.stringify(valor)).toString("base64url");
-  const corpo = `${codificar({ alg: "RS256", kid, typ: "JWT" })}.${codificar({
-    iss: `https://${EQUIPE}`,
-    aud: AUD,
-    exp: agora + 4 * 3600,
-    iat: agora,
-    email,
-  })}`;
-  const assinatura = createSign("RSA-SHA256").update(corpo).sign(privateKey);
-  return `${corpo}.${assinatura.toString("base64url")}`;
-}
-
+// Sessões de teste equivalentes às criadas depois do TOTP: o login do
+// Access não contorna a verificação em duas etapas.
+const EQUIPE_E2E = [
+  ["admin", "admin@exemplo.test", "administrador"],
+  ["diretora", "diretora@exemplo.test", "diretora"],
+  ["comercial", "comercial@exemplo.test", "comercial"],
+  ["comercial2", "comercial2@exemplo.test", "comercial"],
+  ["procurement", "procurement@exemplo.test", "procurement"],
+  ["processos", "processos@exemplo.test", "processos"],
+  ["estagiaria", "estagiaria@exemplo.test", "estagiaria"],
+  ["naoAdmin1280", "nao-admin-1280@exemplo.test", "comercial"],
+  ["naoAdmin390", "nao-admin-390@exemplo.test", "comercial"],
+];
+const cookieE2e = (nome) => `virtusolis_sessao=sessao-e2e-${nome}`;
 writeFileSync(
   resolve(root, "tests/e2e/.identidade-e2e.json"),
   JSON.stringify({
-    admin: token("admin@exemplo.test"),
-    semCadastro: token("sem-cadastro@exemplo.test"),
-    naoAdmin1280: token("nao-admin-1280@exemplo.test"),
-    naoAdmin390: token("nao-admin-390@exemplo.test"),
-    diretora: token("diretora@exemplo.test"),
-    comercial: token("comercial@exemplo.test"),
-    comercial2: token("comercial2@exemplo.test"),
-    procurement: token("procurement@exemplo.test"),
-    processos: token("processos@exemplo.test"),
-    estagiaria: token("estagiaria@exemplo.test"),
+    ...Object.fromEntries(EQUIPE_E2E.map(([nome]) => [nome, cookieE2e(nome)])),
+    semCadastro: "virtusolis_sessao=inexistente",
   }),
 );
 
@@ -63,6 +55,19 @@ execFileSync(
   ["d1", "migrations", "apply", "virtusolis", "--local", "-y", "--persist-to", estado],
   { cwd: root, stdio: "inherit", env: ambiente },
 );
+{
+  const agora = new Date().toISOString();
+  const expira = new Date(Date.now() + 4 * 3600_000).toISOString();
+  const comandos = EQUIPE_E2E.flatMap(([nome, email, papel]) => [
+    `INSERT INTO pessoas (id, email, nome, papel, ativo, criado_em, atualizado_em) VALUES ('e2e-${nome}', '${email}', 'Pessoa ${nome}', '${papel}', 1, '${agora}', '${agora}')`,
+    `INSERT INTO sessoes (token_hash, pessoa_id, expira_em, criado_em) VALUES ('${createHash("sha256").update(`sessao-e2e-${nome}`).digest("base64url")}', 'e2e-${nome}', '${expira}', '${agora}')`,
+  ]).join("; ");
+  execFileSync(
+    resolve(root, "node_modules/.bin/wrangler"),
+    ["d1", "execute", "virtusolis", "--local", "--persist-to", estado, "--command", comandos],
+    { cwd: root, stdio: "inherit", env: ambiente },
+  );
+}
 
 const wrangler = spawn(
   resolve(root, "node_modules/.bin/wrangler"),
@@ -80,6 +85,7 @@ const wrangler = spawn(
     "--var", `ACCESS_TEAM_DOMAIN:${EQUIPE}`,
     "--var", `ACCESS_AUD:${AUD}`,
     "--var", "PRIMEIRO_ADMIN_EMAIL:admin@exemplo.test",
+    "--var", "TOTP_CHAVE_CIFRAGEM:chave-e2e-totp",
     "--var", `ACCESS_CERTS_URL:http://127.0.0.1:${PORTA_CHAVES}/certs`,
   ],
   { cwd: root, stdio: "inherit", env: ambiente },

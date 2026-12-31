@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { cadastrarEquipe, entrarComo, tokens } from "./tokens";
 
 test.use({ timezoneId: "America/Sao_Paulo" });
 
@@ -23,11 +24,13 @@ async function seed(page: Page, entries: Record<string, string>) {
 
 for (const width of WIDTHS) {
   test.describe(`backup antigo em ${width}px`, () => {
-    test.beforeEach(async ({ page }) => {
+    test.beforeEach(async ({ page, request }) => {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await cadastrarEquipe(request);
+      await entrarComo(page, tokens().comercial);
     });
 
-    test("exporta dados antigos do navegador e sem login não mostra backup compartilhado", async ({ page }) => {
+    test("exporta dados antigos do navegador e sem ser administrador não mostra backup compartilhado", async ({ page }) => {
       await seed(page, {
         "virtusolis:rfqs-manuais": JSON.stringify([{ id: "rfq-antiga" }]),
         "virtusolis:pipeline": JSON.stringify([{ id: "opp-antiga" }]),

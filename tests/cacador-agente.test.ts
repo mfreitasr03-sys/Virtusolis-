@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
+import { cookieSessaoTeste } from "./sessao-teste";
 import { buscarPetronect, chaveDedupe, criteriosPadrao, motivoFiltro, validarCriterios } from "../src/domain/cacador";
 import { MotorCacador } from "../agente/motor";
 
@@ -28,7 +29,7 @@ describe("Caçador agente", () => {
   async function pedir(caminho: string, papel: string, metodo = "GET", corpo?: unknown) {
     const resposta = await worker.fetch(new Request(`https://sistema.exemplo.test${caminho}`, {
       method: metodo,
-      headers: { "cf-access-jwt-assertion": token(`${papel}@exemplo.test`),
+      headers: { cookie: cookieSessaoTeste(banco, `${papel}@exemplo.test`, "administrador@exemplo.test"),
         ...(corpo === undefined ? {} : { "content-type": "application/json", origin: "https://sistema.exemplo.test" }) },
       body: corpo === undefined ? undefined : JSON.stringify(corpo),
     }), env as never);
@@ -155,7 +156,7 @@ describe("Caçador agente", () => {
     const cruzado = await worker.fetch(new Request(
       `https://sistema.exemplo.test/api/cacador/tarefas/${tarefa.id}/confirmar-login`, {
         method: "POST",
-        headers: { "cf-access-jwt-assertion": token("comercial@exemplo.test"),
+        headers: { cookie: cookieSessaoTeste(banco, "comercial@exemplo.test", "administrador@exemplo.test"),
           "content-type": "application/json", origin: "https://outro.exemplo.test" },
         body: "{}",
       }), env as never);

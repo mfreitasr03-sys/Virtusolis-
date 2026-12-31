@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
+import { cookieSessaoTeste } from "./sessao-teste";
 import { gestao90Padrao, score90, validarGestao90 } from "../src/domain/gestao90";
 import { cancelarRestauracao, confirmarRestauracao, exportarBackupCompartilhado, lerArquivoBackup, prepararRestauracao } from "../src/components/backupCompartilhado";
 
@@ -28,7 +29,7 @@ describe("Gestão 90 dias", () => {
   async function pedir(caminho: string, papel: string, metodo = "GET", corpo?: unknown) {
     const resposta = await worker.fetch(new Request(`https://sistema.exemplo.test${caminho}`, {
       method: metodo,
-      headers: { "cf-access-jwt-assertion": token(`${papel}@exemplo.test`),
+      headers: { cookie: cookieSessaoTeste(banco, `${papel}@exemplo.test`, "administrador@exemplo.test"),
         ...(corpo === undefined ? {} : { "content-type": "application/json", origin: "https://sistema.exemplo.test" }) },
       body: corpo === undefined ? undefined : JSON.stringify(corpo),
     }), env as never);

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
+import { cookieSessaoTeste, emailDoTokenTeste } from "./sessao-teste";
 
 /**
  * Leitura de RFQ com IA: binding AI sempre simulado (nenhuma chamada
@@ -124,7 +125,7 @@ describe("leitura de RFQ com IA (Workers AI simulado)", () => {
     const request = new Request(`https://sistema.exemplo.test${caminho}`, {
       method: opcoes.metodo ?? "GET",
       headers: {
-        ...(opcoes.token ? { "cf-access-jwt-assertion": opcoes.token } : {}),
+        ...(opcoes.token ? { cookie: cookieSessaoTeste(banco.banco, emailDoTokenTeste(opcoes.token), "admin@exemplo.test") } : {}),
         ...(opcoes.corpo !== undefined
           ? { "content-type": "application/json", origin: "https://sistema.exemplo.test" }
           : {}),
@@ -179,7 +180,7 @@ describe("leitura de RFQ com IA (Workers AI simulado)", () => {
     const semCadastro = await pedir("/api/rfq/ia/ler", {
       metodo: "POST", token: token("ninguem@exemplo.test"), corpo: { texto: "x" },
     });
-    expect(semCadastro.status).toBe(403);
+    expect(semCadastro.status).toBe(401);
     expect(pedidosIa).toHaveLength(PAPEIS.length - 1);
   });
 
