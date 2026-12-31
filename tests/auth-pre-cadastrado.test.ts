@@ -5,7 +5,7 @@ import worker from "../worker/index";
 
 function banco() {
   const db = new DatabaseSync(":memory:");
-  for (const m of ["0001_pessoas","0011_cotacoes","0012_cotacoes_mutacao","0013_auth_propria","0014_auth_tabelas"])
+  for (const m of ["0001_pessoas","0002_rfqs_pipeline","0003_workspace","0004_backup","0005_radar","0006_vinculos_autor","0011_cotacoes","0012_cotacoes_mutacao","0013_auth_propria","0014_auth_tabelas"])
     db.exec(readFileSync(`migrations/${m}.sql`, "utf8"));
   const agora = new Date().toISOString();
   db.prepare("INSERT INTO pessoas (id,email,nome,papel,ativo,criado_em,atualizado_em) VALUES (?,?,?,?,1,?,?)")
