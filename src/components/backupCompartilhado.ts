@@ -12,7 +12,7 @@
 
 export type TipoBackup =
   | "rfqs" | "oportunidades" | "workspace" | "autores" | "vinculos" | "gestao90"
-  | "cotacoes" | "cotacoesHistorico";
+  | "cotacoes" | "cotacoesHistorico" | "feedItens" | "feedSalvos";
 export const TIPOS_BACKUP: TipoBackup[] = [
   "rfqs",
   "oportunidades",
@@ -22,6 +22,8 @@ export const TIPOS_BACKUP: TipoBackup[] = [
   "gestao90",
   "cotacoes",
   "cotacoesHistorico",
+  "feedItens",
+  "feedSalvos",
 ];
 
 export interface ArquivoBackup {
@@ -84,6 +86,8 @@ const LIMITE_PAGINA: Record<TipoBackup, number> = {
   gestao90: 1,
   cotacoes: 50,
   cotacoesHistorico: 200,
+  feedItens: 200,
+  feedSalvos: 200,
 };
 
 export type ResultadoExportacao =
@@ -137,7 +141,7 @@ export async function exportarBackupCompartilhado(
         ok: true,
         arquivo: {
           sistema: "virtusolis-ai-hub",
-          versao: 4,
+          versao: 5,
           exportadoEm: agora().toISOString(),
           dados,
         },
@@ -170,7 +174,7 @@ export function lerArquivoBackup(texto: string): ArquivoBackup | { aviso: string
         "Este é o arquivo antigo do navegador, que não entra na restauração compartilhada: ele não tem os ids, a autoria e as datas do banco. Exporte o backup compartilhado e restaure esse arquivo.",
     };
   }
-  if (arquivo.sistema !== "virtusolis-ai-hub" || (arquivo.versao !== 2 && arquivo.versao !== 3 && arquivo.versao !== 4) ||
+  if (arquivo.sistema !== "virtusolis-ai-hub" || (arquivo.versao !== 2 && arquivo.versao !== 3 && arquivo.versao !== 4 && arquivo.versao !== 5) ||
       typeof arquivo.dados !== "object" || arquivo.dados === null) {
     return { aviso: "Versão de arquivo de backup desconhecida. Nada foi restaurado." };
   }
@@ -206,6 +210,7 @@ export function partirArquivo(
   const vazio = (): Record<TipoBackup, Record<string, unknown>[]> => ({
     rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [],
     gestao90: [], cotacoes: [], cotacoesHistorico: [],
+    feedItens: [], feedSalvos: [],
   });
   let atual = vazio();
   let bytesAtual = 2;

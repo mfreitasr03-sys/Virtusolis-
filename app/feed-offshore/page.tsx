@@ -76,8 +76,10 @@ export default function FeedOffshore() {
         method: "POST", headers: { "content-type": "application/json" }, body: "{}",
       });
       const dados = await resposta.json();
-      setEstado(resposta.ok ? dados.aviso : (dados.erro ?? "Falha na coleta."));
+      const mensagem = resposta.ok ? dados.aviso : (dados.erro ?? "Falha na coleta.");
       await carregar();
+      // Depois de recarregar, para o aviso (ex.: cooldown) não sumir.
+      setEstado(mensagem);
     } finally {
       setAtualizando(false);
     }

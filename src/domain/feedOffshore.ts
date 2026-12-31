@@ -17,14 +17,19 @@ export interface FonteFeed {
   url: string;
   formato: "rss" | "gdelt";
   categoriaBase: CategoriaFeed;
+  /** Hosts aceitos no redirect da coleta e no link do item: item sob o
+   * selo da fonte nunca aponta para domínio estranho (anti-phishing).
+   * GDELT é descoberta: o link é da imprensa encontrada, sem selo de
+   * fonte primária, então a lista vazia libera host público qualquer. */
+  dominios: string[];
 }
 
 export const FONTES_FEED: FonteFeed[] = [
-  { id: "anp", nome: "ANP", tipo: "primaria", url: "https://www.gov.br/anp/rss.xml", formato: "rss", categoriaBase: "regulatorio" },
-  { id: "splash247", nome: "Splash247", tipo: "imprensa", url: "https://splash247.com/category/offshore/feed/", formato: "rss", categoriaBase: "internacional" },
-  { id: "offshore-energy", nome: "Offshore Energy", tipo: "imprensa", url: "https://www.offshore-energy.biz/feed/", formato: "rss", categoriaBase: "internacional" },
+  { id: "anp", nome: "ANP", tipo: "primaria", url: "https://www.gov.br/anp/rss.xml", formato: "rss", categoriaBase: "regulatorio", dominios: ["gov.br"] },
+  { id: "splash247", nome: "Splash247", tipo: "imprensa", url: "https://splash247.com/category/offshore/feed/", formato: "rss", categoriaBase: "internacional", dominios: ["splash247.com"] },
+  { id: "offshore-energy", nome: "Offshore Energy", tipo: "imprensa", url: "https://www.offshore-energy.biz/feed/", formato: "rss", categoriaBase: "internacional", dominios: ["offshore-energy.biz"] },
   {
-    id: "gdelt", nome: "GDELT (descoberta)", tipo: "descoberta", formato: "gdelt", categoriaBase: "brasil",
+    id: "gdelt", nome: "GDELT (descoberta)", tipo: "descoberta", formato: "gdelt", categoriaBase: "brasil", dominios: [],
     url: "https://api.gdeltproject.org/api/v2/doc/doc?query=" +
       encodeURIComponent('(FPSO OR "offshore Brasil" OR Petrobras OR "pré-sal") sourcelang:por') +
       "&mode=artlist&maxrecords=50&format=json&sort=datedesc",
@@ -46,6 +51,47 @@ export interface ItemFeed extends ItemFeedBruto {
   contaCitada: string | null;
   produto: string | null;
   chaveDedupe: string;
+  tituloNorm: string;
+  linkNorm: string;
+}
+
+/** Host dentro dos domínios da fonte (subdomínio conta), sem credencial
+ * embutida na URL. Fonte de descoberta aceita host público qualquer. */
+export function hostPermitido(fonte: FonteFeed, endereco: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(endereco);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return false;
+  if (url.username || url.password) return false;
+  const host = url.hostname.toLowerCase();
+  if (!host.includes(".")) return false;
+  if (fonte.dominios.length === 0) return true;
+  return fonte.dominios.some((d) => host === d || host.endsWith(`.${d}`));
+}
+
+/** URL comparável entre coletas: sem fragmento nem parâmetro de campanha. */
+export function normalizarLink(link: string): string {
+  try {
+    const url = new URL(link);
+    url.hash = "";
+    for (const chave of [...url.searchParams.keys()]) {
+      if (chave.startsWith("utm_") || chave === "fbclid" || chave === "gclid") {
+        url.searchParams.delete(chave);
+      }
+    }
+    const caminho = url.pathname.replace(/\/+$/, "") || "/";
+    const busca = url.searchParams.toString();
+    return `${url.protocol}//${url.hostname.toLowerCase()}${url.port ? `:${url.port}` : ""}${caminho}${busca ? `?${busca}` : ""}`;
+  } catch {
+    return "";
+  }
+}
+
+function tituloNormalizado(titulo: string): string {
+  return foldText(titulo).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
 }
 
 const PRODUTOS = ["Frictape", "Roxtec", "Dropsafe", "Wolf Safety"];
@@ -76,7 +122,12 @@ function pontuarItem(
   contasBase: string[],
 ): { relevancia: number; contaCitada: string | null; produto: string | null; fora: boolean } {
   const t = foldText(titulo);
-  const contaCitada = contasBase.find((nome) => nome.length >= 4 && t.includes(foldText(nome))) ?? null;
+  // Fronteira de palavra: conta curta não casa dentro de outra palavra.
+  const contaCitada = contasBase.find((nome) => {
+    if (nome.length < 4) return false;
+    const alvo = foldText(nome).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^a-z0-9])${alvo}([^a-z0-9]|$)`).test(t);
+  }) ?? null;
   const produto = PRODUTOS.find((p) => t.includes(foldText(p))) ?? null;
   const fora = t.includes("onshore") && !contem(t, ["offshore", "fpso"]);
   let relevancia = 0;
@@ -90,8 +141,27 @@ function pontuarItem(
   return { relevancia, contaCitada, produto, fora };
 }
 
-function chaveDedupeFeed(titulo: string): string {
-  return foldText(titulo).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+/** Título inteiro + dia de publicação: mesmo título em outra data é
+ * notícia nova e reentra; a janela entre coletas é conferida no worker. */
+function chaveDedupeFeed(titulo: string, publicadoEm: string | null): string {
+  const dia = publicadoEm ? publicadoEm.slice(0, 10) : "sem-data";
+  return `${tituloNormalizado(titulo)}|${dia}`;
+}
+
+const PRIORIDADE_FONTE: Record<FonteFeed["tipo"], number> = {
+  primaria: 3, imprensa: 2, descoberta: 1,
+};
+
+/** Notícia melhor substitui a guardada: primária vence, depois relevância. */
+export function itemMelhorQue(
+  novo: { tipoFonte: FonteFeed["tipo"]; relevancia: number },
+  atual: { tipoFonte: string; relevancia: number },
+): boolean {
+  const prioridadeAtual = PRIORIDADE_FONTE[atual.tipoFonte as FonteFeed["tipo"]] ?? 0;
+  if (PRIORIDADE_FONTE[novo.tipoFonte] !== prioridadeAtual) {
+    return PRIORIDADE_FONTE[novo.tipoFonte] > prioridadeAtual;
+  }
+  return novo.relevancia > atual.relevancia;
 }
 
 export function montarItens(
@@ -102,7 +172,7 @@ export function montarItens(
   const itens: ItemFeed[] = [];
   for (const bruto of brutos) {
     const titulo = bruto.titulo.trim().slice(0, 300);
-    if (!titulo || !/^https?:\/\//.test(bruto.link)) continue;
+    if (!titulo || !hostPermitido(fonte, bruto.link)) continue;
     // ANP publica muito ato administrativo: só entra sinal offshore/E&P.
     if (fonte.id === "anp" && !contem(foldText(titulo), TERMOS_OFFSHORE)) continue;
     const pontos = pontuarItem(titulo, fonte.tipo, contasBase);
@@ -118,23 +188,26 @@ export function montarItens(
       relevancia: pontos.relevancia,
       contaCitada: pontos.contaCitada,
       produto: pontos.produto,
-      chaveDedupe: chaveDedupeFeed(titulo),
+      chaveDedupe: chaveDedupeFeed(titulo, bruto.publicadoEm),
+      tituloNorm: tituloNormalizado(titulo),
+      linkNorm: normalizarLink(bruto.link),
     });
   }
   return itens;
 }
 
-/** Mesma notícia em vários portais: fica a mais relevante/primária. */
+/** Mesma notícia em vários portais (mesmo título no dia ou mesma URL
+ * normalizada): fica a primária/mais relevante. */
 export function deduplicarItens(itens: ItemFeed[]): ItemFeed[] {
-  const porChave = new Map<string, ItemFeed>();
+  const escolhidos: ItemFeed[] = [];
   for (const item of itens) {
-    const atual = porChave.get(item.chaveDedupe);
-    if (!atual || item.relevancia > atual.relevancia ||
-        (item.tipoFonte === "primaria" && atual.tipoFonte !== "primaria")) {
-      porChave.set(item.chaveDedupe, item);
-    }
+    const indice = escolhidos.findIndex((atual) =>
+      atual.chaveDedupe === item.chaveDedupe ||
+      (item.linkNorm !== "" && atual.linkNorm === item.linkNorm));
+    if (indice === -1) escolhidos.push(item);
+    else if (itemMelhorQue(item, escolhidos[indice])) escolhidos[indice] = item;
   }
-  return [...porChave.values()].sort(
+  return escolhidos.sort(
     (a, b) => b.relevancia - a.relevancia ||
       (b.publicadoEm ?? "").localeCompare(a.publicadoEm ?? ""),
   );
