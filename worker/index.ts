@@ -54,6 +54,9 @@ import {
   STATUS_COTACAO, transicaoCotacao,
   type StatusCotacao,
 } from "../src/domain/cotacoes";
+import {
+  FONTES_FEED, deduplicarItens, lerGdelt, lerRss, montarItens,
+} from "../src/domain/feedOffshore";
 
 interface D1Result {
   meta: { changes: number; rows_written?: number };
@@ -117,14 +120,15 @@ const PERMISSOES: Record<
     gestao90: boolean;
     cacador: "comandar" | "ver" | "nenhum";
     cotacoes: "comercial" | "compras" | "ambos" | "nenhum";
+    feed: boolean;
   }
 > = {
-  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true, cacador: "comandar", cotacoes: "ambos" },
-  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true, cacador: "comandar", cotacoes: "comercial" },
-  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "comandar", cotacoes: "comercial" },
-  procurement: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "compras" },
-  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" },
-  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" },
+  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true, cacador: "comandar", cotacoes: "ambos" , feed: true },
+  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true, cacador: "comandar", cotacoes: "comercial" , feed: true },
+  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "comandar", cotacoes: "comercial" , feed: true },
+  procurement: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "compras" , feed: false },
+  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" , feed: false },
+  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" , feed: false },
 };
 
 /** Procurement é negado por padrão: só os canais de Compras do Workspace. */
@@ -6155,9 +6159,135 @@ async function gerarLinkRedefinicao(env: Env, pessoaId: string): Promise<Respons
   return json({ caminho: `/entrar?redefinir=${token}` });
 }
 
+// --- Feed Offshore ---------------------------------------------------------
+// Fontes verdes (ANP, Splash247, Offshore Energy, GDELT): só metadados e
+// link original no D1. Papéis comerciais leem; procurement é negado por
+// padrão na rota e aqui de novo. Falha de uma fonte não derruba o feed.
+
+interface LinhaFeed {
+  id: string; titulo: string; link: string; fonte: string; tipo_fonte: string;
+  categoria: string; relevancia: number; conta_citada: string | null;
+  produto: string | null; publicado_em: string | null;
+  salvo: number | null; sinal: number | null;
+}
+
+async function coletarFeed(env: Env): Promise<{ novos: number; erros: string[] }> {
+  const { results: contas } = await env.DB.prepare(
+    "SELECT nome FROM radar_contas WHERE ativo = 1",
+  ).bind().all<{ nome: string }>();
+  const nomes = contas.map((c) => c.nome);
+  let novos = 0;
+  const erros: string[] = [];
+  for (const fonte of FONTES_FEED) {
+    const agora = new Date().toISOString();
+    try {
+      const resposta = await fetch(fonte.url, {
+        headers: { "user-agent": "VirtusolisAIHub/1.0 (feed interno; metadados e link)" },
+      });
+      if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+      const brutos = fonte.formato === "gdelt"
+        ? lerGdelt(await resposta.json())
+        : lerRss(await resposta.text());
+      const itens = deduplicarItens(montarItens(fonte, brutos, nomes));
+      let inseridos = 0;
+      for (const item of itens) {
+        const r = await env.DB.prepare(
+          `INSERT INTO feed_itens (id, chave_dedupe, titulo, link, fonte_id, fonte,
+             tipo_fonte, categoria, relevancia, conta_citada, produto, publicado_em, coletado_em)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(chave_dedupe) DO NOTHING`,
+        ).bind(crypto.randomUUID(), item.chaveDedupe, item.titulo, item.link, item.fonteId,
+          item.fonte, item.tipoFonte, item.categoria, item.relevancia, item.contaCitada,
+          item.produto, item.publicadoEm, agora).run();
+        inseridos += r.meta.changes;
+      }
+      novos += inseridos;
+      await env.DB.prepare(
+        "INSERT INTO feed_coletas (fonte_id, coletado_em, itens_novos, duplicados) VALUES (?, ?, ?, ?)",
+      ).bind(fonte.id, agora, inseridos, itens.length - inseridos).run();
+    } catch (problema) {
+      const mensagem = problema instanceof Error ? problema.message : "falha";
+      erros.push(`${fonte.nome}: ${mensagem}`);
+      await env.DB.prepare(
+        "INSERT INTO feed_coletas (fonte_id, coletado_em, erro) VALUES (?, ?, ?)",
+      ).bind(fonte.id, agora, mensagem.slice(0, 200)).run();
+    }
+  }
+  return { novos, erros };
+}
+
+async function atenderFeed(request: Request, env: Env, ator: Pessoa, resto: string): Promise<Response> {
+  if (!PERMISSOES[ator.papel].feed) {
+    return erro("Seu papel não acessa o Feed Offshore.", 403);
+  }
+  if (resto === "" && request.method === "GET") {
+    const ultima = await env.DB.prepare(
+      "SELECT MAX(coletado_em) AS quando FROM feed_coletas",
+    ).bind().first<{ quando: string | null }>();
+    const velha = !ultima?.quando ||
+      Date.now() - Date.parse(ultima.quando) > 30 * 60 * 1000;
+    if (velha) await coletarFeed(env);
+    const { results } = await env.DB.prepare(
+      `SELECT i.id, i.titulo, i.link, i.fonte, i.tipo_fonte, i.categoria,
+              i.relevancia, i.conta_citada, i.produto, i.publicado_em,
+              s.salvo, s.sinal
+       FROM feed_itens i
+       LEFT JOIN feed_salvos s ON s.item_id = i.id AND s.pessoa_id = ?
+       ORDER BY i.relevancia DESC, i.publicado_em DESC LIMIT 200`,
+    ).bind(ator.id).all<LinhaFeed>();
+    const coletas = await env.DB.prepare(
+      `SELECT fonte_id, MAX(coletado_em) AS quando FROM feed_coletas GROUP BY fonte_id`,
+    ).bind().all<{ fonte_id: string; quando: string }>();
+    return json({
+      itens: results.map((i) => ({
+        id: i.id, titulo: i.titulo, link: i.link, fonte: i.fonte,
+        tipoFonte: i.tipo_fonte, categoria: i.categoria, relevancia: i.relevancia,
+        contaCitada: i.conta_citada, produto: i.produto, publicadoEm: i.publicado_em,
+        salvo: i.salvo === 1, sinal: i.sinal === 1,
+      })),
+      fontes: FONTES_FEED.map((f) => ({
+        id: f.id, nome: f.nome, tipo: f.tipo,
+        ultimaColeta: coletas.results.find((c) => c.fonte_id === f.id)?.quando ?? null,
+      })),
+      avisoX: "X entra na fase 2, com teto de custo aprovado. Sem coleta agora.",
+    });
+  }
+  if (resto === "/atualizar" && request.method === "POST") {
+    const corpo = await lerCorpo(request);
+    if (corpo instanceof Response) return corpo;
+    const resultado = await coletarFeed(env);
+    return json({ aviso: `Coleta concluída: ${resultado.novos} itens novos.`, erros: resultado.erros });
+  }
+  if (resto === "/salvar" && request.method === "POST") {
+    const corpo = await lerCorpo(request);
+    if (corpo instanceof Response) return corpo;
+    if (typeof corpo.itemId !== "string" ||
+        typeof corpo.salvo !== "boolean" || typeof corpo.sinal !== "boolean") {
+      return erro("Informe o item e o que salvar.", 400);
+    }
+    const item = await env.DB.prepare("SELECT id FROM feed_itens WHERE id = ?")
+      .bind(corpo.itemId).first<{ id: string }>();
+    if (!item) return erro("Item não encontrado.", 404);
+    await env.DB.prepare(
+      `INSERT INTO feed_salvos (pessoa_id, item_id, salvo, sinal, atualizado_em)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(pessoa_id, item_id) DO UPDATE SET
+         salvo = excluded.salvo, sinal = excluded.sinal,
+         atualizado_em = excluded.atualizado_em`,
+    ).bind(ator.id, corpo.itemId, corpo.salvo ? 1 : 0, corpo.sinal ? 1 : 0,
+      new Date().toISOString()).run();
+    return json({ aviso: "Salvo." });
+  }
+  return erro("Rota de API não encontrada.", 404);
+}
+
+
 // --- Rotas -----------------------------------------------------------------
 
 const worker = {
+  async scheduled(_evento: unknown, env: Env): Promise<void> {
+    await coletarFeed(env);
+  },
   async fetch(request: Request, env: Env, ctx?: ContextoWorker): Promise<Response> {
     try {
       return await atender(request, env, ctx);
@@ -6329,6 +6459,11 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
   const cacador = url.pathname.match(/^\/api\/cacador(\/.*)?$/);
   if (cacador) {
     return atenderCacador(request, env, ator, cacador[1] ?? "");
+  }
+
+  const feed = url.pathname.match(/^\/api\/feed-offshore(\/.*)?$/);
+  if (feed) {
+    return atenderFeed(request, env, ator, feed[1] ?? "");
   }
 
   const gestao90 = url.pathname.match(/^\/api\/gestao-90(\/.*)?$/);
