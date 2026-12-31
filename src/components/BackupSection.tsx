@@ -24,6 +24,8 @@ const ROTULO_TIPO: Record<TipoBackup, string> = {
   gestao90: "Gestão 90 dias",
   cotacoes: "Cotações",
   cotacoesHistorico: "Histórico de cotações",
+  feedItens: "Feed Offshore (itens)",
+  feedSalvos: "Feed Offshore (salvos e sinais)",
 };
 
 function baixarJson(conteudo: string, nome: string) {

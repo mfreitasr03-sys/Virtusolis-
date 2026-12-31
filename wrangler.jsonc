@@ -39,6 +39,10 @@
       "migrations_dir": "migrations"
     }
   ],
+  "triggers": {
+    // Feed Offshore: coleta das fontes verdes a cada 30 minutos.
+    "crons": ["*/30 * * * *"]
+  },
   "build": {
     // Antes de qualquer envio, a geração segura roda de novo: apaga a
     // pasta antiga, falha se a base real existir e confere o resultado.

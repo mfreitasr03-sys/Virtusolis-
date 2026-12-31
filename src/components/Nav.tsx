@@ -12,6 +12,7 @@ export interface PermissoesCasca {
   gestao90?: boolean;
   cacador?: "comandar" | "ver" | "nenhum";
   cotacoes?: "comercial" | "compras" | "ambos" | "nenhum";
+  feed?: boolean;
 }
 
 interface ItemMenu {
@@ -33,6 +34,7 @@ const ITENS: ItemMenu[] = [
   { href: "/pipeline", rotulo: "Pipeline Intelligence", rotuloCurto: "Pipeline", icone: "▥", principal: 4 },
   { href: "/conhecimento", rotulo: "Technical Knowledge", icone: "▧" },
   { href: "/cotacoes", rotulo: "Cotações", icone: "⇄" },
+  { href: "/feed-offshore", rotulo: "Feed Offshore", rotuloCurto: "Feed", icone: "◉" },
   { href: "/workspace", rotulo: "Workspace", icone: "◩" },
 ];
 
@@ -88,7 +90,8 @@ function NavConteudo({
           item.href === "/conhecimento",
       )
     : ITENS
-  ).filter((item) => item.href !== "/cotacoes" || (permissoes?.cotacoes && permissoes.cotacoes !== "nenhum"));
+  ).filter((item) => item.href !== "/cotacoes" || (permissoes?.cotacoes && permissoes.cotacoes !== "nenhum"))
+    .filter((item) => item.href !== "/feed-offshore" || permissoes?.feed);
   const [maisAberto, setMaisAberto] = useState(false);
   const [ultimoPathname, setUltimoPathname] = useState(pathname);
   if (pathname !== ultimoPathname) {

@@ -54,6 +54,10 @@ import {
   STATUS_COTACAO, transicaoCotacao,
   type StatusCotacao,
 } from "../src/domain/cotacoes";
+import {
+  FONTES_FEED, deduplicarItens, hostPermitido, itemMelhorQue, lerGdelt,
+  lerRss, montarItens, type FonteFeed, type ItemFeed,
+} from "../src/domain/feedOffshore";
 
 interface D1Result {
   meta: { changes: number; rows_written?: number };
@@ -117,14 +121,15 @@ const PERMISSOES: Record<
     gestao90: boolean;
     cacador: "comandar" | "ver" | "nenhum";
     cotacoes: "comercial" | "compras" | "ambos" | "nenhum";
+    feed: boolean;
   }
 > = {
-  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true, cacador: "comandar", cotacoes: "ambos" },
-  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true, cacador: "comandar", cotacoes: "comercial" },
-  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "comandar", cotacoes: "comercial" },
-  procurement: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "compras" },
-  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" },
-  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" },
+  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true, cacador: "comandar", cotacoes: "ambos" , feed: true },
+  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true, cacador: "comandar", cotacoes: "comercial" , feed: true },
+  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "comandar", cotacoes: "comercial" , feed: true },
+  procurement: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "compras" , feed: false },
+  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" , feed: false },
+  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" , feed: false },
 };
 
 /** Procurement é negado por padrão: só os canais de Compras do Workspace. */
@@ -3072,7 +3077,7 @@ async function atenderWorkspace(
 // quando. O arquivo pode ter sido alterado à mão: a autoria dele é
 // exibida, mas não vale como prova.
 
-const BACKUP_VERSAO = 4;
+const BACKUP_VERSAO = 5;
 const LIMITE_CORPO_PARTE = 1_900_000;
 const LIMITE_BLOCO_BYTES = 2_000_000;
 const MAX_PARTES = 1_000;
@@ -3092,10 +3097,10 @@ const CANAL_DA_ORIGEM: Record<string, string> = {
 
 type TipoBackup =
   | "rfqs" | "oportunidades" | "workspace" | "autores" | "vinculos" | "gestao90"
-  | "cotacoes" | "cotacoesHistorico";
+  | "cotacoes" | "cotacoesHistorico" | "feedItens" | "feedSalvos";
 const TIPOS_BACKUP: TipoBackup[] = [
   "rfqs", "oportunidades", "workspace", "autores", "vinculos", "gestao90",
-  "cotacoes", "cotacoesHistorico",
+  "cotacoes", "cotacoesHistorico", "feedItens", "feedSalvos",
 ];
 
 interface MarcaBackup {
@@ -3107,6 +3112,8 @@ interface MarcaBackup {
   gestao90: [number, number];
   cotacoes: [number, number];
   cotacoesHistorico: [number, number];
+  feedItens: [number, number];
+  feedSalvos: [number, number];
 }
 
 async function marcaBackup(env: Env): Promise<MarcaBackup> {
@@ -3124,6 +3131,10 @@ async function marcaBackup(env: Env): Promise<MarcaBackup> {
        (SELECT COUNT(*) FROM cotacoes) AS cotacoes_total,
        (SELECT COALESCE(SUM(versao), 0) FROM cotacoes) AS cotacoes_versao,
        (SELECT COUNT(*) FROM cotacoes_historico) AS historico_total,
+       (SELECT COUNT(*) FROM feed_itens) AS feed_itens_total,
+       (SELECT COALESCE(SUM(relevancia), 0) FROM feed_itens) AS feed_itens_relevancia,
+       (SELECT COUNT(*) FROM feed_salvos) AS feed_salvos_total,
+       (SELECT COALESCE(SUM(salvo + sinal), 0) FROM feed_salvos) AS feed_salvos_marcas,
        (SELECT COALESCE(GROUP_CONCAT(autor_id || '>' || pessoa_id || '>' ||
           vinculado_por || '>' || vinculado_em, '|'), '')
         FROM (SELECT * FROM vinculos_autor_backup ORDER BY autor_id)) AS vinculos`,
@@ -3141,6 +3152,8 @@ async function marcaBackup(env: Env): Promise<MarcaBackup> {
     cotacoes: [Number(l.cotacoes_total ?? 0), Number(l.cotacoes_versao ?? 0)],
     // Histórico só cresce (nunca é editado nem apagado): a contagem basta.
     cotacoesHistorico: [Number(l.historico_total ?? 0), 0],
+    feedItens: [Number(l.feed_itens_total ?? 0), Number(l.feed_itens_relevancia ?? 0)],
+    feedSalvos: [Number(l.feed_salvos_total ?? 0), Number(l.feed_salvos_marcas ?? 0)],
   };
 }
 
@@ -3306,6 +3319,36 @@ async function exportarBackup(request: Request, env: Env): Promise<Response> {
       deStatus: linha.de_status ?? null, paraStatus: linha.para_status ?? null,
       motivo: linha.motivo, feitoPor: linha.feito_por, feitoEm: linha.feito_em,
     }));
+  } else if (tipo === "feedItens") {
+    const { results } = await env.DB.prepare(
+      "SELECT * FROM feed_itens WHERE id > ? ORDER BY id LIMIT ?",
+    )
+      .bind(depois, limite)
+      .all<Record<string, unknown>>();
+    itens = results.map((linha) => ({
+      id: linha.id, chaveDedupe: linha.chave_dedupe,
+      tituloNorm: linha.titulo_norm, linkNorm: linha.link_norm,
+      titulo: linha.titulo, link: linha.link, fonteId: linha.fonte_id,
+      fonte: linha.fonte, tipoFonte: linha.tipo_fonte,
+      categoria: linha.categoria, relevancia: linha.relevancia,
+      contaCitada: linha.conta_citada ?? null, produto: linha.produto ?? null,
+      publicadoEm: linha.publicado_em ?? null, coletadoEm: linha.coletado_em,
+    }));
+  } else if (tipo === "feedSalvos") {
+    // Cursor composto pessoa|item, na ordem da chave primária.
+    const { results } = await env.DB.prepare(
+      `SELECT * FROM feed_salvos
+       WHERE pessoa_id || '|' || item_id > ?
+       ORDER BY pessoa_id, item_id LIMIT ?`,
+    )
+      .bind(depois, limite)
+      .all<Record<string, unknown>>();
+    itens = results.map((linha) => ({
+      id: `${linha.pessoa_id}|${linha.item_id}`,
+      pessoaId: linha.pessoa_id, itemId: linha.item_id,
+      salvo: linha.salvo === 1, sinal: linha.sinal === 1,
+      atualizadoEm: linha.atualizado_em,
+    }));
   } else {
     const { results } = await env.DB.prepare(
       "SELECT * FROM workspace_itens WHERE id > ? ORDER BY id LIMIT ?",
@@ -3352,6 +3395,12 @@ const CAMPOS_BACKUP: Record<TipoBackup, string[]> = {
     "id", "cotacaoId", "acao", "deStatus", "paraStatus", "motivo",
     "feitoPor", "feitoEm",
   ],
+  feedItens: [
+    "id", "chaveDedupe", "tituloNorm", "linkNorm", "titulo", "link",
+    "fonteId", "fonte", "tipoFonte", "categoria", "relevancia",
+    "contaCitada", "produto", "publicadoEm", "coletadoEm",
+  ],
+  feedSalvos: ["id", "pessoaId", "itemId", "salvo", "sinal", "atualizadoEm"],
 };
 
 function comprimento(texto: string): number {
@@ -3463,6 +3512,45 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
         statusHistorico(registro.paraStatus) &&
         textoValido(registro.motivo, 3000) &&
         idValido(registro.feitoPor) && dataValida(registro.feitoEm)
+      ? { invalido: false, regraDiferente: false }
+      : invalido;
+  }
+  if (tipo === "feedItens") {
+    const textoOuNulo = (valor: unknown, limite: number) =>
+      valor === null || textoValido(valor, limite);
+    let linkValido = false;
+    if (typeof registro.link === "string" && registro.link.length <= 1000) {
+      try {
+        const url = new URL(registro.link);
+        linkValido = (url.protocol === "http:" || url.protocol === "https:") &&
+          !url.username && !url.password;
+      } catch {
+        linkValido = false;
+      }
+    }
+    return textoValido(registro.chaveDedupe, 400, true) &&
+        textoValido(registro.tituloNorm, 400) &&
+        textoValido(registro.linkNorm, 1000) &&
+        textoValido(registro.titulo, 300, true) && linkValido &&
+        textoValido(registro.fonteId, 60, true) &&
+        textoValido(registro.fonte, 120, true) &&
+        ["primaria", "imprensa", "descoberta"].includes(registro.tipoFonte as string) &&
+        textoValido(registro.categoria, 60, true) &&
+        Number.isInteger(registro.relevancia) &&
+        (registro.relevancia as number) >= 0 && (registro.relevancia as number) <= 1000 &&
+        textoOuNulo(registro.contaCitada, 300) &&
+        textoOuNulo(registro.produto, 120) &&
+        (registro.publicadoEm === null || dataValida(registro.publicadoEm)) &&
+        dataValida(registro.coletadoEm)
+      ? { invalido: false, regraDiferente: false }
+      : invalido;
+  }
+  if (tipo === "feedSalvos") {
+    return idValido(registro.pessoaId) && idValido(registro.itemId) &&
+        registro.id === `${registro.pessoaId}|${registro.itemId}` &&
+        typeof registro.salvo === "boolean" &&
+        typeof registro.sinal === "boolean" &&
+        dataValida(registro.atualizadoEm)
       ? { invalido: false, regraDiferente: false }
       : invalido;
   }
@@ -3607,6 +3695,10 @@ function normalizarItemBackup(tipo: TipoBackup, item: Record<string, unknown>) {
     const { exclusivaFrictape, ...resto } = item;
     return { ...resto, exclusivaFrictape: exclusivaFrictape ? 1 : 0 };
   }
+  if (tipo === "feedSalvos") {
+    const { salvo, sinal, ...resto } = item;
+    return { ...resto, salvo: salvo ? 1 : 0, sinal: sinal ? 1 : 0 };
+  }
   return item;
 }
 
@@ -3637,7 +3729,7 @@ async function iniciarRestauracao(
 ): Promise<Response> {
   const corpo = await lerCorpo(request);
   if (corpo instanceof Response) return corpo;
-  if (corpo.versao !== BACKUP_VERSAO && corpo.versao !== 2 && corpo.versao !== 3) {
+  if (corpo.versao !== BACKUP_VERSAO && corpo.versao !== 2 && corpo.versao !== 3 && corpo.versao !== 4) {
     return erro(
       corpo.versao === 1
         ? "Este é o arquivo antigo do navegador, que não entra na restauração compartilhada: ele não tem os ids, a autoria e as datas do banco. Exporte o backup compartilhado e restaure esse arquivo."
@@ -3705,6 +3797,14 @@ async function receberParte(request: Request, env: Env, ator: Pessoa): Promise<R
        (Array.isArray(bloco.cotacoesHistorico) && bloco.cotacoesHistorico.length > 0))) {
     return erro(
       `Arquivo versão ${atual.versao_arquivo ?? 2} não contém Cotações. Nada foi restaurado.`,
+      400,
+    );
+  }
+  if ((atual.versao_arquivo ?? 2) < 5 &&
+      ((Array.isArray(bloco.feedItens) && bloco.feedItens.length > 0) ||
+       (Array.isArray(bloco.feedSalvos) && bloco.feedSalvos.length > 0))) {
+    return erro(
+      `Arquivo versão ${atual.versao_arquivo ?? 2} não contém o Feed Offshore. Nada foi restaurado.`,
       400,
     );
   }
@@ -3800,6 +3900,14 @@ const IGUAL_BACKUP: Record<string, string> = {
     e.validade_cotacao = ${JE("validadeCotacao")} AND
     e.observacoes_compras = ${JE("observacoesCompras")} AND
     ${IGUAL_AUTORIA}`,
+  feedItens: `e.chave_dedupe = ${JE("chaveDedupe")} AND
+    e.titulo_norm = ${JE("tituloNorm")} AND e.link_norm = ${JE("linkNorm")} AND
+    e.titulo = ${JE("titulo")} AND e.link = ${JE("link")} AND
+    e.fonte_id = ${JE("fonteId")} AND e.fonte = ${JE("fonte")} AND
+    e.tipo_fonte = ${JE("tipoFonte")} AND e.categoria = ${JE("categoria")} AND
+    e.relevancia = ${JE("relevancia")} AND
+    e.conta_citada IS ${JE("contaCitada")} AND e.produto IS ${JE("produto")} AND
+    e.publicado_em IS ${JE("publicadoEm")} AND e.coletado_em = ${JE("coletadoEm")}`,
   cotacoesHistorico: `e.cotacao_id = ${JE("cotacaoId")} AND
     e.acao = ${JE("acao")} AND e.de_status IS ${JE("deStatus")} AND
     e.para_status IS ${JE("paraStatus")} AND e.motivo = ${JE("motivo")} AND
@@ -3811,6 +3919,7 @@ const TABELA_BACKUP: Record<string, string> = {
   workspace: "workspace_itens",
   cotacoes: "cotacoes",
   cotacoesHistorico: "cotacoes_historico",
+  feedItens: "feed_itens",
 };
 const ITENS_ARQUIVO = (tipo: string) =>
   `(SELECT value AS item FROM backup_partes p, json_each(p.bloco, '$.${tipo}')) f`;
@@ -3927,7 +4036,7 @@ async function conferirRestauracao(
   // Categorias exclusivas: inválido (formato ou duplicado) aparece só como
   // inválido; novos + iguais + diferentes + inválidos fecha com o total
   // do arquivo em cada tipo.
-  for (const tipo of ["rfqs", "oportunidades", "workspace", "cotacoes"] as const) {
+  for (const tipo of ["rfqs", "oportunidades", "workspace", "cotacoes", "feedItens"] as const) {
     const linha = await env.DB.prepare(
       `SELECT COUNT(*) AS total,
          COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND e.id IS NULL THEN 1 ELSE 0 END), 0) AS novos,
@@ -4004,6 +4113,42 @@ async function conferirRestauracao(
     diferentes: historicoDiferentes,
     invalidos: historicoTotal - historicoNovos - historicoIguais - historicoDiferentes,
     regraDiferente: 0,
+  };
+  const feedSalvosLinha = await env.DB.prepare(
+    `SELECT COUNT(*) AS total,
+       COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND e.pessoa_id IS NULL
+         AND EXISTS (SELECT 1 FROM pessoas p WHERE p.id = ${JE("pessoaId")})
+         AND (EXISTS (SELECT 1 FROM feed_itens i WHERE i.id = ${JE("itemId")})
+           OR ${JE("itemId")} IN (
+             SELECT json_extract(c.item, '$.id') FROM (
+               SELECT item, ROW_NUMBER() OVER (
+                 PARTITION BY json_extract(item, '$.id')
+                 ORDER BY CAST(json_extract(item, '$._ordem') AS INTEGER)
+               ) AS ordem
+               FROM (SELECT value AS item
+                     FROM backup_partes p, json_each(p.bloco, '$.feedItens'))
+             ) c
+             WHERE c.ordem = 1
+               AND COALESCE(json_extract(c.item, '$._invalido'), 0) <> 1))
+         THEN 1 ELSE 0 END), 0) AS novos,
+       COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND e.pessoa_id IS NOT NULL
+         AND e.salvo = ${JE("salvo")} AND e.sinal = ${JE("sinal")}
+         AND e.atualizado_em = ${JE("atualizadoEm")} THEN 1 ELSE 0 END), 0) AS iguais,
+       COALESCE(SUM(CASE WHEN NOT (${ITEM_VALIDO}) THEN 1 ELSE 0 END), 0) AS invalidos
+     FROM ${ITENS_RANQUEADOS("feedSalvos")}
+     LEFT JOIN feed_salvos e
+       ON e.pessoa_id = ${JE("pessoaId")} AND e.item_id = ${JE("itemId")}`,
+  )
+    .bind()
+    .first<Record<string, number>>();
+  const feedSalvosTotal = feedSalvosLinha?.total ?? 0;
+  const feedSalvosNovos = feedSalvosLinha?.novos ?? 0;
+  const feedSalvosIguais = feedSalvosLinha?.iguais ?? 0;
+  const feedSalvosInvalidos = feedSalvosLinha?.invalidos ?? 0;
+  totais.feedSalvos = {
+    total: feedSalvosTotal, novos: feedSalvosNovos, iguais: feedSalvosIguais,
+    diferentes: feedSalvosTotal - feedSalvosNovos - feedSalvosIguais - feedSalvosInvalidos,
+    invalidos: feedSalvosInvalidos, regraDiferente: 0,
   };
   const autoresLinha = await env.DB.prepare(
     `SELECT COUNT(*) AS total,
@@ -4133,6 +4278,7 @@ async function conferirRestauracao(
     totais.workspace.novos * 4 + totais.autores.novos * 2 +
     totais.vinculos.novos * 2 + totais.gestao90.novos * 2 +
     totais.cotacoes.novos * 5 + totais.cotacoesHistorico.novos * 3 +
+    totais.feedItens.novos * 3 + totais.feedSalvos.novos * 2 +
     atual.total_partes + 1;
   const conferencia = {
     totais,
@@ -4369,6 +4515,37 @@ async function confirmarRestauracao(
              SELECT 1 FROM cotacoes_historico e WHERE e.id = ${JE("id")})
            AND EXISTS (
              SELECT 1 FROM cotacoes c WHERE c.id = ${JE("cotacaoId")})`,
+      ).bind(),
+      // Feed: item entra pelo id, sem colidir chave de dedupe nem URL;
+      // salvo só com pessoa e item existentes (FK), sem sobrescrever.
+      env.DB.prepare(
+        `INSERT INTO feed_itens (id, chave_dedupe, titulo_norm, link_norm,
+           titulo, link, fonte_id, fonte, tipo_fonte, categoria, relevancia,
+           conta_citada, produto, publicado_em, coletado_em)
+         SELECT ${JE("id")}, ${JE("chaveDedupe")}, ${JE("tituloNorm")},
+           ${JE("linkNorm")}, ${JE("titulo")}, ${JE("link")}, ${JE("fonteId")},
+           ${JE("fonte")}, ${JE("tipoFonte")}, ${JE("categoria")},
+           ${JE("relevancia")}, ${JE("contaCitada")}, ${JE("produto")},
+           ${JE("publicadoEm")}, ${JE("coletadoEm")}
+         FROM ${ITENS_ARQUIVO("feedItens")}
+         WHERE COALESCE(json_extract(f.item, '$._invalido'), 0) <> 1
+           AND NOT EXISTS (SELECT 1 FROM feed_itens e WHERE e.id = ${JE("id")})
+           AND NOT EXISTS (
+             SELECT 1 FROM feed_itens e WHERE e.chave_dedupe = ${JE("chaveDedupe")})
+           AND (${JE("linkNorm")} = '' OR NOT EXISTS (
+             SELECT 1 FROM feed_itens e WHERE e.link_norm = ${JE("linkNorm")}))`,
+      ).bind(),
+      env.DB.prepare(
+        `INSERT INTO feed_salvos (pessoa_id, item_id, salvo, sinal, atualizado_em)
+         SELECT ${JE("pessoaId")}, ${JE("itemId")}, ${JE("salvo")},
+           ${JE("sinal")}, ${JE("atualizadoEm")}
+         FROM ${ITENS_ARQUIVO("feedSalvos")}
+         WHERE COALESCE(json_extract(f.item, '$._invalido'), 0) <> 1
+           AND EXISTS (SELECT 1 FROM pessoas p WHERE p.id = ${JE("pessoaId")})
+           AND EXISTS (SELECT 1 FROM feed_itens i WHERE i.id = ${JE("itemId")})
+           AND NOT EXISTS (
+             SELECT 1 FROM feed_salvos e
+             WHERE e.pessoa_id = ${JE("pessoaId")} AND e.item_id = ${JE("itemId")})`,
       ).bind(),
       env.DB.prepare("DELETE FROM backup_partes").bind(),
       env.DB.prepare(
@@ -6322,9 +6499,351 @@ async function gerarLinkRedefinicao(env: Env, pessoaId: string): Promise<Respons
   return json({ caminho: `/entrar?redefinir=${token}` });
 }
 
+// --- Feed Offshore ---------------------------------------------------------
+// Fontes verdes (ANP, Splash247, Offshore Energy, GDELT): só metadados e
+// link original no D1. Papéis comerciais leem; procurement é negado por
+// padrão na rota e aqui de novo. Falha de uma fonte não derruba o feed.
+
+interface LinhaFeed {
+  id: string; titulo: string; link: string; fonte: string; tipo_fonte: string;
+  categoria: string; relevancia: number; conta_citada: string | null;
+  produto: string | null; publicado_em: string | null; coletado_em: string;
+  salvo: number | null; sinal: number | null;
+}
+
+const FEED_TIMEOUT_MS = 10_000;
+const FEED_TETO_BYTES = 1_000_000;
+const FEED_COOLDOWN_MS = 5 * 60 * 1000;
+const FEED_TRAVA_VALIDADE_MS = 5 * 60 * 1000;
+const FEED_RETENCAO_DIAS = 90;
+const FEED_JANELA_DEDUPE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Redirect só para host da própria fonte; na descoberta, só o host da API. */
+function hostColetaPermitido(fonte: FonteFeed, endereco: string): boolean {
+  if (fonte.dominios.length > 0) return hostPermitido(fonte, endereco);
+  try {
+    return new URL(endereco).hostname === new URL(fonte.url).hostname;
+  } catch {
+    return false;
+  }
+}
+
+/** Busca com prazo e teto de bytes: fonte lenta ou resposta gigante vira
+ * erro só daquela fonte, sem travar a coleta nem estourar a memória. */
+async function buscarFonte(fonte: FonteFeed): Promise<string> {
+  const controle = new AbortController();
+  const prazo = setTimeout(() => controle.abort(), FEED_TIMEOUT_MS);
+  try {
+    let endereco = fonte.url;
+    for (let salto = 0; salto <= 3; salto++) {
+      if (!hostColetaPermitido(fonte, endereco)) {
+        throw new Error("redirect para host fora da fonte");
+      }
+      const resposta = await fetch(endereco, {
+        headers: { "user-agent": "VirtusolisAIHub/1.0 (feed interno; metadados e link)" },
+        redirect: "manual",
+        signal: controle.signal,
+      });
+      if ([301, 302, 303, 307, 308].includes(resposta.status)) {
+        const destino = resposta.headers.get("location");
+        if (!destino) throw new Error(`HTTP ${resposta.status} sem destino`);
+        endereco = new URL(destino, endereco).toString();
+        continue;
+      }
+      if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+      const declarado = Number(resposta.headers.get("content-length") ?? 0);
+      if (declarado > FEED_TETO_BYTES) throw new Error("resposta maior que o teto da fonte");
+      if (!resposta.body) return "";
+      const leitor = resposta.body.getReader();
+      const partes: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await leitor.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > FEED_TETO_BYTES) {
+          await leitor.cancel().catch(() => undefined);
+          throw new Error("resposta maior que o teto da fonte");
+        }
+        partes.push(value);
+      }
+      const junto = new Uint8Array(total);
+      let posicao = 0;
+      for (const parte of partes) {
+        junto.set(parte, posicao);
+        posicao += parte.byteLength;
+      }
+      return new TextDecoder().decode(junto);
+    }
+    throw new Error("redirects demais");
+  } catch (problema) {
+    if (controle.signal.aborted) throw new Error("tempo esgotado na fonte");
+    throw problema;
+  } finally {
+    clearTimeout(prazo);
+  }
+}
+
+interface ExistenteFeed {
+  id: string; fonte_id: string; tipo_fonte: string; relevancia: number;
+  publicado_em: string | null; coletado_em: string; link_norm: string;
+}
+
+/** Grava sem duplicar: mesma URL ou mesmo título dentro da janela é a
+ * mesma notícia; notícia melhor (primária/relevância/conta) atualiza a
+ * linha guardada, mantendo o id e os salvos de cada pessoa. */
+async function gravarItemFeed(env: Env, item: ItemFeed, agora: string): Promise<boolean> {
+  const { results: candidatos } = await env.DB.prepare(
+    `SELECT id, fonte_id, tipo_fonte, relevancia, publicado_em, coletado_em, link_norm
+     FROM feed_itens
+     WHERE (link_norm <> '' AND link_norm = ?) OR titulo_norm = ?`,
+  ).bind(item.linkNorm, item.tituloNorm).all<ExistenteFeed>();
+  const referencia = item.publicadoEm ? Date.parse(item.publicadoEm) : Date.parse(agora);
+  const existente = candidatos.find((c) => c.link_norm !== "" && c.link_norm === item.linkNorm) ??
+    candidatos.find((c) => {
+      const quando = c.publicado_em ? Date.parse(c.publicado_em) : Date.parse(c.coletado_em);
+      return Math.abs(referencia - quando) <= FEED_JANELA_DEDUPE_MS;
+    });
+  if (!existente) {
+    const r = await env.DB.prepare(
+      `INSERT INTO feed_itens (id, chave_dedupe, titulo_norm, link_norm, titulo, link,
+         fonte_id, fonte, tipo_fonte, categoria, relevancia, conta_citada, produto,
+         publicado_em, coletado_em)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(chave_dedupe) DO NOTHING`,
+    ).bind(crypto.randomUUID(), item.chaveDedupe, item.tituloNorm, item.linkNorm,
+      item.titulo, item.link, item.fonteId, item.fonte, item.tipoFonte, item.categoria,
+      item.relevancia, item.contaCitada, item.produto, item.publicadoEm, agora).run();
+    return r.meta.changes > 0;
+  }
+  if (itemMelhorQue(item, { tipoFonte: existente.tipo_fonte, relevancia: existente.relevancia }) ||
+      item.fonteId === existente.fonte_id) {
+    await env.DB.prepare(
+      `UPDATE feed_itens SET titulo = ?, titulo_norm = ?, link = ?,
+         link_norm = CASE WHEN NOT EXISTS (
+           SELECT 1 FROM feed_itens o WHERE o.link_norm = ? AND o.id <> ?)
+           THEN ? ELSE link_norm END,
+         fonte_id = ?, fonte = ?, tipo_fonte = ?, categoria = ?,
+         relevancia = ?, conta_citada = COALESCE(?, conta_citada),
+         produto = COALESCE(?, produto),
+         publicado_em = COALESCE(?, publicado_em), coletado_em = ?
+       WHERE id = ?`,
+    ).bind(item.titulo, item.tituloNorm, item.link, item.linkNorm, existente.id,
+      item.linkNorm, item.fonteId, item.fonte, item.tipoFonte, item.categoria,
+      Math.max(item.relevancia, existente.relevancia), item.contaCitada,
+      item.produto, item.publicadoEm, agora, existente.id).run();
+  } else {
+    await env.DB.prepare(
+      `UPDATE feed_itens SET relevancia = MAX(relevancia, ?),
+         conta_citada = COALESCE(conta_citada, ?),
+         produto = COALESCE(produto, ?), coletado_em = ?
+       WHERE id = ?`,
+    ).bind(item.relevancia, item.contaCitada, item.produto, agora, existente.id).run();
+  }
+  return false;
+}
+
+/** Item velho não salvo nem sinalizado sai; salvo/sinal fica. */
+async function aplicarRetencaoFeed(env: Env): Promise<void> {
+  const corte = new Date(Date.now() - FEED_RETENCAO_DIAS * 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.batch([
+    env.DB.prepare(
+      `DELETE FROM feed_itens
+       WHERE COALESCE(publicado_em, coletado_em) < ?
+         AND NOT EXISTS (SELECT 1 FROM feed_salvos s
+           WHERE s.item_id = feed_itens.id AND (s.salvo = 1 OR s.sinal = 1))`,
+    ).bind(corte),
+    env.DB.prepare(
+      "DELETE FROM feed_salvos WHERE item_id NOT IN (SELECT id FROM feed_itens)",
+    ).bind(),
+    env.DB.prepare("DELETE FROM feed_coletas WHERE coletado_em < ?").bind(corte),
+  ]);
+}
+
+interface ResultadoColeta {
+  novos: number;
+  erros: string[];
+  estado: "coletado" | "em-andamento" | "cooldown";
+  aguardarSegundos: number;
+}
+
+/** Uma coleta por vez (trava no D1, com validade) e coleta manual com
+ * cooldown global: ninguém martela as fontes nem o banco. Falha de uma
+ * fonte, ou fora do laço, não derruba o feed nem o GET com cache. */
+async function coletarFeed(
+  env: Env,
+  origem: "manual" | "automatica",
+): Promise<ResultadoColeta> {
+  const agoraMs = Date.now();
+  const estadoAtual = await env.DB.prepare(
+    "SELECT em_andamento_desde, ultima_coleta_em FROM feed_coleta_estado WHERE id = 1",
+  ).bind().first<{ em_andamento_desde: string | null; ultima_coleta_em: string | null }>();
+  if (origem === "manual" && estadoAtual?.ultima_coleta_em) {
+    const espera = FEED_COOLDOWN_MS - (agoraMs - Date.parse(estadoAtual.ultima_coleta_em));
+    if (espera > 0) {
+      return { novos: 0, erros: [], estado: "cooldown", aguardarSegundos: Math.ceil(espera / 1000) };
+    }
+  }
+  const trava = await env.DB.prepare(
+    `INSERT INTO feed_coleta_estado (id, em_andamento_desde) VALUES (1, ?)
+     ON CONFLICT(id) DO UPDATE SET em_andamento_desde = excluded.em_andamento_desde
+     WHERE em_andamento_desde IS NULL OR em_andamento_desde < ?`,
+  ).bind(new Date(agoraMs).toISOString(),
+    new Date(agoraMs - FEED_TRAVA_VALIDADE_MS).toISOString()).run();
+  if (trava.meta.changes === 0) {
+    return { novos: 0, erros: [], estado: "em-andamento", aguardarSegundos: 0 };
+  }
+  let novos = 0;
+  const erros: string[] = [];
+  try {
+    const { results: contas } = await env.DB.prepare(
+      "SELECT nome FROM radar_contas WHERE ativo = 1",
+    ).bind().all<{ nome: string }>();
+    const nomes = contas.map((c) => c.nome);
+    for (const fonte of FONTES_FEED) {
+      const agora = new Date().toISOString();
+      try {
+        const texto = await buscarFonte(fonte);
+        const brutos = fonte.formato === "gdelt"
+          ? lerGdelt(JSON.parse(texto) as unknown)
+          : lerRss(texto);
+        const itens = deduplicarItens(montarItens(fonte, brutos, nomes));
+        let inseridos = 0;
+        for (const item of itens) {
+          if (await gravarItemFeed(env, item, agora)) inseridos += 1;
+        }
+        novos += inseridos;
+        await env.DB.prepare(
+          "INSERT INTO feed_coletas (fonte_id, coletado_em, itens_novos, duplicados) VALUES (?, ?, ?, ?)",
+        ).bind(fonte.id, agora, inseridos, itens.length - inseridos).run();
+      } catch (problema) {
+        const mensagem = problema instanceof Error ? problema.message : "falha";
+        erros.push(`${fonte.nome}: ${mensagem}`);
+        // Auditoria que falha não derruba as outras fontes.
+        await env.DB.prepare(
+          "INSERT INTO feed_coletas (fonte_id, coletado_em, erro) VALUES (?, ?, ?)",
+        ).bind(fonte.id, agora, mensagem.slice(0, 200)).run().catch(() => undefined);
+      }
+    }
+    await aplicarRetencaoFeed(env);
+  } catch (problema) {
+    erros.push(problema instanceof Error ? problema.message : "falha na coleta");
+  } finally {
+    // Soltar a trava falhando, a validade dela destrava sozinha.
+    await env.DB.prepare(
+      `UPDATE feed_coleta_estado
+       SET em_andamento_desde = NULL, ultima_coleta_em = ? WHERE id = 1`,
+    ).bind(new Date().toISOString()).run().catch(() => undefined);
+  }
+  return { novos, erros, estado: "coletado", aguardarSegundos: 0 };
+}
+
+async function atenderFeed(request: Request, env: Env, ator: Pessoa, resto: string): Promise<Response> {
+  if (!PERMISSOES[ator.papel].feed) {
+    return erro("Seu papel não acessa o Feed Offshore.", 403);
+  }
+  if (resto === "" && request.method === "GET") {
+    const ultima = await env.DB.prepare(
+      "SELECT MAX(coletado_em) AS quando FROM feed_coletas",
+    ).bind().first<{ quando: string | null }>();
+    const velha = !ultima?.quando ||
+      Date.now() - Date.parse(ultima.quando) > 30 * 60 * 1000;
+    // Coleta que falha ou já em andamento não bloqueia: serve o cache.
+    if (velha) await coletarFeed(env, "automatica").catch(() => undefined);
+    const colunas = `i.id, i.titulo, i.link, i.fonte, i.tipo_fonte, i.categoria,
+              i.relevancia, i.conta_citada, i.produto, i.publicado_em,
+              i.coletado_em, s.salvo, s.sinal`;
+    const juncao = `FROM feed_itens i
+       LEFT JOIN feed_salvos s ON s.item_id = i.id AND s.pessoa_id = ?`;
+    // Relevância com bônus de recência, mais os mais novos garantidos na
+    // janela: item antigo relevante não congela o topo nem esconde o novo.
+    const [porRelevancia, porRecencia] = await Promise.all([
+      env.DB.prepare(
+        `SELECT ${colunas} ${juncao}
+         ORDER BY i.relevancia + CASE WHEN i.publicado_em IS NULL THEN 0
+           ELSE MAX(0, 30 - CAST(julianday('now') - julianday(i.publicado_em) AS INTEGER))
+         END DESC, i.publicado_em DESC LIMIT 150`,
+      ).bind(ator.id).all<LinhaFeed>(),
+      env.DB.prepare(
+        `SELECT ${colunas} ${juncao}
+         ORDER BY COALESCE(i.publicado_em, i.coletado_em) DESC LIMIT 50`,
+      ).bind(ator.id).all<LinhaFeed>(),
+    ]);
+    const porId = new Map<string, LinhaFeed>();
+    for (const linha of [...porRelevancia.results, ...porRecencia.results]) {
+      porId.set(linha.id, linha);
+    }
+    const pontuacao = (i: LinhaFeed) => i.relevancia + (i.publicado_em
+      ? Math.max(0, 30 - Math.floor((Date.now() - Date.parse(i.publicado_em)) / 86_400_000))
+      : 0);
+    const results = [...porId.values()]
+      .sort((a, b) => pontuacao(b) - pontuacao(a) ||
+        (b.publicado_em ?? b.coletado_em).localeCompare(a.publicado_em ?? a.coletado_em))
+      .slice(0, 200);
+    const coletas = await env.DB.prepare(
+      `SELECT fonte_id, MAX(coletado_em) AS quando FROM feed_coletas GROUP BY fonte_id`,
+    ).bind().all<{ fonte_id: string; quando: string }>();
+    return json({
+      itens: results.map((i) => ({
+        id: i.id, titulo: i.titulo, link: i.link, fonte: i.fonte,
+        tipoFonte: i.tipo_fonte, categoria: i.categoria, relevancia: i.relevancia,
+        contaCitada: i.conta_citada, produto: i.produto, publicadoEm: i.publicado_em,
+        salvo: i.salvo === 1, sinal: i.sinal === 1,
+      })),
+      fontes: FONTES_FEED.map((f) => ({
+        id: f.id, nome: f.nome, tipo: f.tipo,
+        ultimaColeta: coletas.results.find((c) => c.fonte_id === f.id)?.quando ?? null,
+      })),
+      avisoX: "X entra na fase 2, com teto de custo aprovado. Sem coleta agora.",
+    });
+  }
+  if (resto === "/atualizar" && request.method === "POST") {
+    const corpo = await lerCorpo(request);
+    if (corpo instanceof Response) return corpo;
+    const resultado = await coletarFeed(env, "manual");
+    if (resultado.estado === "cooldown") {
+      const minutos = Math.max(1, Math.ceil(resultado.aguardarSegundos / 60));
+      return erro(
+        `Coleta recente já feita. Aguarde ${minutos} min para atualizar de novo; o feed abaixo já está com a última coleta.`,
+        429,
+      );
+    }
+    if (resultado.estado === "em-andamento") {
+      return erro("Já há uma coleta em andamento. Aguarde ela terminar e recarregue o feed.", 409);
+    }
+    return json({ aviso: `Coleta concluída: ${resultado.novos} itens novos.`, erros: resultado.erros });
+  }
+  if (resto === "/salvar" && request.method === "POST") {
+    const corpo = await lerCorpo(request);
+    if (corpo instanceof Response) return corpo;
+    if (typeof corpo.itemId !== "string" ||
+        typeof corpo.salvo !== "boolean" || typeof corpo.sinal !== "boolean") {
+      return erro("Informe o item e o que salvar.", 400);
+    }
+    const item = await env.DB.prepare("SELECT id FROM feed_itens WHERE id = ?")
+      .bind(corpo.itemId).first<{ id: string }>();
+    if (!item) return erro("Item não encontrado.", 404);
+    await env.DB.prepare(
+      `INSERT INTO feed_salvos (pessoa_id, item_id, salvo, sinal, atualizado_em)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(pessoa_id, item_id) DO UPDATE SET
+         salvo = excluded.salvo, sinal = excluded.sinal,
+         atualizado_em = excluded.atualizado_em`,
+    ).bind(ator.id, corpo.itemId, corpo.salvo ? 1 : 0, corpo.sinal ? 1 : 0,
+      new Date().toISOString()).run();
+    return json({ aviso: "Salvo." });
+  }
+  return erro("Rota de API não encontrada.", 404);
+}
+
 // --- Rotas -----------------------------------------------------------------
 
 const worker = {
+  async scheduled(evento: { cron?: string }, env: Env): Promise<void> {
+    // Só o trigger do feed coleta; outro cron futuro não dispara isto.
+    if (evento?.cron !== "*/30 * * * *") return;
+    await coletarFeed(env, "automatica");
+  },
   async fetch(request: Request, env: Env, ctx?: ContextoWorker): Promise<Response> {
     try {
       return await atender(request, env, ctx);
@@ -6498,6 +7017,11 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
   const cacador = url.pathname.match(/^\/api\/cacador(\/.*)?$/);
   if (cacador) {
     return atenderCacador(request, env, ator, cacador[1] ?? "");
+  }
+
+  const feed = url.pathname.match(/^\/api\/feed-offshore(\/.*)?$/);
+  if (feed) {
+    return atenderFeed(request, env, ator, feed[1] ?? "");
   }
 
   const gestao90 = url.pathname.match(/^\/api\/gestao-90(\/.*)?$/);
