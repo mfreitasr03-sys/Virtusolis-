@@ -33,7 +33,7 @@ export default function EntrarPage() {
     <main className="aviso-shell">
       <h1>Virtusolis AI Hub</h1>
       <p className="muted">{token ? "Crie uma nova senha." : modo === "cadastro"
-        ? "Cadastro só para e-mail @virtusolis. O administrador aprova e define seu papel."
+        ? "Conta só para e-mail @virtusolis."
         : "Entre com seu e-mail e senha."}</p>
       {!token && modo === "cadastro" && (
         <label>Nome<input value={nome} onChange={(e) => setNome(e.target.value)} autoComplete="name" /></label>
@@ -47,12 +47,12 @@ export default function EntrarPage() {
       )}
       {aviso && <p className="warn" role="status">{aviso}</p>}
       <button type="button" onClick={() => void enviar()}>
-        {token ? "Redefinir senha" : modo === "login" ? "Entrar" : modo === "cadastro" ? "Criar cadastro" : "Pedir redefinição"}
+        {token ? "Redefinir senha" : modo === "login" ? "Entrar" : modo === "cadastro" ? "Criar conta" : "Pedir redefinição"}
       </button>
       {!token && (
         <p>
           <button type="button" onClick={() => setModo(modo === "login" ? "cadastro" : "login")}>
-            {modo === "login" ? "Primeiro acesso? Criar cadastro" : "Já tenho cadastro"}
+            {modo === "login" ? "Primeiro acesso? Criar conta" : "Já tenho conta"}
           </button>{" "}
           <button type="button" onClick={() => setModo("esqueci")}>Esqueci minha senha</button>
         </p>
