@@ -75,14 +75,6 @@ export function Sessao({ children }: { children: ReactNode }) {
   }
 
   if (pathname === "/entrar") return <>{children}</>;
-  if (eu.estado === "sem-identidade" && pathname !== "/entrar") {
-    return (
-      <main className="aviso-shell">
-        <h1>Virtusolis AI Hub</h1>
-        <p><a href="/entrar">Entrar ou criar cadastro</a></p>
-      </main>
-    );
-  }
   if (eu.estado === "sem-cadastro" || eu.estado === "desativada" || eu.estado === "aguardando-aprovacao") {
     return (
       <main className="aviso-shell">
@@ -112,7 +104,7 @@ export function Sessao({ children }: { children: ReactNode }) {
               }}>Sair</button>
             </span>
           ) : (
-            <span className="warn">{eu.aviso}</span>
+            <span className="warn">{eu.aviso} <a href="/entrar">Entrar ou criar cadastro</a></span>
           )}
         </header>
         {telaNegada ? (
