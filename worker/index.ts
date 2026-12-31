@@ -79,6 +79,8 @@ interface Env {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   PRIMEIRO_ADMIN_EMAIL?: string;
+  PRIMEIRO_ADMIN_SEGREDO?: string;
+  EMAILS_CADASTRO_EXCECAO?: string;
   // Só para teste local apontar as chaves públicas de teste. Em produção
   // fica vazio e as chaves vêm do endereço da equipe no Access.
   ACCESS_CERTS_URL?: string;
@@ -400,14 +402,56 @@ async function garantirPrimeiroAdmin(env: Env, email: string): Promise<void> {
 
 
 // --- Autenticação própria --------------------------------------------------
-// Cadastro aberto só para e-mail da casa; as duas exceções são temporárias
-// para teste e devem sair quando a equipe estiver com e-mail @virtusolis.
-const EXCECOES_CADASTRO = ["m.freitasr03@gmail.com", "mmofr031088@gmail.com"];
+// Cadastro aberto só para e-mail da casa. Exceções temporárias e o
+// primeiro administrador vêm da configuração, nunca do código.
 const COOKIE_SESSAO = "virtusolis_sessao";
 const SESSAO_MS = 7 * 24 * 60 * 60 * 1000;
 
-function emailPermitido(email: string): boolean {
-  return EXCECOES_CADASTRO.includes(email) || /^[^@\s]+@virtusolis(\.[a-z]{2,})+$/.test(email);
+function emailPermitido(env: Env, email: string): boolean {
+  const configurados = [env.PRIMEIRO_ADMIN_EMAIL ?? "", ...(env.EMAILS_CADASTRO_EXCECAO ?? "").split(",")]
+    .map((e) => e.trim().toLowerCase()).filter(Boolean);
+  return configurados.includes(email) || /^[^@\s]+@virtusolis(\.[a-z]{2,})+$/.test(email);
+}
+async function segredoConfere(recebido: unknown, configurado: string | undefined): Promise<boolean> {
+  if (typeof recebido !== "string" || !recebido || !configurado) return false;
+  const [a, b] = await Promise.all([hashToken(recebido), hashToken(configurado)]);
+  let dif = a.length ^ b.length;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) dif |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return dif === 0;
+}
+// Limite fixo por janela, chave só como hash de rota + endereço + e-mail.
+const LIMITES_AUTH: Record<string, { maximo: number; janelaMs: number }> = {
+  "/api/auth/login": { maximo: 10, janelaMs: 15 * 60 * 1000 },
+  "/api/auth/cadastro": { maximo: 5, janelaMs: 60 * 60 * 1000 },
+  "/api/auth/esqueci-senha": { maximo: 5, janelaMs: 60 * 60 * 1000 },
+};
+async function chaveTentativa(request: Request, caminho: string, email: string): Promise<string> {
+  const endereco = request.headers.get("cf-connecting-ip")
+    ?? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "sem-endereco";
+  return hashToken(`${caminho}|${endereco}|${email}`);
+}
+async function limiteEstourado(env: Env, chave: string, caminho: string): Promise<boolean> {
+  const limite = LIMITES_AUTH[caminho];
+  const linha = await env.DB.prepare("SELECT janela_inicio, contagem FROM tentativas_auth WHERE chave_hash = ?")
+    .bind(chave).first<{ janela_inicio: string; contagem: number }>();
+  return Boolean(linha && Date.now() - Date.parse(linha.janela_inicio) < limite.janelaMs
+    && linha.contagem >= limite.maximo);
+}
+async function registrarTentativa(env: Env, chave: string, caminho: string): Promise<void> {
+  const limite = LIMITES_AUTH[caminho];
+  const agora = new Date();
+  const corte = new Date(agora.getTime() - limite.janelaMs).toISOString();
+  await env.DB.prepare(
+    `INSERT INTO tentativas_auth (chave_hash, janela_inicio, contagem) VALUES (?, ?, 1)
+     ON CONFLICT(chave_hash) DO UPDATE SET
+       contagem = CASE WHEN janela_inicio <= ? THEN 1 ELSE contagem + 1 END,
+       janela_inicio = CASE WHEN janela_inicio <= ? THEN excluded.janela_inicio ELSE janela_inicio END`,
+  ).bind(chave, agora.toISOString(), corte, corte).run();
+}
+function erroLimite(): Response {
+  const r = erro("Muitas tentativas. Aguarde e tente de novo.", 429);
+  r.headers.set("retry-after", "900");
+  return r;
 }
 function b64(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -5851,27 +5895,39 @@ async function atenderAuth(request: Request, env: Env, caminho: string): Promise
   if (caminho === "/api/auth/cadastro") {
     const nome = typeof corpo.nome === "string" ? corpo.nome.trim() : "";
     const email = typeof corpo.email === "string" ? corpo.email.trim().toLowerCase() : "";
+    const chave = await chaveTentativa(request, caminho, email);
+    if (await limiteEstourado(env, chave, caminho)) return erroLimite();
+    await registrarTentativa(env, chave, caminho);
     if (!nome || nome.length > 120) return erro("Informe seu nome.", 400);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return erro("Informe um e-mail válido.", 400);
-    if (!emailPermitido(email)) return erro("Cadastro só para e-mail @virtusolis.", 403);
+    if (!emailPermitido(env, email)) return erro("Cadastro só para e-mail @virtusolis.", 403);
     if (!senhaValida(corpo.senha)) return erro("Senha com pelo menos 10 caracteres.", 400);
-    const hash = await hashSenha(corpo.senha);
-    const existente = await pessoaPorEmail(env, email);
-    if (existente?.senha_hash) return erro("Já existe cadastro com esse e-mail. Entre ou peça redefinição.", 409);
-    if (existente) {
-      // Pessoa pré-cadastrada pelo administrador define a própria senha e
-      // mantém papel/aprovação que ele já deu.
-      await env.DB.prepare("UPDATE pessoas SET nome = ?, senha_hash = ?, atualizado_em = ? WHERE id = ? AND senha_hash IS NULL")
-        .bind(nome, hash, agora, existente.id).run();
-      if (existente.ativo === 1 && existente.aguardando_aprovacao !== 1) {
-        const token = await criarSessao(env, existente.id);
-        const r = json({ estado: "ok", pessoa: pessoaPublica({ ...existente, nome }) });
-        r.headers.set("set-cookie", cookieSessao(token, SESSAO_MS / 1000));
-        return r;
-      }
-      return json({ estado: "aguardando-aprovacao", aviso: AVISOS["aguardando-aprovacao"] }, 201);
-    }
     const primeiroAdmin = email === (env.PRIMEIRO_ADMIN_EMAIL ?? "").trim().toLowerCase();
+    const existente = await pessoaPorEmail(env, email);
+    if (existente && !(primeiroAdmin && !existente.senha_hash)) {
+      // Pessoa já existente nunca ganha senha pelo cadastro: a primeira
+      // senha (e qualquer redefinição) só pelo link de uso único do admin.
+      return erro("Já existe cadastro com esse e-mail. Entre ou peça o link de senha ao administrador.", 409);
+    }
+    if (primeiroAdmin) {
+      const adminAtivo = await env.DB.prepare(
+        "SELECT 1 AS existe FROM pessoas WHERE papel = 'administrador' AND ativo = 1 AND senha_hash IS NOT NULL",
+      ).bind().first<{ existe: number }>();
+      if (adminAtivo || !(await segredoConfere(corpo.segredoPrimeiroAdmin, env.PRIMEIRO_ADMIN_SEGREDO))) {
+        return erro("Cadastro do primeiro administrador exige o segredo de configuração.", 403);
+      }
+    }
+    const hash = await hashSenha(corpo.senha);
+    if (existente) {
+      const gravado = await env.DB.prepare(
+        "UPDATE pessoas SET nome = ?, papel = 'administrador', ativo = 1, aguardando_aprovacao = 0, senha_hash = ?, atualizado_em = ? WHERE id = ? AND senha_hash IS NULL",
+      ).bind(nome, hash, agora, existente.id).run();
+      if (gravado.meta.changes === 0) return erro("Já existe cadastro com esse e-mail. Entre ou peça o link de senha ao administrador.", 409);
+      const token = await criarSessao(env, existente.id);
+      const r = json({ estado: "ok", pessoa: pessoaPublica({ ...existente, nome, papel: "administrador", ativo: 1, aguardando_aprovacao: 0 }) });
+      r.headers.set("set-cookie", cookieSessao(token, SESSAO_MS / 1000));
+      return r;
+    }
     const id = crypto.randomUUID();
     try {
       await env.DB.prepare(
@@ -5891,9 +5947,14 @@ async function atenderAuth(request: Request, env: Env, caminho: string): Promise
   }
   if (caminho === "/api/auth/login") {
     const email = typeof corpo.email === "string" ? corpo.email.trim().toLowerCase() : "";
+    const chave = await chaveTentativa(request, caminho, email);
+    if (await limiteEstourado(env, chave, caminho)) return erroLimite();
     const pessoa = email ? await pessoaPorEmail(env, email) : null;
     const ok = senhaValida(corpo.senha) && pessoa && await senhaConfere(corpo.senha, pessoa.senha_hash);
-    if (!ok || !pessoa) return erro("E-mail ou senha incorretos.", 401);
+    if (!ok || !pessoa) {
+      await registrarTentativa(env, chave, caminho);
+      return erro("E-mail ou senha incorretos.", 401);
+    }
     if (pessoa.aguardando_aprovacao === 1) return erro(AVISOS["aguardando-aprovacao"], 403);
     if (pessoa.ativo !== 1) return erro(AVISOS.desativada, 403);
     const token = await criarSessao(env, pessoa.id);
@@ -5910,11 +5971,15 @@ async function atenderAuth(request: Request, env: Env, caminho: string): Promise
   }
   if (caminho === "/api/auth/esqueci-senha") {
     const email = typeof corpo.email === "string" ? corpo.email.trim().toLowerCase() : "";
+    const chave = await chaveTentativa(request, caminho, email);
+    if (await limiteEstourado(env, chave, caminho)) return erroLimite();
+    await registrarTentativa(env, chave, caminho);
     if (email) {
-      await env.DB.prepare("UPDATE pessoas SET reset_solicitado_em = ? WHERE email = ? COLLATE NOCASE AND senha_hash IS NOT NULL")
+      // Vale também para quem ainda não tem senha: o admin gera o link.
+      await env.DB.prepare("UPDATE pessoas SET reset_solicitado_em = ? WHERE email = ? COLLATE NOCASE")
         .bind(agora, email).run();
     }
-    return json({ aviso: "Pedido registrado. O administrador gera o link de redefinição e passa para você." });
+    return json({ aviso: "Pedido registrado. O administrador gera o link de senha e passa para você." });
   }
   if (caminho === "/api/auth/redefinir-senha") {
     if (!senhaValida(corpo.senha)) return erro("Senha com pelo menos 10 caracteres.", 400);
