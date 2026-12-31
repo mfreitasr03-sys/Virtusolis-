@@ -7,7 +7,7 @@ export function tokens(): Record<string, string> {
 }
 
 export async function entrarComo(page: Page, token: string) {
-  await page.setExtraHTTPHeaders({ "cf-access-jwt-assertion": token });
+  await page.setExtraHTTPHeaders({ cookie: token });
 }
 
 /** Cadastra a equipe fictícia uma vez (repetir devolve e-mail repetido). */
@@ -19,7 +19,7 @@ export async function cadastrarEquipe(request: APIRequestContext) {
   for (const [nome, papel] of equipe) {
     await request.post("/api/pessoas", {
       headers: {
-        "cf-access-jwt-assertion": tokens().admin,
+        cookie: tokens().admin,
         origin: "http://127.0.0.1:3100",
       },
       data: { nome: `Pessoa ${nome}`, email: `${nome}@exemplo.test`, papel },
@@ -31,14 +31,14 @@ export async function cadastrarEquipe(request: APIRequestContext) {
 export async function limparItens(request: APIRequestContext) {
   for (const tipo of ["cotacoes", "rfqs", "oportunidades"]) {
     const resposta = await request.get(`/api/${tipo}`, {
-      headers: { "cf-access-jwt-assertion": tokens().admin },
+      headers: { cookie: tokens().admin },
     });
     if (!resposta.ok()) throw new Error(`limpar ${tipo}: listar ${resposta.status}`);
     const corpo = (await resposta.json()) as { itens: { id: string; versao: number }[] };
     for (const item of corpo.itens) {
       const apagado = await request.delete(`/api/${tipo}/${item.id}`, {
         headers: {
-          "cf-access-jwt-assertion": tokens().admin,
+          cookie: tokens().admin,
           origin: "http://127.0.0.1:3100",
         },
         data: { versao: item.versao },
@@ -55,7 +55,7 @@ export async function limparWorkspace(request: APIRequestContext) {
   for (const canal of ["#geral-virtusolis", "#cotacoes-rfq", "#comex-importacao", "#bd-operadoras"]) {
     for (;;) {
       const resposta = await request.get(`/api/workspace?canal=${encodeURIComponent(canal)}`, {
-        headers: { "cf-access-jwt-assertion": tokens().admin },
+        headers: { cookie: tokens().admin },
       });
       if (!resposta.ok()) throw new Error(`limpar workspace: listar ${resposta.status}`);
       const corpo = (await resposta.json()) as { itens: { id: string; versao: number }[] };
@@ -63,7 +63,7 @@ export async function limparWorkspace(request: APIRequestContext) {
       for (const item of corpo.itens) {
         const apagado = await request.delete(`/api/workspace/${item.id}`, {
           headers: {
-            "cf-access-jwt-assertion": tokens().admin,
+            cookie: tokens().admin,
             origin: "http://127.0.0.1:3100",
           },
           data: { versao: item.versao },
@@ -86,7 +86,7 @@ export async function importarBaseExemplo(request: APIRequestContext) {
     accounts: unknown[]; contacts: unknown[]; offers: unknown[];
   };
   const cabecalhos = {
-    "cf-access-jwt-assertion": tokens().admin,
+    cookie: tokens().admin,
     origin: "http://127.0.0.1:3100",
   };
   const inicio = await request.post("/api/radar/importar/iniciar", {

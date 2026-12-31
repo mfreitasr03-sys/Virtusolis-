@@ -11,6 +11,7 @@ interface Pessoa {
   ativo: boolean;
   aguardandoAprovacao?: boolean;
   resetSolicitado?: boolean;
+  totpAtivo?: boolean;
 }
 
 interface AutorBackup {
@@ -257,6 +258,7 @@ export default function PessoasPage() {
                     <strong>
                       {pessoa.nome} {pessoa.aguardandoAprovacao ? "(aguardando aprovação)" : pessoa.ativo ? "" : "(desativada)"}
                       {pessoa.resetSolicitado ? " — pediu redefinição de senha" : ""}
+                      {pessoa.totpAtivo ? " — verificação em duas etapas ativa" : ""}
                     </strong>
                     <label>
                       Nome de {pessoa.email}
@@ -302,6 +304,11 @@ export default function PessoasPage() {
                           .then((d) => setAviso(`Link de redefinição (48h, uso único): ${window.location.origin}${(d as { caminho: string }).caminho}`))
                           .catch((e: unknown) => setAviso(e instanceof Error ? e.message : "Falhou."));
                       }}>Gerar link de senha</button>
+                      <button className="btn" type="button" onClick={() => {
+                        void pedir(`/api/pessoas/${pessoa.id}/zerar-totp`, "POST", {})
+                          .then((d) => setAviso((d as { aviso: string }).aviso))
+                          .catch((e: unknown) => setAviso(e instanceof Error ? e.message : "Falhou."));
+                      }}>Zerar verificação em duas etapas</button>
                     </div>
                   </article>
                 );

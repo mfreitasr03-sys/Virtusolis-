@@ -1,7 +1,8 @@
 {
   // Worker pequeno de API (/api/*) + arquivos estáticos das telas.
   // Nenhum token, conta ou segredo neste arquivo: ACCESS_TEAM_DOMAIN,
-  // ACCESS_AUD e PRIMEIRO_ADMIN_EMAIL são secrets na Cloudflare.
+  // ACCESS_AUD, PRIMEIRO_ADMIN_EMAIL, PRIMEIRO_ADMIN_SEGREDO e
+  // EMAILS_CADASTRO_EXCECAO e TOTP_CHAVE_CIFRAGEM são secrets na Cloudflare.
   "name": "virtusolis-ai-hub",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-17",

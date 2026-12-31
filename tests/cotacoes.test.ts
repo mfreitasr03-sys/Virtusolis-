@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
+import { cookieSessaoTeste, emailDoTokenTeste } from "./sessao-teste";
 import { cotacaoVencida, validadeCotacaoVencida } from "../src/domain/cotacoes";
 
 /**
@@ -123,7 +124,7 @@ describe("cotações", () => {
     const request = new Request(`https://sistema.exemplo.test${caminho}`, {
       method: opcoes.metodo ?? "GET",
       headers: {
-        ...(opcoes.token ? { "cf-access-jwt-assertion": opcoes.token } : {}),
+        ...(opcoes.token ? { cookie: cookieSessaoTeste((env.DB as { banco: DatabaseSync }).banco, emailDoTokenTeste(opcoes.token), "admin@exemplo.test") } : {}),
         ...(opcoes.corpo !== undefined
           ? { "content-type": "application/json", origin: "https://sistema.exemplo.test" }
           : {}),

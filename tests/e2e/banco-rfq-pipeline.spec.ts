@@ -294,7 +294,7 @@ for (const width of WIDTHS) {
     test("trocar estágio pela lista mantém a probabilidade exata", async ({ page, request }) => {
       const criada = await request.post("/api/oportunidades", {
         headers: {
-          "cf-access-jwt-assertion": tokens().comercial,
+          cookie: tokens().comercial,
           origin: "http://127.0.0.1:3100",
         },
         data: {
@@ -311,7 +311,7 @@ for (const width of WIDTHS) {
       await card.getByLabel(`Estágio de Estágio exato ${width}`).selectOption("proposta");
       await expect.poll(async () => {
         const lista = await request.get("/api/oportunidades", {
-          headers: { "cf-access-jwt-assertion": tokens().comercial },
+          headers: { cookie: tokens().comercial },
         });
         const corpo = (await lista.json()) as {
           itens: { title: string; probability: number; stage: string }[];
@@ -324,7 +324,7 @@ for (const width of WIDTHS) {
     test("confirmação de editar e avisos da lista aparecem onde a pessoa está", async ({ page, request }) => {
       for (let i = 1; i <= 6; i += 1) {
         const criada = await request.post("/api/oportunidades", {
-          headers: { "cf-access-jwt-assertion": tokens().comercial, origin: "http://127.0.0.1:3100" },
+          headers: { cookie: tokens().comercial, origin: "http://127.0.0.1:3100" },
           data: {
             chaveEnvio: `lista-${width}-${i}-${Date.now()}`, conta: "PRIO",
             titulo: `Item da lista ${i} ${width}`, estagio: "qualificacao",
@@ -368,7 +368,7 @@ for (const width of WIDTHS) {
     test("confirmação de editar RFQ aparece no card clicado", async ({ page, request }) => {
       for (let i = 1; i <= 6; i += 1) {
         const criada = await request.post("/api/rfqs", {
-          headers: { "cf-access-jwt-assertion": tokens().comercial, origin: "http://127.0.0.1:3100" },
+          headers: { cookie: tokens().comercial, origin: "http://127.0.0.1:3100" },
           data: {
             chaveEnvio: `lista-rfq-${width}-${i}-${Date.now()}`, conta: "PRIO",
             titulo: `RFQ da lista ${i} ${width}`, referencia: "", prazo: "",
@@ -411,12 +411,12 @@ for (const width of WIDTHS) {
         await expect(page.getByText(/API fora do ar/)).toBeVisible();
 
         const lista = await request.get("/api/oportunidades", {
-          headers: { "cf-access-jwt-assertion": tokens().diretora },
+          headers: { cookie: tokens().diretora },
         });
         const item = ((await lista.json()) as { itens: { id: string; title: string; versao: number }[] })
           .itens.find((i) => i.title === `Reenvio conflito ${width} ${mudou}`)!;
         const alterada = await request.patch(`/api/oportunidades/${item.id}`, {
-          headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+          headers: { cookie: tokens().diretora, origin: "http://127.0.0.1:3100" },
           data: {
             conta: "PRIO", titulo: item.title, estagio: "ganha", valorBrl: 777,
             probabilidade: null, exclusivaFrictape: true, proximaAcao: "assinar",
@@ -447,7 +447,7 @@ for (const width of WIDTHS) {
         ]);
         await expect(painel).toContainText("777");
         const depois = await request.get("/api/oportunidades", {
-          headers: { "cf-access-jwt-assertion": tokens().diretora },
+          headers: { cookie: tokens().diretora },
         });
         const atual = ((await depois.json()) as {
           itens: { title: string; valueBrl: number; stage: string; nextAction: string }[];
@@ -484,12 +484,12 @@ for (const width of WIDTHS) {
         await expect(page.getByText(/API fora do ar/)).toBeVisible();
 
         const lista = await request.get("/api/rfqs", {
-          headers: { "cf-access-jwt-assertion": tokens().diretora },
+          headers: { cookie: tokens().diretora },
         });
         const item = ((await lista.json()) as { itens: { id: string; title: string; versao: number }[] })
           .itens.find((i) => i.title === `Reenvio RFQ ${width} ${mudou}`)!;
         const alterada = await request.patch(`/api/rfqs/${item.id}`, {
-          headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+          headers: { cookie: tokens().diretora, origin: "http://127.0.0.1:3100" },
           data: {
             conta: "PRIO", titulo: `Reenvio RFQ revisada ${width} ${mudou}`,
             referencia: "REF-DIRETORA", prazo: "10/02/2027",
@@ -536,12 +536,12 @@ for (const width of WIDTHS) {
       await card.getByRole("button", { name: "Editar" }).click();
       await expect(page.getByLabel(/Texto da RFQ/)).toHaveValue("texto original com luminária");
       const lista = await request.get("/api/rfqs", {
-        headers: { "cf-access-jwt-assertion": tokens().diretora },
+        headers: { cookie: tokens().diretora },
       });
       const item = ((await lista.json()) as { itens: { id: string; title: string; versao: number }[] })
         .itens.find((i) => i.title === `Corrida RFQ ${width}`)!;
       const alterada = await request.patch(`/api/rfqs/${item.id}`, {
-        headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+        headers: { cookie: tokens().diretora, origin: "http://127.0.0.1:3100" },
         data: {
           conta: "PRIO", titulo: `Corrida RFQ revisada ${width}`, referencia: "REF-DIRETORA",
           prazo: "10/02/2027", texto: "texto revisado pela diretora com luminária",
@@ -594,12 +594,12 @@ for (const width of WIDTHS) {
       await card.getByRole("button", { name: "Editar" }).click();
       await expect(page.getByLabel(/Valor/)).toHaveValue("100");
       const lista = await request.get("/api/oportunidades", {
-        headers: { "cf-access-jwt-assertion": tokens().diretora },
+        headers: { cookie: tokens().diretora },
       });
       const item = ((await lista.json()) as { itens: { id: string; title: string; versao: number }[] })
         .itens.find((i) => i.title === `Corrida Pipeline ${width}`)!;
       const alterada = await request.patch(`/api/oportunidades/${item.id}`, {
-        headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+        headers: { cookie: tokens().diretora, origin: "http://127.0.0.1:3100" },
         data: {
           conta: "PRIO", titulo: item.title, estagio: "ganha", valorBrl: 777,
           probabilidade: null, exclusivaFrictape: true, proximaAcao: "assinar",

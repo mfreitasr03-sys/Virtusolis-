@@ -6,7 +6,7 @@ test.beforeEach(async ({ request }) => {
   await importarBaseExemplo(request);
   await limparItens(request);
   const headers = {
-    "cf-access-jwt-assertion": tokens().admin,
+    cookie: tokens().admin,
     origin: "http://127.0.0.1:3100",
   };
   const rfq = await request.post("/api/rfqs", {

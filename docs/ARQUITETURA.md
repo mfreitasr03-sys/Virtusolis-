@@ -490,7 +490,21 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   regra da própria gravação no banco. O primeiro administrador só nasce
   da configuração (`PRIMEIRO_ADMIN_EMAIL`) se não houver administrador
   ativo; `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` e esse e-mail são **secrets
-  na Cloudflare**, nunca no repositório, e faltando algum a API nega tudo
+  na Cloudflare**, nunca no repositório. Cadastro nunca define senha de
+  pessoa já existente: a primeira senha só pelo link de uso único gerado
+  pelo administrador (mesmo token de redefinição); a única exceção é o
+  primeiro administrador, que exige `PRIMEIRO_ADMIN_SEGREDO` de
+  configuração. Exceções temporárias de cadastro fora de @virtusolis vêm
+  de `EMAILS_CADASTRO_EXCECAO`, também secret. Login, cadastro e
+  esqueci-senha têm limite de tentativas por janela (chave só como hash).
+  Verificação em duas etapas por TOTP é obrigatória para todos os
+  papéis: cadastro por QR code no primeiro login após definir a senha,
+  sessão só depois do código, segredo cifrado no banco com
+  `TOTP_CHAVE_CIFRAGEM` (secret), códigos de recuperação de uso único
+  só como hash, administrador pode zerar o segundo fator encerrando as
+  sessões, tentativas de código limitadas e login do Access não
+  contorna a etapa.
+  Faltando secret do Access, a API nega tudo
   com aviso claro. As prévias continuam desligadas
   (`preview_urls: false`). `ACCESS_TEAM_DOMAIN` é só o host terminado em
   `.cloudflareaccess.com`, sem `https://`, barra final ou espaços;

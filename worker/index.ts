@@ -79,6 +79,9 @@ interface Env {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   PRIMEIRO_ADMIN_EMAIL?: string;
+  PRIMEIRO_ADMIN_SEGREDO?: string;
+  EMAILS_CADASTRO_EXCECAO?: string;
+  TOTP_CHAVE_CIFRAGEM?: string;
   // Só para teste local apontar as chaves públicas de teste. Em produção
   // fica vazio e as chaves vêm do endereço da equipe no Access.
   ACCESS_CERTS_URL?: string;
@@ -134,6 +137,8 @@ interface Pessoa {
   senha_hash?: string | null;
   aguardando_aprovacao?: number;
   reset_solicitado_em?: string | null;
+  totp_segredo_cifrado?: string | null;
+  totp_ativado_em?: string | null;
   id: string;
   email: string;
   nome: string;
@@ -400,14 +405,57 @@ async function garantirPrimeiroAdmin(env: Env, email: string): Promise<void> {
 
 
 // --- Autenticação própria --------------------------------------------------
-// Cadastro aberto só para e-mail da casa; as duas exceções são temporárias
-// para teste e devem sair quando a equipe estiver com e-mail @virtusolis.
-const EXCECOES_CADASTRO = ["m.freitasr03@gmail.com", "mmofr031088@gmail.com"];
+// Cadastro aberto só para e-mail da casa. Exceções temporárias e o
+// primeiro administrador vêm da configuração, nunca do código.
 const COOKIE_SESSAO = "virtusolis_sessao";
 const SESSAO_MS = 7 * 24 * 60 * 60 * 1000;
 
-function emailPermitido(email: string): boolean {
-  return EXCECOES_CADASTRO.includes(email) || /^[^@\s]+@virtusolis(\.[a-z]{2,})+$/.test(email);
+function emailPermitido(env: Env, email: string): boolean {
+  const configurados = [env.PRIMEIRO_ADMIN_EMAIL ?? "", ...(env.EMAILS_CADASTRO_EXCECAO ?? "").split(",")]
+    .map((e) => e.trim().toLowerCase()).filter(Boolean);
+  return configurados.includes(email) || /^[^@\s]+@virtusolis(\.[a-z]{2,})+$/.test(email);
+}
+async function segredoConfere(recebido: unknown, configurado: string | undefined): Promise<boolean> {
+  if (typeof recebido !== "string" || !recebido || !configurado) return false;
+  const [a, b] = await Promise.all([hashToken(recebido), hashToken(configurado)]);
+  let dif = a.length ^ b.length;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) dif |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return dif === 0;
+}
+// Limite fixo por janela, chave só como hash de rota + endereço + e-mail.
+const LIMITES_AUTH: Record<string, { maximo: number; janelaMs: number }> = {
+  "/api/auth/login": { maximo: 10, janelaMs: 15 * 60 * 1000 },
+  "/api/auth/cadastro": { maximo: 5, janelaMs: 60 * 60 * 1000 },
+  "/api/auth/esqueci-senha": { maximo: 5, janelaMs: 60 * 60 * 1000 },
+  "/api/auth/totp": { maximo: 5, janelaMs: 15 * 60 * 1000 },
+};
+async function chaveTentativa(request: Request, caminho: string, email: string): Promise<string> {
+  const endereco = request.headers.get("cf-connecting-ip")
+    ?? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "sem-endereco";
+  return hashToken(`${caminho}|${endereco}|${email}`);
+}
+async function limiteEstourado(env: Env, chave: string, caminho: string): Promise<boolean> {
+  const limite = LIMITES_AUTH[caminho];
+  const linha = await env.DB.prepare("SELECT janela_inicio, contagem FROM tentativas_auth WHERE chave_hash = ?")
+    .bind(chave).first<{ janela_inicio: string; contagem: number }>();
+  return Boolean(linha && Date.now() - Date.parse(linha.janela_inicio) < limite.janelaMs
+    && linha.contagem >= limite.maximo);
+}
+async function registrarTentativa(env: Env, chave: string, caminho: string): Promise<void> {
+  const limite = LIMITES_AUTH[caminho];
+  const agora = new Date();
+  const corte = new Date(agora.getTime() - limite.janelaMs).toISOString();
+  await env.DB.prepare(
+    `INSERT INTO tentativas_auth (chave_hash, janela_inicio, contagem) VALUES (?, ?, 1)
+     ON CONFLICT(chave_hash) DO UPDATE SET
+       contagem = CASE WHEN janela_inicio <= ? THEN 1 ELSE contagem + 1 END,
+       janela_inicio = CASE WHEN janela_inicio <= ? THEN excluded.janela_inicio ELSE janela_inicio END`,
+  ).bind(chave, agora.toISOString(), corte, corte).run();
+}
+function erroLimite(): Response {
+  const r = erro("Muitas tentativas. Aguarde e tente de novo.", 429);
+  r.headers.set("retry-after", "900");
+  return r;
 }
 function b64(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -453,6 +501,151 @@ function tokenDoCookie(request: Request): string | null {
   }
   return null;
 }
+
+// --- Verificação em duas etapas (TOTP) ------------------------------------
+// Obrigatória para todos os papéis: a sessão só nasce depois do código.
+// Segredo guardado cifrado (AES-GCM) com chave de configuração; códigos
+// de recuperação guardados só como hash e de uso único.
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+function base32(bytes: Uint8Array): string {
+  let bits = 0, valor = 0, saida = "";
+  for (const byte of bytes) {
+    valor = (valor << 8) | byte; bits += 8;
+    while (bits >= 5) { saida += B32[(valor >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) saida += B32[(valor << (5 - bits)) & 31];
+  return saida;
+}
+async function chaveCifragem(env: Env): Promise<CryptoKey | null> {
+  if (!env.TOTP_CHAVE_CIFRAGEM) return null;
+  const resumo = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(env.TOTP_CHAVE_CIFRAGEM));
+  return crypto.subtle.importKey("raw", resumo, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+async function cifrarSegredo(env: Env, segredo: Uint8Array): Promise<string | null> {
+  const chave = await chaveCifragem(env);
+  if (!chave) return null;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cifrado = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv as BufferSource }, chave, segredo as BufferSource);
+  return `v1.${b64(iv)}.${b64(new Uint8Array(cifrado))}`;
+}
+async function decifrarSegredo(env: Env, guardado: string | null | undefined): Promise<Uint8Array | null> {
+  const chave = await chaveCifragem(env);
+  if (!chave || !guardado) return null;
+  const partes = guardado.split(".");
+  if (partes.length !== 3 || partes[0] !== "v1") return null;
+  try {
+    const claro = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: decodificarBase64Url(partes[1]) as BufferSource }, chave,
+      decodificarBase64Url(partes[2]) as BufferSource);
+    return new Uint8Array(claro);
+  } catch { return null; }
+}
+async function codigoTotp(segredo: Uint8Array, passo: number): Promise<string> {
+  const contador = new Uint8Array(8);
+  new DataView(contador.buffer).setUint32(4, passo);
+  const chave = await crypto.subtle.importKey("raw", segredo as BufferSource, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", chave, contador as BufferSource));
+  const inicio = mac[mac.length - 1] & 15;
+  const numero = ((mac[inicio] & 127) << 24) | (mac[inicio + 1] << 16) | (mac[inicio + 2] << 8) | mac[inicio + 3];
+  return String(numero % 1000000).padStart(6, "0");
+}
+async function totpConfere(segredo: Uint8Array, codigo: string): Promise<boolean> {
+  if (!/^\d{6}$/.test(codigo)) return false;
+  const passo = Math.floor(Date.now() / 30000);
+  for (const delta of [-1, 0, 1]) {
+    if (await codigoTotp(segredo, passo + delta) === codigo) return true;
+  }
+  return false;
+}
+async function iniciarTotp(env: Env, pessoa: Pessoa, status = 200): Promise<Response> {
+  if (!env.TOTP_CHAVE_CIFRAGEM) {
+    return erro("Verificação em duas etapas não configurada no servidor. Acesso negado.", 503);
+  }
+  const desafio = b64(crypto.getRandomValues(new Uint8Array(32)));
+  const agora = new Date();
+  const expira = new Date(agora.getTime() + 10 * 60 * 1000).toISOString();
+  await env.DB.prepare("DELETE FROM desafios_totp WHERE pessoa_id = ?").bind(pessoa.id).run();
+  if (pessoa.totp_ativado_em && pessoa.totp_segredo_cifrado) {
+    await env.DB.prepare(
+      "INSERT INTO desafios_totp (token_hash, pessoa_id, tipo, segredo_cifrado, expira_em, criado_em) VALUES (?, ?, 'login', NULL, ?, ?)",
+    ).bind(await hashToken(desafio), pessoa.id, expira, agora.toISOString()).run();
+    return json({ estado: "totp", desafio, aviso: "Informe o código do aplicativo autenticador." }, status);
+  }
+  const segredo = crypto.getRandomValues(new Uint8Array(20));
+  const cifrado = await cifrarSegredo(env, segredo);
+  if (!cifrado) return erro("Verificação em duas etapas não configurada no servidor. Acesso negado.", 503);
+  await env.DB.prepare(
+    "INSERT INTO desafios_totp (token_hash, pessoa_id, tipo, segredo_cifrado, expira_em, criado_em) VALUES (?, ?, 'cadastro', ?, ?, ?)",
+  ).bind(await hashToken(desafio), pessoa.id, cifrado, expira, agora.toISOString()).run();
+  const manual = base32(segredo);
+  const otpauth = `otpauth://totp/${encodeURIComponent(`Virtusolis AI Hub:${pessoa.email}`)}?secret=${manual}&issuer=${encodeURIComponent("Virtusolis AI Hub")}&digits=6&period=30`;
+  return json({ estado: "totp-cadastro", desafio, otpauth, segredoManual: manual,
+    aviso: "Escaneie o QR code no aplicativo autenticador e informe o código." }, status);
+}
+async function concluirTotp(request: Request, env: Env, corpo: Record<string, unknown>): Promise<Response> {
+  const caminho = "/api/auth/totp";
+  const desafio = typeof corpo.desafio === "string" ? corpo.desafio : "";
+  const codigo = typeof corpo.codigo === "string" ? corpo.codigo.trim().toUpperCase() : "";
+  const chave = await chaveTentativa(request, caminho, await hashToken(desafio));
+  if (await limiteEstourado(env, chave, caminho)) return erroLimite();
+  const agora = new Date().toISOString();
+  const linha = desafio ? await env.DB.prepare(
+    `SELECT d.tipo, d.segredo_cifrado AS pendente, p.* FROM desafios_totp d
+     JOIN pessoas p ON p.id = d.pessoa_id WHERE d.token_hash = ? AND d.expira_em > ?`,
+  ).bind(await hashToken(desafio), agora).first<Pessoa & { tipo: string; pendente: string | null }>() : null;
+  if (!linha || linha.ativo !== 1 || linha.aguardando_aprovacao === 1) {
+    await registrarTentativa(env, chave, caminho);
+    return erro("Código inválido ou vencido. Entre de novo.", 401);
+  }
+  const cifrado = linha.tipo === "cadastro" ? linha.pendente : linha.totp_segredo_cifrado;
+  const segredo = await decifrarSegredo(env, cifrado);
+  let ok = Boolean(segredo && await totpConfere(segredo, codigo));
+  let recuperacaoUsada: string | null = null;
+  if (!ok && linha.tipo === "login") {
+    const normalizado = codigo.replace(/[^A-Z2-7]/g, "");
+    if (normalizado.length === 8) {
+      const hash = await hashToken(normalizado);
+      const achado = await env.DB.prepare(
+        "SELECT codigo_hash FROM codigos_recuperacao WHERE codigo_hash = ? AND pessoa_id = ? AND usado_em IS NULL",
+      ).bind(hash, linha.id).first<{ codigo_hash: string }>();
+      if (achado) { ok = true; recuperacaoUsada = hash; }
+    }
+  }
+  if (!ok) {
+    await registrarTentativa(env, chave, caminho);
+    return erro("Código inválido ou vencido. Entre de novo.", 401);
+  }
+  const comandos = [
+    env.DB.prepare("DELETE FROM desafios_totp WHERE token_hash = ?").bind(await hashToken(desafio)),
+  ];
+  let codigosRecuperacao: string[] | undefined;
+  if (linha.tipo === "cadastro") {
+    codigosRecuperacao = [];
+    comandos.push(env.DB.prepare(
+      "UPDATE pessoas SET totp_segredo_cifrado = ?, totp_ativado_em = ?, atualizado_em = ? WHERE id = ?",
+    ).bind(cifrado, agora, agora, linha.id));
+    comandos.push(env.DB.prepare("DELETE FROM codigos_recuperacao WHERE pessoa_id = ?").bind(linha.id));
+    for (let i = 0; i < 8; i++) {
+      const bruto = base32(crypto.getRandomValues(new Uint8Array(5)));
+      codigosRecuperacao.push(`${bruto.slice(0, 4)}-${bruto.slice(4)}`);
+      comandos.push(env.DB.prepare(
+        "INSERT INTO codigos_recuperacao (codigo_hash, pessoa_id, usado_em, criado_em) VALUES (?, ?, NULL, ?)",
+      ).bind(await hashToken(bruto), linha.id, agora));
+    }
+  }
+  if (recuperacaoUsada) {
+    comandos.push(env.DB.prepare(
+      "UPDATE codigos_recuperacao SET usado_em = ? WHERE codigo_hash = ? AND usado_em IS NULL",
+    ).bind(agora, recuperacaoUsada));
+  }
+  await env.DB.batch(comandos);
+  const token = await criarSessao(env, linha.id);
+  const r = json({ estado: "ok", pessoa: pessoaPublica({ ...linha, totp_ativado_em: linha.totp_ativado_em ?? agora }),
+    ...(codigosRecuperacao ? { codigosRecuperacao } : {}) });
+  r.headers.set("set-cookie", cookieSessao(token, SESSAO_MS / 1000));
+  return r;
+}
+
 async function pessoaDaSessao(request: Request, env: Env): Promise<Pessoa | null> {
   const token = tokenDoCookie(request);
   if (!token) return null;
@@ -471,7 +664,8 @@ type Acesso =
   | { estado: "sem-identidade"; diagnostico: Awaited<ReturnType<typeof diagnosticoIdentidade>> }
   | { estado: "sem-cadastro"; email: string }
   | { estado: "desativada"; email: string }
-  | { estado: "aguardando-aprovacao"; email: string };
+  | { estado: "aguardando-aprovacao"; email: string }
+  | { estado: "totp-necessario"; email: string };
 
 async function acesso(
   request: Request,
@@ -497,7 +691,9 @@ async function acesso(
   if (!pessoa) return { estado: "sem-cadastro", email };
   if (pessoa.aguardando_aprovacao === 1) return { estado: "aguardando-aprovacao", email };
   if (pessoa.ativo !== 1) return { estado: "desativada", email };
-  return { estado: "ok", pessoa };
+  // Login do Access não contorna a verificação em duas etapas: acesso
+  // só pela sessão criada depois do código TOTP.
+  return { estado: "totp-necessario", email };
 }
 
 function pessoaPublica(pessoa: Pessoa) {
@@ -509,6 +705,7 @@ function pessoaPublica(pessoa: Pessoa) {
     ativo: pessoa.ativo === 1,
     aguardandoAprovacao: pessoa.aguardando_aprovacao === 1,
     resetSolicitado: Boolean(pessoa.reset_solicitado_em),
+    totpAtivo: Boolean(pessoa.totp_ativado_em),
     permissoes: PERMISSOES[pessoa.papel],
   };
 }
@@ -539,6 +736,7 @@ const AVISOS: Record<string, string> = {
   "sem-cadastro": "Seu login ainda não está cadastrado no sistema. Peça o cadastro ao administrador.",
   desativada: "Seu acesso foi desativado. Fale com o administrador.",
   "aguardando-aprovacao": "Cadastro recebido. Aguarde a aprovação do administrador.",
+  "totp-necessario": "Entre com e-mail, senha e o código de verificação em duas etapas.",
 };
 
 // --- Alterações ------------------------------------------------------------
@@ -5851,27 +6049,36 @@ async function atenderAuth(request: Request, env: Env, caminho: string): Promise
   if (caminho === "/api/auth/cadastro") {
     const nome = typeof corpo.nome === "string" ? corpo.nome.trim() : "";
     const email = typeof corpo.email === "string" ? corpo.email.trim().toLowerCase() : "";
+    const chave = await chaveTentativa(request, caminho, email);
+    if (await limiteEstourado(env, chave, caminho)) return erroLimite();
+    await registrarTentativa(env, chave, caminho);
     if (!nome || nome.length > 120) return erro("Informe seu nome.", 400);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return erro("Informe um e-mail válido.", 400);
-    if (!emailPermitido(email)) return erro("Cadastro só para e-mail @virtusolis.", 403);
+    if (!emailPermitido(env, email)) return erro("Cadastro só para e-mail @virtusolis.", 403);
     if (!senhaValida(corpo.senha)) return erro("Senha com pelo menos 10 caracteres.", 400);
-    const hash = await hashSenha(corpo.senha);
-    const existente = await pessoaPorEmail(env, email);
-    if (existente?.senha_hash) return erro("Já existe cadastro com esse e-mail. Entre ou peça redefinição.", 409);
-    if (existente) {
-      // Pessoa pré-cadastrada pelo administrador define a própria senha e
-      // mantém papel/aprovação que ele já deu.
-      await env.DB.prepare("UPDATE pessoas SET nome = ?, senha_hash = ?, atualizado_em = ? WHERE id = ? AND senha_hash IS NULL")
-        .bind(nome, hash, agora, existente.id).run();
-      if (existente.ativo === 1 && existente.aguardando_aprovacao !== 1) {
-        const token = await criarSessao(env, existente.id);
-        const r = json({ estado: "ok", pessoa: pessoaPublica({ ...existente, nome }) });
-        r.headers.set("set-cookie", cookieSessao(token, SESSAO_MS / 1000));
-        return r;
-      }
-      return json({ estado: "aguardando-aprovacao", aviso: AVISOS["aguardando-aprovacao"] }, 201);
-    }
     const primeiroAdmin = email === (env.PRIMEIRO_ADMIN_EMAIL ?? "").trim().toLowerCase();
+    const existente = await pessoaPorEmail(env, email);
+    if (existente && !(primeiroAdmin && !existente.senha_hash)) {
+      // Pessoa já existente nunca ganha senha pelo cadastro: a primeira
+      // senha (e qualquer redefinição) só pelo link de uso único do admin.
+      return erro("Já existe cadastro com esse e-mail. Entre ou peça o link de senha ao administrador.", 409);
+    }
+    if (primeiroAdmin) {
+      const adminAtivo = await env.DB.prepare(
+        "SELECT 1 AS existe FROM pessoas WHERE papel = 'administrador' AND ativo = 1 AND senha_hash IS NOT NULL",
+      ).bind().first<{ existe: number }>();
+      if (adminAtivo || !(await segredoConfere(corpo.segredoPrimeiroAdmin, env.PRIMEIRO_ADMIN_SEGREDO))) {
+        return erro("Cadastro do primeiro administrador exige o segredo de configuração.", 403);
+      }
+    }
+    const hash = await hashSenha(corpo.senha);
+    if (existente) {
+      const gravado = await env.DB.prepare(
+        "UPDATE pessoas SET nome = ?, papel = 'administrador', ativo = 1, aguardando_aprovacao = 0, senha_hash = ?, atualizado_em = ? WHERE id = ? AND senha_hash IS NULL",
+      ).bind(nome, hash, agora, existente.id).run();
+      if (gravado.meta.changes === 0) return erro("Já existe cadastro com esse e-mail. Entre ou peça o link de senha ao administrador.", 409);
+      return iniciarTotp(env, { ...existente, nome, papel: "administrador", ativo: 1, aguardando_aprovacao: 0 });
+    }
     const id = crypto.randomUUID();
     try {
       await env.DB.prepare(
@@ -5882,25 +6089,25 @@ async function atenderAuth(request: Request, env: Env, caminho: string): Promise
     } catch (problema) { return erroDoBanco(problema); }
     if (primeiroAdmin) {
       const pessoa = await pessoaPorEmail(env, email) as Pessoa;
-      const token = await criarSessao(env, id);
-      const r = json({ estado: "ok", pessoa: pessoaPublica(pessoa) }, 201);
-      r.headers.set("set-cookie", cookieSessao(token, SESSAO_MS / 1000));
-      return r;
+      return iniciarTotp(env, pessoa, 201);
     }
     return json({ estado: "aguardando-aprovacao", aviso: AVISOS["aguardando-aprovacao"] }, 201);
   }
   if (caminho === "/api/auth/login") {
     const email = typeof corpo.email === "string" ? corpo.email.trim().toLowerCase() : "";
+    const chave = await chaveTentativa(request, caminho, email);
+    if (await limiteEstourado(env, chave, caminho)) return erroLimite();
     const pessoa = email ? await pessoaPorEmail(env, email) : null;
     const ok = senhaValida(corpo.senha) && pessoa && await senhaConfere(corpo.senha, pessoa.senha_hash);
-    if (!ok || !pessoa) return erro("E-mail ou senha incorretos.", 401);
+    if (!ok || !pessoa) {
+      await registrarTentativa(env, chave, caminho);
+      return erro("E-mail ou senha incorretos.", 401);
+    }
     if (pessoa.aguardando_aprovacao === 1) return erro(AVISOS["aguardando-aprovacao"], 403);
     if (pessoa.ativo !== 1) return erro(AVISOS.desativada, 403);
-    const token = await criarSessao(env, pessoa.id);
-    const r = json({ estado: "ok", pessoa: pessoaPublica(pessoa) });
-    r.headers.set("set-cookie", cookieSessao(token, SESSAO_MS / 1000));
-    return r;
+    return iniciarTotp(env, pessoa);
   }
+  if (caminho === "/api/auth/totp") return concluirTotp(request, env, corpo);
   if (caminho === "/api/auth/sair") {
     const token = tokenDoCookie(request);
     if (token) await env.DB.prepare("DELETE FROM sessoes WHERE token_hash = ?").bind(await hashToken(token)).run();
@@ -5910,11 +6117,15 @@ async function atenderAuth(request: Request, env: Env, caminho: string): Promise
   }
   if (caminho === "/api/auth/esqueci-senha") {
     const email = typeof corpo.email === "string" ? corpo.email.trim().toLowerCase() : "";
+    const chave = await chaveTentativa(request, caminho, email);
+    if (await limiteEstourado(env, chave, caminho)) return erroLimite();
+    await registrarTentativa(env, chave, caminho);
     if (email) {
-      await env.DB.prepare("UPDATE pessoas SET reset_solicitado_em = ? WHERE email = ? COLLATE NOCASE AND senha_hash IS NOT NULL")
+      // Vale também para quem ainda não tem senha: o admin gera o link.
+      await env.DB.prepare("UPDATE pessoas SET reset_solicitado_em = ? WHERE email = ? COLLATE NOCASE")
         .bind(agora, email).run();
     }
-    return json({ aviso: "Pedido registrado. O administrador gera o link de redefinição e passa para você." });
+    return json({ aviso: "Pedido registrado. O administrador gera o link de senha e passa para você." });
   }
   if (caminho === "/api/auth/redefinir-senha") {
     if (!senhaValida(corpo.senha)) return erro("Senha com pelo menos 10 caracteres.", 400);
@@ -6064,6 +6275,25 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
     const corpoReset = await lerCorpo(request);
     if (corpoReset instanceof Response) return corpoReset;
     return gerarLinkRedefinicao(env, idReset);
+  }
+  const totpMatch = url.pathname.match(/^\/api\/pessoas\/([^/]+)\/zerar-totp$/);
+  if (totpMatch) {
+    if (!PERMISSOES[ator.papel].gerenciarPessoas) return erro("Só o administrador zera a verificação em duas etapas.", 403);
+    if (request.method !== "POST") return erro("Método não permitido.", 405);
+    const idTotp = decodificarId(totpMatch[1]);
+    if (idTotp === null) return erro("Endereço inválido.", 400);
+    const corpoTotp = await lerCorpo(request);
+    if (corpoTotp instanceof Response) return corpoTotp;
+    const alvo = await env.DB.prepare("SELECT id FROM pessoas WHERE id = ?").bind(idTotp).first<{ id: string }>();
+    if (!alvo) return erro("Pessoa não encontrada.", 404);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE pessoas SET totp_segredo_cifrado = NULL, totp_ativado_em = NULL, atualizado_em = ? WHERE id = ?")
+        .bind(new Date().toISOString(), idTotp),
+      env.DB.prepare("DELETE FROM sessoes WHERE pessoa_id = ?").bind(idTotp),
+      env.DB.prepare("DELETE FROM desafios_totp WHERE pessoa_id = ?").bind(idTotp),
+      env.DB.prepare("DELETE FROM codigos_recuperacao WHERE pessoa_id = ?").bind(idTotp),
+    ]);
+    return json({ aviso: "Verificação em duas etapas zerada e sessões encerradas." });
   }
   const pessoaMatch = url.pathname.match(/^\/api\/pessoas\/([^/]+)$/);
   if (pessoaMatch) {

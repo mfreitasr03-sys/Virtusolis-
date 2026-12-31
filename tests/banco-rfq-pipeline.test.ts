@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
+import { cookieSessaoTeste, emailDoTokenTeste } from "./sessao-teste";
 
 /**
  * RFQs e Pipeline compartilhados com D1 local de verdade (SQLite com as
@@ -110,7 +111,7 @@ describe("RFQs e Pipeline compartilhados no banco", () => {
     const request = new Request(`https://sistema.exemplo.test${caminho}`, {
       method: opcoes.metodo ?? "GET",
       headers: {
-        ...(opcoes.token ? { "cf-access-jwt-assertion": opcoes.token } : {}),
+        ...(opcoes.token ? { cookie: cookieSessaoTeste(banco.banco, emailDoTokenTeste(opcoes.token), "admin@exemplo.test") } : {}),
         ...(opcoes.corpo !== undefined
           ? { "content-type": "application/json", origin: "https://sistema.exemplo.test" }
           : {}),

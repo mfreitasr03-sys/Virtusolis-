@@ -20,7 +20,7 @@ async function marcadoresServidor(
     const resposta = await request.get(
       `/api/workspace?canal=${encodeURIComponent("#geral-virtusolis")}` +
         (cursor === null ? "" : `&antes=${cursor}`),
-      { headers: { "cf-access-jwt-assertion": tokens().admin } },
+      { headers: { cookie: tokens().admin } },
     );
     expect(resposta.ok()).toBeTruthy();
     const corpo = (await resposta.json()) as {
@@ -44,7 +44,7 @@ async function semearMensagem(
 ): Promise<{ id: string; versao: number }> {
   const resposta = await request.post("/api/workspace", {
     headers: {
-      "cf-access-jwt-assertion": tokens()[papel],
+      cookie: tokens()[papel],
       origin: "http://127.0.0.1:3100",
     },
     data: {
@@ -278,7 +278,7 @@ for (const width of WIDTHS) {
 
     test("histórico com mais de 100 itens pagina sem repetir nem pular", async ({ page, request }) => {
       const headers = {
-        "cf-access-jwt-assertion": tokens().comercial,
+        cookie: tokens().comercial,
         origin: "http://127.0.0.1:3100",
       };
       for (let i = 1; i <= 105; i++) {
@@ -311,18 +311,18 @@ for (const width of WIDTHS) {
       expect(nova.ok()).toBeTruthy();
       const lista = await request.get(
         `/api/workspace?canal=${encodeURIComponent("#geral-virtusolis")}`,
-        { headers: { "cf-access-jwt-assertion": tokens().diretora } },
+        { headers: { cookie: tokens().diretora } },
       );
       const corpo = (await lista.json()) as { proximoCursor: number };
       const segunda = await request.get(
         `/api/workspace?canal=${encodeURIComponent("#geral-virtusolis")}&antes=${corpo.proximoCursor}`,
-        { headers: { "cf-access-jwt-assertion": tokens().diretora } },
+        { headers: { cookie: tokens().diretora } },
       );
       const pagina2 = (await segunda.json()) as { itens: { id: string; versao: number; texto: string }[] };
       const alvo = pagina2.itens[10];
       const apagada = await request.delete(`/api/workspace/${alvo.id}`, {
         headers: {
-          "cf-access-jwt-assertion": tokens().diretora,
+          cookie: tokens().diretora,
           origin: "http://127.0.0.1:3100",
         },
         data: { versao: alvo.versao },
@@ -344,7 +344,7 @@ for (const width of WIDTHS) {
 
     test("mais novo primeiro, anteriores no fim e texto sem espaços não alarga a página", async ({ page, request }) => {
       const headers = {
-        "cf-access-jwt-assertion": tokens().comercial,
+        cookie: tokens().comercial,
         origin: "http://127.0.0.1:3100",
       };
       for (let i = 1; i <= 55; i++) {
@@ -435,7 +435,7 @@ for (const width of WIDTHS) {
 
     test("atualizar mantém o carregado, retira apagado e traz mais de 50 novos", async ({ page, request }) => {
       const headers = {
-        "cf-access-jwt-assertion": tokens().comercial,
+        cookie: tokens().comercial,
         origin: "http://127.0.0.1:3100",
       };
       const semeadas: { id: string; versao: number }[] = [];
@@ -458,7 +458,7 @@ for (const width of WIDTHS) {
 
       await semear(101);
       const apagada = await request.delete(`/api/workspace/${semeadas[49].id}`, {
-        headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+        headers: { cookie: tokens().diretora, origin: "http://127.0.0.1:3100" },
         data: { versao: semeadas[49].versao },
       });
       expect(apagada.ok()).toBeTruthy();
@@ -479,7 +479,7 @@ for (const width of WIDTHS) {
 
     test("atualizar durante carregar anteriores não abre buraco no histórico", async ({ page, request }) => {
       const headers = {
-        "cf-access-jwt-assertion": tokens().comercial,
+        cookie: tokens().comercial,
         origin: "http://127.0.0.1:3100",
       };
       async function semear(i: number) {
@@ -526,7 +526,7 @@ for (const width of WIDTHS) {
 
     test("apagados carregam os anteriores além dos primeiros 50", async ({ page, request }) => {
       const headers = {
-        "cf-access-jwt-assertion": tokens().comercial,
+        cookie: tokens().comercial,
         origin: "http://127.0.0.1:3100",
       };
       for (let i = 1; i <= 60; i++) {
@@ -539,7 +539,7 @@ for (const width of WIDTHS) {
         });
         const item = ((await resposta.json()) as { item: { id: string; versao: number } }).item;
         const apagada = await request.delete(`/api/workspace/${item.id}`, {
-          headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+          headers: { cookie: tokens().diretora, origin: "http://127.0.0.1:3100" },
           data: { versao: item.versao },
         });
         expect(apagada.ok()).toBeTruthy();
@@ -592,7 +592,7 @@ for (const width of WIDTHS) {
         semeadas.push(await semearMensagem(request, "comercial", prefixo, i));
       }
       const apagada = await request.delete(`/api/workspace/${semeadas[0].id}`, {
-        headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+        headers: { cookie: tokens().diretora, origin: "http://127.0.0.1:3100" },
         data: { versao: semeadas[0].versao },
       });
       expect(apagada.ok()).toBeTruthy();
@@ -670,7 +670,7 @@ for (const width of WIDTHS) {
       for (let i = 1; i <= 60; i++) {
         const item = await semearMensagem(request, "comercial", prefixo, i);
         const apagada = await request.delete(`/api/workspace/${item.id}`, {
-          headers: { "cf-access-jwt-assertion": tokens().diretora, origin: "http://127.0.0.1:3100" },
+          headers: { cookie: tokens().diretora, origin: "http://127.0.0.1:3100" },
           data: { versao: item.versao },
         });
         expect(apagada.ok()).toBeTruthy();
@@ -754,7 +754,7 @@ for (const width of WIDTHS) {
       await semearMensagem(request, "comercial", prefixo, 1);
       const card = await request.post("/api/workspace", {
         headers: {
-          "cf-access-jwt-assertion": tokens().comercial,
+          cookie: tokens().comercial,
           origin: "http://127.0.0.1:3100",
         },
         data: {
