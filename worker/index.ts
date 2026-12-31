@@ -412,11 +412,12 @@ function emailPermitido(email: string): boolean {
 function b64(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
+// Workers recusa PBKDF2 acima de 100 mil iterações.
 async function hashSenha(senha: string, sal?: Uint8Array): Promise<string> {
   const salt = sal ?? crypto.getRandomValues(new Uint8Array(16));
   const chave = await crypto.subtle.importKey("raw", new TextEncoder().encode(senha), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations: 210000 }, chave, 256);
-  return `pbkdf2$210000$${b64(salt)}$${b64(new Uint8Array(bits))}`;
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations: 100000 }, chave, 256);
+  return `pbkdf2$100000$${b64(salt)}$${b64(new Uint8Array(bits))}`;
 }
 async function senhaConfere(senha: string, guardado: string | null | undefined): Promise<boolean> {
   if (!guardado) return false;

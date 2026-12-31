@@ -27,7 +27,7 @@ const cookieDe = (r: Response) => (r.headers.get("set-cookie") ?? "").split(";")
 
 describe("autenticação própria", () => {
   it("recusa cadastro fora de @virtusolis e aceita exceção temporária aguardando aprovação, sem dados", async () => {
-    const e = env(banco());
+    const b = banco(); const e = env(b);
     expect((await pedir(e, "/api/auth/cadastro", { nome: "X", email: "x@gmail.com", senha: "senha-longa-1" })).status).toBe(403);
     const r = await pedir(e, "/api/auth/cadastro", { nome: "Teste", email: "mmofr031088@gmail.com", senha: "senha-longa-1" });
     expect(r.status).toBe(201);
@@ -35,6 +35,8 @@ describe("autenticação própria", () => {
     const login = await pedir(e, "/api/auth/login", { email: "mmofr031088@gmail.com", senha: "senha-longa-1" });
     expect(login.status).toBe(403);
     expect((await pedir(e, "/api/dashboard")).status).toBe(401);
+    const hash = (b.db.prepare("SELECT senha_hash FROM pessoas WHERE email = ?").get("mmofr031088@gmail.com") as { senha_hash: string }).senha_hash;
+    expect(Number(hash.split("$")[1])).toBeLessThanOrEqual(100000);
   });
   it("primeiro admin entra, aprova com papel procurement e procurement segue restrito", async () => {
     const e = env(banco());
