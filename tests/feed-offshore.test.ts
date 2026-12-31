@@ -168,6 +168,7 @@ describe("feed offshore — API e papéis", () => {
     env = {
       DB: bancoLocal(), ACCESS_TEAM_DOMAIN: EQUIPE, ACCESS_AUD: AUD,
       PRIMEIRO_ADMIN_EMAIL: "admin@exemplo.test",
+      TOTP_CHAVE_CIFRAGEM: "chave-de-teste-totp-com-mais-de-32-caracteres",
       ACCESS_CERTS_URL: `http://127.0.0.1:3101/certs?caso=${randomUUID()}`,
     };
     await pedir("/api/eu", { token: token("admin@exemplo.test") });

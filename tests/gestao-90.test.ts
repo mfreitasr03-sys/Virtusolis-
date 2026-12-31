@@ -37,7 +37,7 @@ describe("Gestão 90 dias", () => {
   }
   beforeEach(async () => {
     chave = gerarChave(); banco = new DatabaseSync(":memory:");
-    for (const arquivo of ["0001_pessoas.sql", "0002_rfqs_pipeline.sql", "0003_workspace.sql", "0004_backup.sql", "0005_radar.sql", "0006_vinculos_autor.sql", "0007_ia_uso.sql", "0008_ia_neurons.sql", "0009_gestao_90_dias.sql", "0011_cotacoes.sql", "0012_cotacoes_mutacao.sql", "0013_auth_propria.sql", "0018_feed_offshore.sql"])
+    for (const arquivo of ["0001_pessoas.sql", "0002_rfqs_pipeline.sql", "0003_workspace.sql", "0004_backup.sql", "0005_radar.sql", "0006_vinculos_autor.sql", "0007_ia_uso.sql", "0008_ia_neurons.sql", "0009_gestao_90_dias.sql", "0011_cotacoes.sql", "0012_cotacoes_mutacao.sql", "0013_auth_propria.sql", "0014_auth_tabelas.sql", "0015_tentativas_auth.sql", "0016_totp.sql", "0017_totp_correcoes.sql", "0018_feed_offshore.sql"])
       banco.exec(readFileSync(`migrations/${arquivo}`, "utf8"));
     const db = {
       prepare(sql: string) {
@@ -55,6 +55,7 @@ describe("Gestão 90 dias", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ keys: [chave.publica] }), { status: 200 })));
     env = { DB: db, ACCESS_TEAM_DOMAIN: EQUIPE, ACCESS_AUD: AUD,
       PRIMEIRO_ADMIN_EMAIL: "administrador@exemplo.test",
+      TOTP_CHAVE_CIFRAGEM: "chave-de-teste-totp-com-mais-de-32-caracteres",
       ACCESS_CERTS_URL: `http://127.0.0.1:3101/certs?caso=${randomUUID()}` };
     await pedir("/api/eu", "administrador");
     for (const papel of PAPEIS.slice(1))

@@ -14,8 +14,12 @@ export default function EntrarPage() {
   const [segredoManual, setSegredoManual] = useState("");
   const [qr, setQr] = useState("");
   const [recuperacao, setRecuperacao] = useState<string[]>([]);
-  const token = typeof window !== "undefined"
-    ? new URLSearchParams(window.location.search).get("redefinir") : null;
+  const parametros = typeof window !== "undefined"
+    ? new URLSearchParams(window.location.search) : null;
+  const token = parametros?.get("redefinir") ?? null;
+  // Campo do primeiro administrador não fica exposto a qualquer visitante:
+  // só aparece no endereço de instalação (?primeiro-admin=1).
+  const primeiroAdmin = parametros?.get("primeiro-admin") === "1";
 
   useEffect(() => {
     if (!otpauth) return;
@@ -38,9 +42,13 @@ export default function EntrarPage() {
     });
     const dados = (await r.json().catch(() => ({}))) as {
       erro?: string; aviso?: string; estado?: string; desafio?: string;
-      otpauth?: string; segredoManual?: string; codigosRecuperacao?: string[];
+      otpauth?: string; segredoManual?: string; codigosRecuperacao?: string[]; desafioExpirado?: boolean;
     };
-    if (!r.ok) { setAviso(dados.erro ?? "Não foi possível concluir."); return; }
+    if (!r.ok) {
+      setAviso(dados.erro ?? "Não foi possível concluir.");
+      if (dados.desafioExpirado) { setModo("login"); setDesafio(""); setOtpauth(""); setCodigo(""); }
+      return;
+    }
     if (dados.estado === "totp" || dados.estado === "totp-cadastro") {
       setDesafio(dados.desafio ?? "");
       setOtpauth(dados.otpauth ?? "");
@@ -103,7 +111,7 @@ export default function EntrarPage() {
         <label>Código<input value={codigo} onChange={(e) => setCodigo(e.target.value)}
           autoComplete="one-time-code" inputMode="text" /></label>
       )}
-      {!token && modo === "cadastro" && (
+      {!token && modo === "cadastro" && primeiroAdmin && (
         <label>Segredo do primeiro administrador (só se for o seu caso)<input value={segredo} onChange={(e) => setSegredo(e.target.value)} type="password" autoComplete="off" /></label>
       )}
       {aviso && <p className="warn" role="status">{aviso}</p>}

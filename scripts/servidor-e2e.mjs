@@ -59,7 +59,7 @@ execFileSync(
   const agora = new Date().toISOString();
   const expira = new Date(Date.now() + 4 * 3600_000).toISOString();
   const comandos = EQUIPE_E2E.flatMap(([nome, email, papel]) => [
-    `INSERT INTO pessoas (id, email, nome, papel, ativo, criado_em, atualizado_em) VALUES ('e2e-${nome}', '${email}', 'Pessoa ${nome}', '${papel}', 1, '${agora}', '${agora}')`,
+    `INSERT INTO pessoas (id, email, nome, papel, ativo, criado_em, atualizado_em, totp_ativado_em) VALUES ('e2e-${nome}', '${email}', 'Pessoa ${nome}', '${papel}', 1, '${agora}', '${agora}', '${agora}')`,
     `INSERT INTO sessoes (token_hash, pessoa_id, expira_em, criado_em) VALUES ('${createHash("sha256").update(`sessao-e2e-${nome}`).digest("base64url")}', 'e2e-${nome}', '${expira}', '${agora}')`,
   ]).join("; ");
   execFileSync(
@@ -85,7 +85,7 @@ const wrangler = spawn(
     "--var", `ACCESS_TEAM_DOMAIN:${EQUIPE}`,
     "--var", `ACCESS_AUD:${AUD}`,
     "--var", "PRIMEIRO_ADMIN_EMAIL:admin@exemplo.test",
-    "--var", "TOTP_CHAVE_CIFRAGEM:chave-e2e-totp",
+    "--var", "TOTP_CHAVE_CIFRAGEM:chave-e2e-totp-com-mais-de-32-caracteres",
     "--var", `ACCESS_CERTS_URL:http://127.0.0.1:${PORTA_CHAVES}/certs`,
   ],
   { cwd: root, stdio: "inherit", env: ambiente },

@@ -305,6 +305,7 @@ export default function PessoasPage() {
                           .catch((e: unknown) => setAviso(e instanceof Error ? e.message : "Falhou."));
                       }}>Gerar link de senha</button>
                       <button className="btn" type="button" onClick={() => {
+                        if (!window.confirm(`Zerar a verificação em duas etapas de ${pessoa.nome}? As sessões dela serão encerradas e ela terá de escanear um novo QR code.`)) return;
                         void pedir(`/api/pessoas/${pessoa.id}/zerar-totp`, "POST", {})
                           .then((d) => setAviso((d as { aviso: string }).aviso))
                           .catch((e: unknown) => setAviso(e instanceof Error ? e.message : "Falhou."));

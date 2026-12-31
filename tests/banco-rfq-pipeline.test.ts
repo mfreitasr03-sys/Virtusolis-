@@ -30,7 +30,7 @@ function bancoLocal() {
   banco.exec(readFileSync("migrations/0006_vinculos_autor.sql", "utf8"));
   banco.exec(readFileSync("migrations/0011_cotacoes.sql", "utf8"));
   banco.exec(readFileSync("migrations/0012_cotacoes_mutacao.sql", "utf8"));
-  banco.exec(readFileSync("migrations/0013_auth_propria.sql", "utf8"));
+  for (const m of ["0013_auth_propria", "0014_auth_tabelas", "0015_tentativas_auth", "0016_totp", "0017_totp_correcoes"]) banco.exec(readFileSync(`migrations/${m}.sql`, "utf8"));
   return {
     banco,
     prepare(sql: string) {
@@ -76,6 +76,7 @@ describe("RFQs e Pipeline compartilhados no banco", () => {
       ACCESS_TEAM_DOMAIN: EQUIPE,
       ACCESS_AUD: AUD,
       PRIMEIRO_ADMIN_EMAIL: "admin@exemplo.test",
+      TOTP_CHAVE_CIFRAGEM: "chave-de-teste-totp-com-mais-de-32-caracteres",
       ACCESS_CERTS_URL: `http://127.0.0.1:3101/certs?caso=${randomUUID()}`,
     };
     await pedir("/api/eu", { token: token("admin@exemplo.test") });
