@@ -47,7 +47,7 @@ describe("leitura do Dashboard por papel", () => {
     for (const arquivo of [
       "0001_pessoas.sql", "0002_rfqs_pipeline.sql", "0003_workspace.sql",
       "0004_backup.sql", "0005_radar.sql", "0006_vinculos_autor.sql",
-      "0007_ia_uso.sql", "0008_ia_neurons.sql", "0009_gestao_90_dias.sql",
+      "0007_ia_uso.sql", "0008_ia_neurons.sql", "0009_gestao_90_dias.sql", "0011_cotacoes.sql", "0012_cotacoes_mutacao.sql",
     ]) banco.exec(readFileSync(`migrations/${arquivo}`, "utf8"));
     const db = {
       prepare(sql: string) {

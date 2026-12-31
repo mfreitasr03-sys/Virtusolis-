@@ -8,6 +8,7 @@ import { useAccountNameField } from "../../src/components/localStore";
 import { createSubmitGuard } from "../../src/components/submitGuard";
 import { pipelineHrefFromRfq, translatorHrefFromRfq } from "../../src/domain/pipelineLink";
 import { ConflitoItem, type CampoConflito } from "../../src/components/ConflitoItem";
+import { ROTULO_STATUS_COTACAO, type StatusCotacao } from "../../src/domain/cotacoes";
 import { AvisoLista } from "../../src/components/AvisoLista";
 import { LIMITE_CARACTERES_IA, type SugestoesIa } from "../../src/domain/leituraIa";
 import {
@@ -63,6 +64,7 @@ export default function RfqPage() {
   const [apagadas, setApagadas] = useState<RfqBanco[]>([]);
   const [permissoes, setPermissoes] = useState<PermissoesItens | null>(null);
   const [euId, setEuId] = useState("");
+  const [papel, setPapel] = useState("");
   const [autoresVinculados, setAutoresVinculados] = useState<string[]>([]);
   const [salvando, setSalvando] = useState(false);
   // Geração do estado do formulário: reaplicar, editar outro item ou
@@ -144,6 +146,7 @@ export default function RfqPage() {
       setApagadas(corpo.apagados ?? []);
       setPermissoes(corpo.permissoes);
       setEuId(corpo.euId);
+      setPapel(corpo.papel ?? "");
       setAutoresVinculados(corpo.autoresVinculados ?? []);
       return true;
     } catch {
@@ -718,8 +721,18 @@ export default function RfqPage() {
             <strong>{rfq.title}</strong>
             <span className="muted">{rfq.accountName} · {rfq.processRef || "sem referência"} · prazo {rfq.deadline || "a confirmar"} · {rfq.products.join(", ") || "produto a validar"}</span>
             <span className="muted">{linhaAutoria(rfq)}</span>
+            {rfq.cotacaoStatus && (
+              <span className="muted">
+                Cotação: {ROTULO_STATUS_COTACAO[rfq.cotacaoStatus as StatusCotacao] ?? rfq.cotacaoStatus}
+              </span>
+            )}
             <div className="row-actions">
               <button type="button" className="btn" onClick={() => pedirEditar(rfq)}>Editar</button>
+              {["administrador", "diretora", "comercial"].includes(papel) && !rfq.exclusive && (
+                <Link className="btn" href={`/cotacoes?origemTipo=rfq&origemId=${rfq.id}`}>
+                  Pedir cotação
+                </Link>
+              )}
               <Link className="btn" href={pipelineHrefFromRfq({ accountName: rfq.accountName, title: rfq.title, exclusive: false })}>Levar ao Pipeline</Link>
               <Link
                 className="btn"

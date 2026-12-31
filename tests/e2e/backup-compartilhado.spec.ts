@@ -45,7 +45,7 @@ for (const width of WIDTHS) {
       const arquivo = JSON.parse(
         readFileSync((await download.path()) as string).toString(),
       );
-      expect(arquivo.versao).toBe(3);
+      expect(arquivo.versao).toBe(4);
       expect(
         arquivo.dados.workspace.some(
           (item: { texto: string }) => item.texto === texto,
@@ -84,6 +84,8 @@ for (const width of WIDTHS) {
       });
       await expect(page.getByText("Conferência da restauração")).toBeVisible();
       await expect(page.getByText(/Workspace: 1 no arquivo · 1 novos/)).toBeVisible();
+      await expect(page.getByText(/Cotações: 0 no arquivo/)).toBeVisible();
+      await expect(page.getByText(/Histórico de cotações: 0 no arquivo/)).toBeVisible();
       await expect(page.getByText(/Estimativa de linhas gravadas/)).toBeVisible();
       await page.getByRole("button", { name: "Confirmar restauração" }).click();
       await expect(page.getByText(/Restauração concluída/)).toBeVisible();

@@ -29,7 +29,7 @@ export async function cadastrarEquipe(request: APIRequestContext) {
 
 /** Apaga (soft) os itens ativos para cada teste começar com lista vazia. */
 export async function limparItens(request: APIRequestContext) {
-  for (const tipo of ["rfqs", "oportunidades"]) {
+  for (const tipo of ["cotacoes", "rfqs", "oportunidades"]) {
     const resposta = await request.get(`/api/${tipo}`, {
       headers: { "cf-access-jwt-assertion": tokens().admin },
     });

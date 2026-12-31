@@ -11,6 +11,7 @@ export interface PermissoesCasca {
   backup?: boolean;
   gestao90?: boolean;
   cacador?: "comandar" | "ver" | "nenhum";
+  cotacoes?: "comercial" | "compras" | "ambos" | "nenhum";
 }
 
 interface ItemMenu {
@@ -31,6 +32,7 @@ const ITENS: ItemMenu[] = [
   { href: "/tradutor", rotulo: "Technical Translator", icone: "文" },
   { href: "/pipeline", rotulo: "Pipeline Intelligence", rotuloCurto: "Pipeline", icone: "▥", principal: 4 },
   { href: "/conhecimento", rotulo: "Technical Knowledge", icone: "▧" },
+  { href: "/cotacoes", rotulo: "Cotações", icone: "⇄" },
   { href: "/workspace", rotulo: "Workspace", icone: "◩" },
 ];
 
@@ -78,9 +80,15 @@ function NavConteudo({
   const restrito = papelCodigo === "procurement";
   const canais = restrito ? CANAIS_PROCUREMENT : CHANNELS;
   const canalAtual = canal && (canais as readonly string[]).includes(canal) ? canal : canais[0];
-  const itens = restrito
-    ? ITENS.filter((item) => item.href === "/workspace" || item.href === "/conhecimento")
-    : ITENS;
+  const itens = (restrito
+    ? ITENS.filter(
+        (item) =>
+          item.href === "/cotacoes" ||
+          item.href === "/workspace" ||
+          item.href === "/conhecimento",
+      )
+    : ITENS
+  ).filter((item) => item.href !== "/cotacoes" || (permissoes?.cotacoes && permissoes.cotacoes !== "nenhum"));
   const [maisAberto, setMaisAberto] = useState(false);
   const [ultimoPathname, setUltimoPathname] = useState(pathname);
   if (pathname !== ultimoPathname) {

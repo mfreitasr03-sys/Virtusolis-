@@ -647,10 +647,59 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   pessoa, e só o administrador dono a lê ou grava. A diretora vê a
   nota e a evidência do critério Frictape no scorecard, não a tarefa
   nem o certificado pessoal.
-- Backup: arquivo versão 3 inclui o documento da Gestão 90 dias
+- Backup: o arquivo inclui o documento da Gestão 90 dias
   (restaurar só acrescenta se ainda não existir; existente diferente
-  é contado e não sobrescrito). Arquivo versão 2 continua restaurável.
+  é contado e não sobrescrito). Arquivos versão 2 e 3 continuam
+  restauráveis (a versão 2, sem Gestão 90 dias nem Cotações; a 3, sem
+  Cotações).
   A tarefa pessoal Frictape fica fora do backup, por ser individual.
+
+### Cotações
+
+- Tela `/cotacoes` e API `/api/cotacoes` (`migrations/0011_cotacoes.sql`,
+  tabelas `cotacoes` e `cotacoes_historico`). O pedido nasce do botão
+  Pedir cotação numa RFQ ou oportunidade do Pipeline — exclusiva
+  Frictape só pelo Pipeline — e copia no servidor só conta, título,
+  referência, produto(s) e prazo da RFQ; texto bruto, valor,
+  probabilidade, próxima ação, margem e contatos não são copiados nem
+  existem na tabela, então a API de Compras nunca os devolve.
+- Lados conferidos no servidor (`PERMISSOES.cotacoes`): comercial e
+  diretora pedem/editam os campos do Comercial com a cotação nova,
+  solicitada ou devolvida; procurement edita os campos de Compras com
+  ela solicitada ou em cotação; administrador faz os dois lados;
+  processos e estagiária recebem 403 sem dados. Transições em
+  `src/domain/cotacoes.ts`: nova → solicitada → em-cotacao → cotada
+  (custo, moeda, incoterm, lead time e validade obrigatórios),
+  solicitada/em-cotacao → devolvida e qualquer aberta → cancelada,
+  sempre com motivo. Campo fora da lista fechada é recusado.
+- Autoria, versão com conflito, chave de envio e apagar recuperável
+  seguem o padrão de RFQ/Pipeline. Histórico guarda criação, edições,
+  transições, apagar e restaurar com quem, quando e motivo. Lista
+  ordenada pela data de resposta (sem data por último), com vencida e
+  validade vencida destacadas na tela; RFQ/Pipeline mostram o status da
+  cotação ligada só para o lado Comercial.
+- **Backup versão 4**: cotações e histórico entram no arquivo
+  (`cotacoes` e `cotacoesHistorico`), com a marca incluindo as duas
+  tabelas e os autores citados nelas. Restaurar só acrescenta pelo id,
+  sem sobrescrever (existente diferente é contado e mantido); a cotação
+  restaurada ganha a chave reservada `backup-restaurado:cotacoes:<id>`
+  e a marca de quem restaurou. Histórico só entra se a cotação existe
+  no banco ou entra pelo mesmo arquivo; histórico órfão conta como
+  inválido e bloqueia a restauração inteira. A origem é referência
+  (tipo e id validados, sem exigir que exista neste banco, porque a
+  cotação copia os campos). Arquivo versão 2 ou 3 trazendo cotações é
+  recusado. Criar, editar, apagar e recuperar gravam cotação e
+  histórico no mesmo batch do D1 (transação: tudo ou nada; conflito de
+  versão ou envio repetido não gera histórico). Editar, apagar e
+  recuperar gravam um token único da tentativa (`mutacao_id`,
+  `migrations/0012_cotacoes_mutacao.sql`, fora do backup) e o histórico
+  só entra se a linha estiver com esse token: conflito do mesmo ator
+  no mesmo milissegundo não duplica o registro. Recuperar também exige
+  a versão lida no UPDATE; apagada de novo em outra versão responde
+  409 sem restaurar por cima. Fora desta etapa: PO
+  cliente/fábrica, importação, entrega, ERP, e-mail e anexos no
+  sistema (só link externo). Handoff manual da Gestão 90 e o canal
+  #cotacoes-rfq não mudam.
 
 ### Caçador de RFQs agente (portal simulado)
 
@@ -678,7 +727,7 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   com usuário presente. Busca agendada sem usuário exige decisão
   separada.
 - Backup avaliado: fila, candidatos e auditoria do Caçador ficam fora
-  do arquivo versão 3; candidato aprovado já entra como RFQ e
+  do arquivo de backup; candidato aprovado já entra como RFQ e
   pendente se recupera refazendo a busca; aprovar recusa referência
   que já existe como RFQ, para restore não gerar segunda RFQ do mesmo
   achado. Auditoria operacional vive

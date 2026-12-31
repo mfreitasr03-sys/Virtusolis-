@@ -36,7 +36,7 @@ describe("Gestão 90 dias", () => {
   }
   beforeEach(async () => {
     chave = gerarChave(); banco = new DatabaseSync(":memory:");
-    for (const arquivo of ["0001_pessoas.sql", "0002_rfqs_pipeline.sql", "0003_workspace.sql", "0004_backup.sql", "0005_radar.sql", "0006_vinculos_autor.sql", "0007_ia_uso.sql", "0008_ia_neurons.sql", "0009_gestao_90_dias.sql"])
+    for (const arquivo of ["0001_pessoas.sql", "0002_rfqs_pipeline.sql", "0003_workspace.sql", "0004_backup.sql", "0005_radar.sql", "0006_vinculos_autor.sql", "0007_ia_uso.sql", "0008_ia_neurons.sql", "0009_gestao_90_dias.sql", "0011_cotacoes.sql", "0012_cotacoes_mutacao.sql"])
       banco.exec(readFileSync(`migrations/${arquivo}`, "utf8"));
     const db = {
       prepare(sql: string) {
@@ -115,7 +115,7 @@ describe("Gestão 90 dias", () => {
     expect(JSON.stringify(diretoraDepois.corpo)).not.toContain("individual");
   });
 
-  it("backup v3 inclui Gestão 90 dias e exclui a tarefa pessoal; v2 continua legível", async () => {
+  it("backup v4 inclui Gestão 90 dias e exclui a tarefa pessoal; v2 continua legível", async () => {
     const inicial = await pedir("/api/gestao-90", "administrador");
     await pedir("/api/gestao-90", "administrador", "PUT", { gestao: inicial.corpo.gestao, versao: 0 });
     await pedir("/api/gestao-90/tarefa-pessoal", "administrador", "PUT", {
@@ -128,7 +128,7 @@ describe("Gestão 90 dias", () => {
     const resultado = await exportarBackupCompartilhado(pedirBackup as never);
     expect(resultado.ok).toBe(true);
     if (!resultado.ok) return;
-    expect(resultado.arquivo.versao).toBe(3);
+    expect(resultado.arquivo.versao).toBe(4);
     expect(resultado.arquivo.dados.gestao90).toHaveLength(1);
     expect(JSON.stringify(resultado.arquivo)).not.toContain("segredo-pessoal");
     const v2 = lerArquivoBackup(JSON.stringify({ sistema: "virtusolis-ai-hub", versao: 2, exportadoEm: "", dados: {} }));

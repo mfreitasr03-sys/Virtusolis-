@@ -3,7 +3,7 @@ import { cadastrarEquipe, entrarComo, tokens } from "./tokens";
 
 test.beforeEach(async ({ request }) => { await cadastrarEquipe(request); });
 
-test("procurement só vê Workspace e Knowledge, e URL direta cai no Workspace", async ({ page }) => {
+test("procurement só vê Cotações, Workspace e Knowledge, e URL direta cai no Workspace", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await entrarComo(page, tokens().procurement);
   await page.goto("/", { waitUntil: "networkidle" });
@@ -11,6 +11,7 @@ test("procurement só vê Workspace e Knowledge, e URL direta cai no Workspace",
   await expect(page.getByRole("heading", { name: "#cotacoes-rfq", exact: true })).toBeVisible();
 
   const menu = page.getByRole("navigation", { name: "Módulos" });
+  await expect(menu.getByRole("link", { name: "Cotações", exact: true })).toBeVisible();
   await expect(menu.getByRole("link", { name: "Workspace", exact: true })).toBeVisible();
   await expect(menu.getByRole("link", { name: "Technical Knowledge" })).toBeVisible();
   for (const nome of ["Dashboard", "BD Radar", "RFQ Intelligence", "Pipeline Intelligence", "Caçador de RFQs, agente", "Technical Translator"]) {
@@ -25,6 +26,10 @@ test("procurement só vê Workspace e Knowledge, e URL direta cai no Workspace",
     await page.goto(caminho, { waitUntil: "networkidle" });
     await expect(page).toHaveURL(/\/workspace/);
   }
+
+  await page.goto("/cotacoes", { waitUntil: "networkidle" });
+  await expect(page).toHaveURL(/\/cotacoes$/);
+  await expect(page.getByRole("heading", { name: "Cotações", exact: true })).toBeVisible();
 
   await page.goto("/conhecimento", { waitUntil: "networkidle" });
   await expect(page).toHaveURL(/\/conhecimento$/);

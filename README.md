@@ -183,11 +183,31 @@ diretora: scorecard ponderado com meta de 80%, plano 30/60/90,
 baseline, handoff Comercial-Compras e rotina semanal, sem substituir
 CRM, ERP ou sistema tributário. A tarefa pessoal Frictape só aparece
 na conta do administrador e não entra no backup; o documento da
-Gestão 90 dias entra no backup versão 3 (versão 2 continua legível).
+Gestão 90 dias entra no backup (versões 2 e 3 continuam legíveis).
+
+Cotações (`/cotacoes`): o pedido nasce no botão Pedir cotação de uma RFQ
+ou de uma oportunidade do Pipeline (exclusiva Frictape só pelo Pipeline)
+e copia só os campos necessários da origem — texto bruto da RFQ, margem,
+valor de venda, probabilidade e contatos não entram, e Compras nunca lê
+RFQ/Pipeline por aqui. Comercial, diretora e administrador pedem e
+editam os campos do Comercial (nova, solicitada ou devolvida);
+procurement e administrador editam os campos de Compras (solicitada ou
+em cotação); processos e estagiária não acessam. Status: nova →
+solicitada → em cotação → cotada (custo, moeda, incoterm, lead time e
+validade obrigatórios), com devolução e cancelamento sempre motivados.
+Cada mudança fica no histórico com quem, quando e motivo. A lista é
+ordenada pela data em que a resposta é necessária, com destaque para
+vencidas e alerta de validade vencida; RFQ e Pipeline mostram o status
+da cotação ligada. Anexos são só link externo: o sistema não guarda
+arquivos. Cotações e o histórico delas entram no backup versão 4
+(restaurar só acrescenta pelo id, sem sobrescrever; histórico órfão no
+arquivo bloqueia a restauração; versões 2 e 3 continuam legíveis, sem
+cotações). PO, importação, entrega, ERP e e-mail
+ficam fora desta etapa; o handoff manual em #cotacoes-rfq continua igual.
 
 Caçador agente (`/cacador`): administrador, diretora e comercial
 comandam e aprovam; procurement, processos e estagiária não acessam.
 Procurement é negado por padrão no servidor: só Cotações e os canais
 #cotacoes-rfq e #comex-importacao do Workspace. Senha nunca é salva. Fila, candidatos e auditoria ficam
-fora do backup versão 3 (aprovado já entra como RFQ). Serviço do agente
+fora do backup (aprovado já entra como RFQ). Serviço do agente
 e gates: [`agente/README.md`](agente/README.md).
