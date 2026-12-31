@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { createHmac } from "node:crypto";
+import { createCipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import worker from "../worker/index";
 
 function banco() {
   const db = new DatabaseSync(":memory:");
-  for (const m of ["0001_pessoas","0002_rfqs_pipeline","0003_workspace","0004_backup","0005_radar","0006_vinculos_autor","0011_cotacoes","0012_cotacoes_mutacao", "0013_auth_propria","0014_auth_tabelas","0015_tentativas_auth","0016_totp"])
+  for (const m of ["0001_pessoas","0002_rfqs_pipeline","0003_workspace","0004_backup","0005_radar","0006_vinculos_autor","0011_cotacoes","0012_cotacoes_mutacao", "0013_auth_propria", "0014_auth_tabelas", "0015_tentativas_auth", "0016_totp", "0017_totp_correcoes"])
     db.exec(readFileSync(`migrations/${m}.sql`, "utf8"));
   return { db, prepare(sql: string) { const c = db.prepare(sql); let v: unknown[] = [];
     const st = { bind(...n: unknown[]) { v = n; return st; },
@@ -18,35 +18,36 @@ function banco() {
 }
 const env = (b: ReturnType<typeof banco>) => ({ DB: b, PRIMEIRO_ADMIN_EMAIL: "admin@exemplo.test",
   PRIMEIRO_ADMIN_SEGREDO: "segredo-de-teste", EMAILS_CADASTRO_EXCECAO: "teste@exemplo.test",
-  TOTP_CHAVE_CIFRAGEM: "chave-de-teste-totp" });
+  TOTP_CHAVE_CIFRAGEM: "chave-de-teste-totp-com-mais-de-32-caracteres" });
 const cadastroAdmin = (e: unknown) => pedir(e, "/api/auth/cadastro",
   { nome: "Admin", email: "admin@exemplo.test", senha: "senha-longa-1", segredoPrimeiroAdmin: "segredo-de-teste" });
-async function pedir(e: unknown, caminho: string, corpo?: unknown, cookie?: string) {
+async function pedir(e: unknown, caminho: string, corpo?: unknown, cookie?: string,
+  cabecalhos: Record<string, string> = {}) {
   return worker.fetch(new Request(`https://sistema.test${caminho}`, {
     method: corpo ? "POST" : "GET",
-    headers: { origin: "https://sistema.test", "content-type": "application/json", ...(cookie ? { cookie } : {}) },
+    headers: { origin: "https://sistema.test", "content-type": "application/json", ...(cookie ? { cookie } : {}), ...cabecalhos },
     body: corpo ? JSON.stringify(corpo) : undefined,
   }), e as never);
 }
 
-function codigoTotp(manual: string): string {
+function codigoTotp(manual: string, passosAdiante = 0): string {
   const alfabeto = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   let bits = 0, valor = 0; const bytes: number[] = [];
   for (const letra of manual) { valor = (valor << 5) | alfabeto.indexOf(letra); bits += 5;
     if (bits >= 8) { bytes.push((valor >>> (bits - 8)) & 255); bits -= 8; } }
   const contador = Buffer.alloc(8);
-  contador.writeUInt32BE(Math.floor(Date.now() / 30000), 4);
+  contador.writeUInt32BE(Math.floor(Date.now() / 30000) + passosAdiante, 4);
   const mac = createHmac("sha1", Buffer.from(bytes)).update(contador).digest();
   const inicio = mac[mac.length - 1] & 15;
   const numero = ((mac[inicio] & 127) << 24) | (mac[inicio + 1] << 16) | (mac[inicio + 2] << 8) | mac[inicio + 3];
   return String(numero % 1000000).padStart(6, "0");
 }
-async function completarTotp(e: unknown, r: Response, manualConhecido?: string) {
+async function completarTotp(e: unknown, r: Response, manualConhecido?: string, passosAdiante = 0) {
   const dados = await r.clone().json() as { estado: string; desafio?: string; segredoManual?: string; otpauth?: string };
   expect(["totp", "totp-cadastro"]).toContain(dados.estado);
   expect(r.headers.get("set-cookie")).toBeNull();
   const manual = dados.segredoManual ?? manualConhecido!;
-  const final = await pedir(e, "/api/auth/totp", { desafio: dados.desafio, codigo: codigoTotp(manual) });
+  const final = await pedir(e, "/api/auth/totp", { desafio: dados.desafio, codigo: codigoTotp(manual, passosAdiante) });
   const corpo = await final.clone().json() as { codigosRecuperacao?: string[] };
   return { resposta: final, manual, codigos: corpo.codigosRecuperacao ?? [] };
 }
@@ -99,7 +100,7 @@ describe("autenticação própria", () => {
     const token = new URLSearchParams(link.caminho.split("?")[1]).get("redefinir")!;
     expect((await pedir(e, "/api/auth/redefinir-senha", { token, senha: "nova-senha-123" })).status).toBe(200);
     expect((await pedir(e, "/api/auth/redefinir-senha", { token, senha: "outra-senha-123" })).status).toBe(400);
-    const relogin = await completarTotp(e, await pedir(e, "/api/auth/login", { email: "admin@exemplo.test", senha: "nova-senha-123" }), admin.manual);
+    const relogin = await completarTotp(e, await pedir(e, "/api/auth/login", { email: "admin@exemplo.test", senha: "nova-senha-123" }), admin.manual, 1);
     expect(relogin.resposta.status).toBe(200);
   });
 });
@@ -160,7 +161,7 @@ describe("verificação em duas etapas", () => {
     expect(admin.codigos).toHaveLength(8);
     const guardado = (b.db.prepare("SELECT totp_segredo_cifrado, totp_ativado_em FROM pessoas WHERE email = 'admin@exemplo.test'")
       .get() as { totp_segredo_cifrado: string; totp_ativado_em: string });
-    expect(guardado.totp_segredo_cifrado).toMatch(/^v1\./);
+    expect(guardado.totp_segredo_cifrado).toMatch(/^v2\./);
     expect(guardado.totp_segredo_cifrado).not.toContain(admin.manual);
     expect(guardado.totp_ativado_em).toBeTruthy();
     const hashes = b.db.prepare("SELECT codigo_hash FROM codigos_recuperacao").all() as { codigo_hash: string }[];
@@ -178,7 +179,7 @@ describe("verificação em duas etapas", () => {
     const desafio2 = await pedir(e, "/api/auth/login", { email: "admin@exemplo.test", senha: "senha-longa-1" });
     const d2 = await desafio2.json() as { desafio: string };
     expect((await pedir(e, "/api/auth/totp", { desafio: d2.desafio, codigo: admin.codigos[0] })).status).toBe(401);
-    const comCodigo = await pedir(e, "/api/auth/totp", { desafio: d2.desafio, codigo: codigoTotp(admin.manual) });
+    const comCodigo = await pedir(e, "/api/auth/totp", { desafio: d2.desafio, codigo: codigoTotp(admin.manual, 1) });
     expect(comCodigo.status).toBe(200);
   });
   it("limita tentativas de código e administrador zera encerrando sessões", async () => {
@@ -215,5 +216,153 @@ describe("verificação em duas etapas", () => {
     // Quem não gerencia pessoas não zera.
     const reentrada = await completarTotp(e, novoInicio);
     expect((await pedir(e, `/api/pessoas/${compras.id}/zerar-totp`, {}, cookieDe(reentrada.resposta))).status).toBe(403);
+  });
+});
+
+describe("correções do TOTP", () => {
+  const loginAdmin = (e: unknown) =>
+    pedir(e, "/api/auth/login", { email: "admin@exemplo.test", senha: "senha-longa-1" });
+  const desafioDe = async (r: Response) => (await r.json() as { desafio: string }).desafio;
+
+  it("sessão de quem não tem TOTP ativado não acessa nada", async () => {
+    const b = banco(); const e = env(b);
+    const admin = await adminLogado(e);
+    const cookie = cookieDe(admin.resposta);
+    expect((await pedir(e, "/api/pessoas", undefined, cookie)).status).toBe(200);
+    b.db.prepare("UPDATE pessoas SET totp_ativado_em = NULL").run();
+    expect((await pedir(e, "/api/pessoas", undefined, cookie)).status).toBe(401);
+  });
+
+  it("código TOTP aceito não entra de novo (replay)", async () => {
+    const e = env(banco());
+    const admin = await adminLogado(e);
+    const codigo = codigoTotp(admin.manual, 1);
+    const d1 = await desafioDe(await loginAdmin(e));
+    expect((await pedir(e, "/api/auth/totp", { desafio: d1, codigo })).status).toBe(200);
+    const d2 = await desafioDe(await loginAdmin(e));
+    expect((await pedir(e, "/api/auth/totp", { desafio: d2, codigo })).status).toBe(401);
+  });
+
+  it("limite de palpites é por conta, mesmo trocando desafio e endereço", async () => {
+    const e = env(banco());
+    const admin = await adminLogado(e);
+    for (let i = 0; i < 5; i++) {
+      const d = await desafioDe(await loginAdmin(e));
+      const r = await pedir(e, "/api/auth/totp", { desafio: d, codigo: "000000" },
+        undefined, { "cf-connecting-ip": `203.0.113.${i}` });
+      expect(r.status).toBe(401);
+    }
+    const d = await desafioDe(await loginAdmin(e));
+    const r = await pedir(e, "/api/auth/totp",
+      { desafio: d, codigo: codigoTotp(admin.manual, 1) },
+      undefined, { "cf-connecting-ip": "203.0.113.99" });
+    expect(r.status).toBe(429);
+  });
+
+  it("palpites em paralelo não furam o limite nem criam duas sessões", async () => {
+    const b = banco(); const e = env(b);
+    const admin = await adminLogado(e);
+    const d = await desafioDe(await loginAdmin(e));
+    const palpites = await Promise.all(Array.from({ length: 10 }, () =>
+      pedir(e, "/api/auth/totp", { desafio: d, codigo: "000000" })));
+    expect(palpites.filter((r) => r.status === 401)).toHaveLength(5);
+    expect(palpites.filter((r) => r.status === 429)).toHaveLength(5);
+    // Desafio válido usado em paralelo: uma sessão só.
+    b.db.prepare("DELETE FROM tentativas_auth").run();
+    const d2 = await desafioDe(await loginAdmin(e));
+    const codigo = codigoTotp(admin.manual, 1);
+    const usos = await Promise.all([
+      pedir(e, "/api/auth/totp", { desafio: d2, codigo }),
+      pedir(e, "/api/auth/totp", { desafio: d2, codigo }),
+    ]);
+    expect(usos.map((r) => r.status).sort()).toEqual([200, 401]);
+    const sessoes = b.db.prepare("SELECT COUNT(*) AS n FROM sessoes").get() as { n: number };
+    expect(sessoes.n).toBe(2); // cadastro + um uso do desafio
+  });
+
+  it("código de recuperação em paralelo vale uma vez; formato antigo ainda entra", async () => {
+    const b = banco(); const e = env(b);
+    const admin = await adminLogado(e);
+    expect(admin.codigos[0]).toMatch(/^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$/);
+    const guardados = b.db.prepare("SELECT codigo_hash FROM codigos_recuperacao").all() as { codigo_hash: string }[];
+    expect(guardados.every((g) => g.codigo_hash.startsWith("v2."))).toBe(true);
+    const pessoa = b.db.prepare("SELECT id FROM pessoas").get() as { id: string };
+    const agora = new Date().toISOString();
+    const expira = new Date(Date.now() + 600_000).toISOString();
+    const hashDesafio = createHash("sha256").update("desafio-paralelo").digest("base64url");
+    b.db.prepare(`INSERT INTO desafios_totp (token_hash, pessoa_id, tipo, expira_em, criado_em)
+      VALUES (?, ?, 'login', ?, ?)`).run(hashDesafio, pessoa.id, expira, agora);
+    const d1 = await desafioDe(await loginAdmin(e));
+    const usos = await Promise.all([
+      pedir(e, "/api/auth/totp", { desafio: d1, codigo: admin.codigos[0] }),
+      pedir(e, "/api/auth/totp", { desafio: "desafio-paralelo", codigo: admin.codigos[0] }),
+    ]);
+    expect(usos.map((r) => r.status).sort()).toEqual([200, 401]);
+    // Código antigo de 8 letras, guardado como hash sem sal, segue válido uma vez.
+    const antigo = createHash("sha256").update("ABCD2345").digest("base64url");
+    b.db.prepare(`INSERT INTO codigos_recuperacao (codigo_hash, pessoa_id, criado_em)
+      VALUES (?, ?, ?)`).run(antigo, pessoa.id, agora);
+    const d2 = await desafioDe(await loginAdmin(e));
+    expect((await pedir(e, "/api/auth/totp", { desafio: d2, codigo: "ABCD-2345" })).status).toBe(200);
+    const d3 = await desafioDe(await loginAdmin(e));
+    expect((await pedir(e, "/api/auth/totp", { desafio: d3, codigo: "ABCD-2345" })).status).toBe(401);
+  });
+
+  it("zerar o TOTP invalida desafio já emitido e não é desfeito por ele", async () => {
+    const b = banco(); const e = env(b);
+    const admin = await adminLogado(e);
+    const cookieAdmin = cookieDe(admin.resposta);
+    const pessoa = b.db.prepare("SELECT id FROM pessoas").get() as { id: string };
+    const d = await desafioDe(await loginAdmin(e));
+    expect((await pedir(e, `/api/pessoas/${pessoa.id}/zerar-totp`, {}, cookieAdmin)).status).toBe(200);
+    const r = await pedir(e, "/api/auth/totp", { desafio: d, codigo: codigoTotp(admin.manual, 1) });
+    expect(r.status).toBe(401);
+    expect(r.headers.get("set-cookie")).toBeNull();
+    const linha = b.db.prepare("SELECT totp_ativado_em FROM pessoas").get() as { totp_ativado_em: string | null };
+    expect(linha.totp_ativado_em).toBeNull();
+  });
+
+  it("chave de cifragem ausente ou curta fecha o acesso; segredo adulterado não entra", async () => {
+    const b = banco(); const e = env(b);
+    const admin = await adminLogado(e);
+    for (const ambiente of [
+      { ...e, TOTP_CHAVE_CIFRAGEM: undefined },
+      { ...e, TOTP_CHAVE_CIFRAGEM: "curta" },
+    ]) {
+      const eu = await pedir(ambiente, "/api/eu");
+      expect((await eu.json() as { estado: string }).estado).toBe("configuracao-faltando");
+      expect((await loginAdmin(ambiente)).status).toBe(503);
+    }
+    const guardado = (b.db.prepare("SELECT totp_segredo_cifrado FROM pessoas").get() as
+      { totp_segredo_cifrado: string }).totp_segredo_cifrado;
+    const adulterado = guardado.slice(0, -2) + (guardado.endsWith("A") ? "B" : "A") + guardado.slice(-1);
+    b.db.prepare("UPDATE pessoas SET totp_segredo_cifrado = ?").run(adulterado);
+    const d = await desafioDe(await loginAdmin(e));
+    expect((await pedir(e, "/api/auth/totp",
+      { desafio: d, codigo: codigoTotp(admin.manual, 1) })).status).toBe(401);
+  });
+
+  it("segredo no formato antigo entra e é recifrado no formato novo", async () => {
+    const b = banco(); const e = env(b);
+    await adminLogado(e);
+    const segredo = randomBytes(20);
+    const chaveAntiga = createHash("sha256")
+      .update("chave-de-teste-totp-com-mais-de-32-caracteres").digest();
+    const iv = randomBytes(12);
+    const cifra = createCipheriv("aes-256-gcm", chaveAntiga, iv);
+    const cifrado = Buffer.concat([cifra.update(segredo), cifra.final(), cifra.getAuthTag()]);
+    b.db.prepare("UPDATE pessoas SET totp_segredo_cifrado = ?, totp_ultimo_passo = NULL")
+      .run(`v1.${iv.toString("base64url")}.${cifrado.toString("base64url")}`);
+    const alfabeto = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let bits = 0, valor = 0, manual = "";
+    for (const byte of segredo) {
+      valor = (valor << 8) | byte; bits += 8;
+      while (bits >= 5) { manual += alfabeto[(valor >>> (bits - 5)) & 31]; bits -= 5; }
+    }
+    const d = await desafioDe(await loginAdmin(e));
+    expect((await pedir(e, "/api/auth/totp", { desafio: d, codigo: codigoTotp(manual) })).status).toBe(200);
+    const depois = (b.db.prepare("SELECT totp_segredo_cifrado FROM pessoas").get() as
+      { totp_segredo_cifrado: string }).totp_segredo_cifrado;
+    expect(depois).toMatch(/^v2\./);
   });
 });

@@ -23,6 +23,8 @@ export function cookieSessaoTeste(banco: DatabaseSync, email: string, adminEmail
     }
   }
   if (!pessoa) return "";
+  banco.prepare("UPDATE pessoas SET totp_ativado_em = COALESCE(totp_ativado_em, ?) WHERE id = ?")
+    .run(agora, pessoa.id);
   const token = `sessao-teste-${email}`;
   const hash = createHash("sha256").update(token).digest("base64url");
   banco.prepare(
