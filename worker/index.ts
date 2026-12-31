@@ -434,29 +434,6 @@ const LIMITES_AUTH: Record<string, { maximo: number; janelaMs: number }> = {
   "/api/auth/esqueci-senha": { maximo: 5, janelaMs: 60 * 60 * 1000 },
   "/api/auth/totp": { maximo: 5, janelaMs: 15 * 60 * 1000 },
 };
-async function chaveTentativa(request: Request, caminho: string, email: string): Promise<string> {
-  const endereco = request.headers.get("cf-connecting-ip")
-    ?? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "sem-endereco";
-  return hashToken(`${caminho}|${endereco}|${email}`);
-}
-async function limiteEstourado(env: Env, chave: string, caminho: string): Promise<boolean> {
-  const limite = LIMITES_AUTH[caminho];
-  const linha = await env.DB.prepare("SELECT janela_inicio, contagem FROM tentativas_auth WHERE chave_hash = ?")
-    .bind(chave).first<{ janela_inicio: string; contagem: number }>();
-  return Boolean(linha && Date.now() - Date.parse(linha.janela_inicio) < limite.janelaMs
-    && linha.contagem >= limite.maximo);
-}
-async function registrarTentativa(env: Env, chave: string, caminho: string): Promise<void> {
-  const limite = LIMITES_AUTH[caminho];
-  const agora = new Date();
-  const corte = new Date(agora.getTime() - limite.janelaMs).toISOString();
-  await env.DB.prepare(
-    `INSERT INTO tentativas_auth (chave_hash, janela_inicio, contagem) VALUES (?, ?, 1)
-     ON CONFLICT(chave_hash) DO UPDATE SET
-       contagem = CASE WHEN janela_inicio <= ? THEN 1 ELSE contagem + 1 END,
-       janela_inicio = CASE WHEN janela_inicio <= ? THEN excluded.janela_inicio ELSE janela_inicio END`,
-  ).bind(chave, agora.toISOString(), corte, corte).run();
-}
 /**
  * Reivindica uma tentativa de forma atômica: incrementa e devolve se
  * ainda cabe no limite. Paralelos não passam juntos porque o incremento
@@ -466,6 +443,8 @@ async function tentativaPermitida(env: Env, chave: string, caminho: string): Pro
   const limite = LIMITES_AUTH[caminho];
   const agora = new Date();
   const corte = new Date(agora.getTime() - limite.janelaMs).toISOString();
+  await env.DB.prepare("DELETE FROM tentativas_auth WHERE janela_inicio <= ?")
+    .bind(new Date(agora.getTime() - 61 * 60 * 1000).toISOString()).run();
   const linha = await env.DB.prepare(
     `INSERT INTO tentativas_auth (chave_hash, janela_inicio, contagem) VALUES (?, ?, 1)
      ON CONFLICT(chave_hash) DO UPDATE SET
@@ -474,6 +453,41 @@ async function tentativaPermitida(env: Env, chave: string, caminho: string): Pro
      RETURNING contagem`,
   ).bind(chave, agora.toISOString(), corte, corte).first<{ contagem: number }>();
   return Boolean(linha && linha.contagem <= limite.maximo);
+}
+/** Chave de limite como HMAC com chave derivada: e-mail não se reverte por dicionário. */
+async function chaveHmac(env: Env, texto: string): Promise<string> {
+  if (!env.TOTP_CHAVE_CIFRAGEM || env.TOTP_CHAVE_CIFRAGEM.length < 32) return hashToken(texto);
+  const base = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(env.TOTP_CHAVE_CIFRAGEM), "HKDF", false, ["deriveKey"]);
+  const chave = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256",
+      salt: new TextEncoder().encode("virtusolis-totp-v2"),
+      info: new TextEncoder().encode("tentativas-auth") },
+    base, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", chave, new TextEncoder().encode(texto));
+  return b64(new Uint8Array(mac));
+}
+async function chaveTentativa(request: Request, env: Env, caminho: string, email: string): Promise<string> {
+  // Só o endereço que a Cloudflare carimba; x-forwarded-for é forjável.
+  const endereco = request.headers.get("cf-connecting-ip") ?? "sem-endereco";
+  return chaveHmac(env, `${caminho}|${endereco}|${email}`);
+}
+/**
+ * Reivindica a tentativa nos dois contadores atômicos: endereço+e-mail e
+ * só e-mail. Rodar de endereço não zera o teto da conta.
+ */
+async function limitesAuth(
+  request: Request, env: Env, caminho: string, email: string,
+): Promise<{ permitido: boolean; chaves: string[] }> {
+  const chaves = [
+    await chaveTentativa(request, env, caminho, email),
+    await chaveHmac(env, `${caminho}|email|${email}`),
+  ];
+  let permitido = true;
+  for (const chave of chaves) {
+    if (!await tentativaPermitida(env, chave, caminho)) permitido = false;
+  }
+  return { permitido, chaves };
 }
 function erroLimite(): Response {
   const r = erro("Muitas tentativas. Aguarde e tente de novo.", 429);
@@ -490,6 +504,8 @@ async function hashSenha(senha: string, sal?: Uint8Array): Promise<string> {
   const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations: 100000 }, chave, 256);
   return `pbkdf2$100000$${b64(salt)}$${b64(new Uint8Array(bits))}`;
 }
+// Hash fictício: login de e-mail inexistente paga o mesmo PBKDF2.
+const HASH_DUMMY = "pbkdf2$100000$1-5gG6SjC5UeNynnaUqjtQ$j_51YXBiXbowmPf6LjcCcafKDZ2J3kpBuWe4HQrPDVY";
 async function senhaConfere(senha: string, guardado: string | null | undefined): Promise<boolean> {
   if (!guardado) return false;
   const partes = guardado.split("$");
@@ -693,8 +709,8 @@ async function concluirTotp(request: Request, env: Env, corpo: Record<string, un
   // novo ou trocar de rede não zera os palpites. Desafio desconhecido
   // conta pelo endereço.
   const chave = linha
-    ? await hashToken(`totp-conta|${linha.id}`)
-    : await chaveTentativa(request, caminho, "desafio-desconhecido");
+    ? await chaveHmac(env, `totp-conta|${linha.id}`)
+    : await chaveTentativa(request, env, caminho, "desafio-desconhecido");
   if (!await tentativaPermitida(env, chave, caminho)) return erroLimite();
   if (!linha) {
     return json({ erro: "Código vencido. Entre de novo.", desafioExpirado: true }, 401);
@@ -6183,62 +6199,72 @@ async function atenderAuth(request: Request, env: Env, caminho: string): Promise
   if (caminho === "/api/auth/cadastro") {
     const nome = typeof corpo.nome === "string" ? corpo.nome.trim() : "";
     const email = typeof corpo.email === "string" ? corpo.email.trim().toLowerCase() : "";
-    const chave = await chaveTentativa(request, caminho, email);
-    if (await limiteEstourado(env, chave, caminho)) return erroLimite();
-    await registrarTentativa(env, chave, caminho);
+    if (!await limitesAuth(request, env, caminho, email).then((l) => l.permitido)) return erroLimite();
     if (!nome || nome.length > 120) return erro("Informe seu nome.", 400);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return erro("Informe um e-mail válido.", 400);
-    if (!emailPermitido(env, email)) return erro("Cadastro só para e-mail @virtusolis.", 403);
     if (!senhaValida(corpo.senha)) return erro("Senha com pelo menos 10 caracteres.", 400);
+    // Resposta uniforme: não revela se o e-mail existe, se é exceção, se
+    // é o do primeiro administrador ou qual papel teria. Só quem prova o
+    // segredo do primeiro administrador (forte, e sem admin ativo com
+    // senha) sai deste caminho, direto para o cadastro do TOTP.
+    const uniforme = () => json({ estado: "aguardando-aprovacao",
+      aviso: "Cadastro recebido. Se o e-mail for da casa e ainda não tiver cadastro, ele aguarda a aprovação do administrador." }, 201);
     const primeiroAdmin = email === (env.PRIMEIRO_ADMIN_EMAIL ?? "").trim().toLowerCase();
     const existente = await pessoaPorEmail(env, email);
-    if (existente && !(primeiroAdmin && !existente.senha_hash)) {
-      // Pessoa já existente nunca ganha senha pelo cadastro: a primeira
-      // senha (e qualquer redefinição) só pelo link de uso único do admin.
-      return erro("Já existe cadastro com esse e-mail. Entre ou peça o link de senha ao administrador.", 409);
-    }
-    if (primeiroAdmin) {
+    if (primeiroAdmin && (!existente || !existente.senha_hash)) {
       const adminAtivo = await env.DB.prepare(
         "SELECT 1 AS existe FROM pessoas WHERE papel = 'administrador' AND ativo = 1 AND senha_hash IS NOT NULL",
       ).bind().first<{ existe: number }>();
-      if (adminAtivo || !(await segredoConfere(corpo.segredoPrimeiroAdmin, env.PRIMEIRO_ADMIN_SEGREDO))) {
-        return erro("Cadastro do primeiro administrador exige o segredo de configuração.", 403);
+      const segredoForte = (env.PRIMEIRO_ADMIN_SEGREDO ?? "").length >= 32;
+      if (!adminAtivo && segredoForte &&
+          await segredoConfere(corpo.segredoPrimeiroAdmin, env.PRIMEIRO_ADMIN_SEGREDO)) {
+        const hash = await hashSenha(corpo.senha);
+        if (existente) {
+          const gravado = await env.DB.prepare(
+            "UPDATE pessoas SET nome = ?, papel = 'administrador', ativo = 1, aguardando_aprovacao = 0, senha_hash = ?, atualizado_em = ? WHERE id = ? AND senha_hash IS NULL",
+          ).bind(nome, hash, agora, existente.id).run();
+          if (gravado.meta.changes === 0) return uniforme();
+          return iniciarTotp(env, { ...existente, nome, papel: "administrador", ativo: 1, aguardando_aprovacao: 0 });
+        }
+        const id = crypto.randomUUID();
+        try {
+          await env.DB.prepare(
+            `INSERT INTO pessoas (id, email, nome, papel, ativo, aguardando_aprovacao, senha_hash, criado_em, atualizado_em, atualizado_por)
+             VALUES (?, ?, ?, 'administrador', 1, 0, ?, ?, ?, NULL)`,
+          ).bind(id, email, nome, hash, agora, agora).run();
+        } catch { return uniforme(); }
+        const pessoa = await pessoaPorEmail(env, email) as Pessoa;
+        return iniciarTotp(env, pessoa, 201);
       }
+      return uniforme();
     }
-    const hash = await hashSenha(corpo.senha);
-    if (existente) {
-      const gravado = await env.DB.prepare(
-        "UPDATE pessoas SET nome = ?, papel = 'administrador', ativo = 1, aguardando_aprovacao = 0, senha_hash = ?, atualizado_em = ? WHERE id = ? AND senha_hash IS NULL",
-      ).bind(nome, hash, agora, existente.id).run();
-      if (gravado.meta.changes === 0) return erro("Já existe cadastro com esse e-mail. Entre ou peça o link de senha ao administrador.", 409);
-      return iniciarTotp(env, { ...existente, nome, papel: "administrador", ativo: 1, aguardando_aprovacao: 0 });
+    if (!existente && emailPermitido(env, email)) {
+      // Pessoa já existente nunca ganha senha pelo cadastro: a primeira
+      // senha (e qualquer redefinição) só pelo link de uso único do admin.
+      const hash = await hashSenha(corpo.senha);
+      try {
+        await env.DB.prepare(
+          `INSERT INTO pessoas (id, email, nome, papel, ativo, aguardando_aprovacao, senha_hash, criado_em, atualizado_em, atualizado_por)
+           VALUES (?, ?, ?, 'estagiaria', 0, 1, ?, ?, ?, NULL)`,
+        ).bind(crypto.randomUUID(), email, nome, hash, agora, agora).run();
+      } catch { /* corrida de cadastro: resposta continua uniforme */ }
     }
-    const id = crypto.randomUUID();
-    try {
-      await env.DB.prepare(
-        `INSERT INTO pessoas (id, email, nome, papel, ativo, aguardando_aprovacao, senha_hash, criado_em, atualizado_em, atualizado_por)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-      ).bind(id, email, nome, primeiroAdmin ? "administrador" : "estagiaria",
-        primeiroAdmin ? 1 : 0, primeiroAdmin ? 0 : 1, hash, agora, agora).run();
-    } catch (problema) { return erroDoBanco(problema); }
-    if (primeiroAdmin) {
-      const pessoa = await pessoaPorEmail(env, email) as Pessoa;
-      return iniciarTotp(env, pessoa, 201);
-    }
-    return json({ estado: "aguardando-aprovacao", aviso: AVISOS["aguardando-aprovacao"] }, 201);
+    return uniforme();
   }
   if (caminho === "/api/auth/login") {
     const email = typeof corpo.email === "string" ? corpo.email.trim().toLowerCase() : "";
-    const chave = await chaveTentativa(request, caminho, email);
-    if (await limiteEstourado(env, chave, caminho)) return erroLimite();
+    const limites = await limitesAuth(request, env, caminho, email);
+    if (!limites.permitido) return erroLimite();
     const pessoa = email ? await pessoaPorEmail(env, email) : null;
-    const ok = senhaValida(corpo.senha) && pessoa && await senhaConfere(corpo.senha, pessoa.senha_hash);
-    if (!ok || !pessoa) {
-      await registrarTentativa(env, chave, caminho);
+    const confere = senhaValida(corpo.senha) &&
+      await senhaConfere(corpo.senha, pessoa?.senha_hash ?? HASH_DUMMY);
+    if (!confere || !pessoa || !pessoa.senha_hash) {
       return erro("E-mail ou senha incorretos.", 401);
     }
     if (pessoa.aguardando_aprovacao === 1) return erro(AVISOS["aguardando-aprovacao"], 403);
     if (pessoa.ativo !== 1) return erro(AVISOS.desativada, 403);
+    await env.DB.batch(limites.chaves.map((chave) =>
+      env.DB.prepare("DELETE FROM tentativas_auth WHERE chave_hash = ?").bind(chave)));
     return iniciarTotp(env, pessoa);
   }
   if (caminho === "/api/auth/totp") return concluirTotp(request, env, corpo);
@@ -6251,9 +6277,7 @@ async function atenderAuth(request: Request, env: Env, caminho: string): Promise
   }
   if (caminho === "/api/auth/esqueci-senha") {
     const email = typeof corpo.email === "string" ? corpo.email.trim().toLowerCase() : "";
-    const chave = await chaveTentativa(request, caminho, email);
-    if (await limiteEstourado(env, chave, caminho)) return erroLimite();
-    await registrarTentativa(env, chave, caminho);
+    if (!await limitesAuth(request, env, caminho, email).then((l) => l.permitido)) return erroLimite();
     if (email) {
       // Vale também para quem ainda não tem senha: o admin gera o link.
       await env.DB.prepare("UPDATE pessoas SET reset_solicitado_em = ? WHERE email = ? COLLATE NOCASE")
@@ -6264,15 +6288,19 @@ async function atenderAuth(request: Request, env: Env, caminho: string): Promise
   if (caminho === "/api/auth/redefinir-senha") {
     if (!senhaValida(corpo.senha)) return erro("Senha com pelo menos 10 caracteres.", 400);
     if (typeof corpo.token !== "string" || !corpo.token) return erro("Link inválido ou vencido.", 400);
-    const linha = await env.DB.prepare(
-      "SELECT pessoa_id FROM tokens_redefinicao WHERE token_hash = ? AND usado_em IS NULL AND expira_em > ?",
-    ).bind(await hashToken(corpo.token), agora).first<{ pessoa_id: string }>();
-    if (!linha) return erro("Link inválido ou vencido.", 400);
+    // Uso único atômico: só um pedido reivindica o link; usar um revoga
+    // os demais da mesma pessoa.
+    const reivindicado = await env.DB.prepare(
+      `UPDATE tokens_redefinicao SET usado_em = ?
+       WHERE token_hash = ? AND usado_em IS NULL AND expira_em > ? RETURNING pessoa_id`,
+    ).bind(agora, await hashToken(corpo.token), agora).first<{ pessoa_id: string }>();
+    if (!reivindicado) return erro("Link inválido ou vencido.", 400);
     const hash = await hashSenha(corpo.senha);
     await env.DB.batch([
-      env.DB.prepare("UPDATE pessoas SET senha_hash = ?, reset_solicitado_em = NULL, atualizado_em = ? WHERE id = ?").bind(hash, agora, linha.pessoa_id),
-      env.DB.prepare("UPDATE tokens_redefinicao SET usado_em = ? WHERE token_hash = ?").bind(agora, await hashToken(corpo.token)),
-      env.DB.prepare("DELETE FROM sessoes WHERE pessoa_id = ?").bind(linha.pessoa_id),
+      env.DB.prepare("UPDATE pessoas SET senha_hash = ?, reset_solicitado_em = NULL, atualizado_em = ? WHERE id = ?").bind(hash, agora, reivindicado.pessoa_id),
+      env.DB.prepare("UPDATE tokens_redefinicao SET usado_em = ? WHERE pessoa_id = ? AND usado_em IS NULL").bind(agora, reivindicado.pessoa_id),
+      env.DB.prepare("DELETE FROM sessoes WHERE pessoa_id = ?").bind(reivindicado.pessoa_id),
+      env.DB.prepare("DELETE FROM desafios_totp WHERE pessoa_id = ?").bind(reivindicado.pessoa_id),
     ]);
     return json({ aviso: "Senha redefinida. Entre com a nova senha." });
   }
@@ -6284,8 +6312,13 @@ async function gerarLinkRedefinicao(env: Env, pessoaId: string): Promise<Respons
   if (!pessoa) return erro("Pessoa não encontrada.", 404);
   const token = b64(crypto.getRandomValues(new Uint8Array(32)));
   const agora = new Date();
-  await env.DB.prepare("INSERT INTO tokens_redefinicao (token_hash, pessoa_id, expira_em, criado_em) VALUES (?, ?, ?, ?)")
-    .bind(await hashToken(token), pessoaId, new Date(agora.getTime() + 48 * 3600 * 1000).toISOString(), agora.toISOString()).run();
+  // Link novo revoga os anteriores ainda não usados da mesma pessoa.
+  await env.DB.batch([
+    env.DB.prepare("UPDATE tokens_redefinicao SET usado_em = ? WHERE pessoa_id = ? AND usado_em IS NULL")
+      .bind(agora.toISOString(), pessoaId),
+    env.DB.prepare("INSERT INTO tokens_redefinicao (token_hash, pessoa_id, expira_em, criado_em) VALUES (?, ?, ?, ?)")
+      .bind(await hashToken(token), pessoaId, new Date(agora.getTime() + 48 * 3600 * 1000).toISOString(), agora.toISOString()),
+  ]);
   return json({ caminho: `/entrar?redefinir=${token}` });
 }
 
@@ -6420,7 +6453,7 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
     if (corpoTotp instanceof Response) return corpoTotp;
     const alvo = await env.DB.prepare("SELECT id FROM pessoas WHERE id = ?").bind(idTotp).first<{ id: string }>();
     if (!alvo) return erro("Pessoa não encontrada.", 404);
-    const chaveLimite = await hashToken(`totp-conta|${idTotp}`);
+    const chaveLimite = await chaveHmac(env, `totp-conta|${idTotp}`);
     await env.DB.batch([
       env.DB.prepare("UPDATE pessoas SET totp_segredo_cifrado = NULL, totp_ativado_em = NULL, totp_ultimo_passo = NULL, atualizado_em = ? WHERE id = ?")
         .bind(new Date().toISOString(), idTotp),
