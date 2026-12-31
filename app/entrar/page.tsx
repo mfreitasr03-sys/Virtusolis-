@@ -6,6 +6,7 @@ export default function EntrarPage() {
   const [nome, setNome] = useState("");
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
+  const [segredo, setSegredo] = useState("");
   const [aviso, setAviso] = useState("");
   const token = typeof window !== "undefined"
     ? new URLSearchParams(window.location.search).get("redefinir") : null;
@@ -16,7 +17,7 @@ export default function EntrarPage() {
       : modo === "login" ? "/api/auth/login"
       : modo === "cadastro" ? "/api/auth/cadastro" : "/api/auth/esqueci-senha";
     const corpo = token ? { token, senha }
-      : modo === "cadastro" ? { nome, email, senha }
+      : modo === "cadastro" ? { nome, email, senha, ...(segredo ? { segredoPrimeiroAdmin: segredo } : {}) }
       : modo === "login" ? { email, senha } : { email };
     const r = await fetch(caminho, {
       method: "POST", headers: { "content-type": "application/json" },
@@ -44,6 +45,9 @@ export default function EntrarPage() {
       {modo !== "esqueci" && (
         <label>Senha<input value={senha} onChange={(e) => setSenha(e.target.value)} type="password"
           autoComplete={modo === "cadastro" || token ? "new-password" : "current-password"} /></label>
+      )}
+      {!token && modo === "cadastro" && (
+        <label>Segredo do primeiro administrador (só se for o seu caso)<input value={segredo} onChange={(e) => setSegredo(e.target.value)} type="password" autoComplete="off" /></label>
       )}
       {aviso && <p className="warn" role="status">{aviso}</p>}
       <button type="button" onClick={() => void enviar()}>
