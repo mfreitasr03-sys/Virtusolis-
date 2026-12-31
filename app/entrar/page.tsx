@@ -38,9 +38,13 @@ export default function EntrarPage() {
     });
     const dados = (await r.json().catch(() => ({}))) as {
       erro?: string; aviso?: string; estado?: string; desafio?: string;
-      otpauth?: string; segredoManual?: string; codigosRecuperacao?: string[];
+      otpauth?: string; segredoManual?: string; codigosRecuperacao?: string[]; desafioExpirado?: boolean;
     };
-    if (!r.ok) { setAviso(dados.erro ?? "Não foi possível concluir."); return; }
+    if (!r.ok) {
+      setAviso(dados.erro ?? "Não foi possível concluir.");
+      if (dados.desafioExpirado) { setModo("login"); setDesafio(""); setOtpauth(""); setCodigo(""); }
+      return;
+    }
     if (dados.estado === "totp" || dados.estado === "totp-cadastro") {
       setDesafio(dados.desafio ?? "");
       setOtpauth(dados.otpauth ?? "");

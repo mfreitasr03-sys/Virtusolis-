@@ -36,7 +36,7 @@ type Corpo = Record<string, never>;
 function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
   const banco = new DatabaseSync(":memory:");
   for (const migration of [
-    "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace", "0004_backup", "0005_radar", "0006_vinculos_autor", "0009_gestao_90_dias", "0011_cotacoes", "0012_cotacoes_mutacao", "0013_auth_propria",
+    "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace", "0004_backup", "0005_radar", "0006_vinculos_autor", "0009_gestao_90_dias", "0011_cotacoes", "0012_cotacoes_mutacao", "0013_auth_propria", "0014_auth_tabelas", "0015_tentativas_auth", "0016_totp", "0017_totp_correcoes",
   ]) {
     banco.exec(readFileSync(`migrations/${migration}.sql`, "utf8"));
   }
@@ -135,6 +135,7 @@ function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
     ACCESS_TEAM_DOMAIN: EQUIPE,
     ACCESS_AUD: AUD,
     PRIMEIRO_ADMIN_EMAIL: "admin@exemplo.test",
+      TOTP_CHAVE_CIFRAGEM: "chave-de-teste-totp-com-mais-de-32-caracteres",
     ACCESS_CERTS_URL: `http://127.0.0.1:3101/certs?caso=${randomUUID()}`,
   };
 

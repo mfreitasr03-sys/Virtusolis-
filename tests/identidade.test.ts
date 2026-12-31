@@ -55,7 +55,7 @@ function bancoLocal(comMigration = true) {
   if (comMigration) {
     for (const migration of [
       "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace",
-      "0004_backup", "0005_radar", "0006_vinculos_autor", "0011_cotacoes", "0012_cotacoes_mutacao", "0013_auth_propria",
+      "0004_backup", "0005_radar", "0006_vinculos_autor", "0011_cotacoes", "0012_cotacoes_mutacao", "0013_auth_propria", "0014_auth_tabelas", "0015_tentativas_auth", "0016_totp", "0017_totp_correcoes",
     ]) {
       banco.exec(readFileSync(`migrations/${migration}.sql`, "utf8"));
     }
@@ -108,6 +108,7 @@ describe("identidade, papéis e banco", () => {
       ACCESS_TEAM_DOMAIN: EQUIPE,
       ACCESS_AUD: AUD,
       PRIMEIRO_ADMIN_EMAIL: "admin@exemplo.test",
+      TOTP_CHAVE_CIFRAGEM: "chave-de-teste-totp-com-mais-de-32-caracteres",
       ACCESS_CERTS_URL: `${URL_CHAVES}?caso=${randomUUID()}`,
     };
   });
@@ -232,7 +233,7 @@ describe("identidade, papéis e banco", () => {
   });
 
   it("sem configuração do Access, token dele não entra e API nega", async () => {
-    const semConfig = { DB: banco };
+    const semConfig = { DB: banco, TOTP_CHAVE_CIFRAGEM: "chave-de-teste-totp-com-mais-de-32-caracteres" };
     const eu = await pedir("/api/eu", { access: true, token: tokenAdmin() }, semConfig);
     expect(eu.corpo).toMatchObject({ estado: "sem-identidade" });
     const pessoas = await pedir("/api/pessoas", { access: true, token: tokenAdmin() }, semConfig);

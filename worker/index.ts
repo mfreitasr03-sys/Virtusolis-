@@ -139,6 +139,7 @@ interface Pessoa {
   reset_solicitado_em?: string | null;
   totp_segredo_cifrado?: string | null;
   totp_ativado_em?: string | null;
+  totp_ultimo_passo?: number | null;
   id: string;
   email: string;
   nome: string;
@@ -184,6 +185,10 @@ function variavelInvalida(env: Env): string | null {
 function configFaltando(env: Env): string[] {
   const faltando: string[] = [];
   if (!env.DB) faltando.push("DB");
+  // Sem chave forte de cifragem do TOTP nada abre: fail-closed.
+  if (!env.TOTP_CHAVE_CIFRAGEM || env.TOTP_CHAVE_CIFRAGEM.length < 32) {
+    faltando.push("TOTP_CHAVE_CIFRAGEM");
+  }
   return faltando;
 }
 
@@ -452,6 +457,24 @@ async function registrarTentativa(env: Env, chave: string, caminho: string): Pro
        janela_inicio = CASE WHEN janela_inicio <= ? THEN excluded.janela_inicio ELSE janela_inicio END`,
   ).bind(chave, agora.toISOString(), corte, corte).run();
 }
+/**
+ * Reivindica uma tentativa de forma atômica: incrementa e devolve se
+ * ainda cabe no limite. Paralelos não passam juntos porque o incremento
+ * e a leitura da contagem são uma única gravação.
+ */
+async function tentativaPermitida(env: Env, chave: string, caminho: string): Promise<boolean> {
+  const limite = LIMITES_AUTH[caminho];
+  const agora = new Date();
+  const corte = new Date(agora.getTime() - limite.janelaMs).toISOString();
+  const linha = await env.DB.prepare(
+    `INSERT INTO tentativas_auth (chave_hash, janela_inicio, contagem) VALUES (?, ?, 1)
+     ON CONFLICT(chave_hash) DO UPDATE SET
+       contagem = CASE WHEN janela_inicio <= ? THEN 1 ELSE contagem + 1 END,
+       janela_inicio = CASE WHEN janela_inicio <= ? THEN excluded.janela_inicio ELSE janela_inicio END
+     RETURNING contagem`,
+  ).bind(chave, agora.toISOString(), corte, corte).first<{ contagem: number }>();
+  return Boolean(linha && linha.contagem <= limite.maximo);
+}
 function erroLimite(): Response {
   const r = erro("Muitas tentativas. Aguarde e tente de novo.", 429);
   r.headers.set("retry-after", "900");
@@ -516,27 +539,49 @@ function base32(bytes: Uint8Array): string {
   if (bits > 0) saida += B32[(valor << (5 - bits)) & 31];
   return saida;
 }
-async function chaveCifragem(env: Env): Promise<CryptoKey | null> {
+async function chaveCifragemLegada(env: Env): Promise<CryptoKey | null> {
   if (!env.TOTP_CHAVE_CIFRAGEM) return null;
   const resumo = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(env.TOTP_CHAVE_CIFRAGEM));
   return crypto.subtle.importKey("raw", resumo, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
-async function cifrarSegredo(env: Env, segredo: Uint8Array): Promise<string | null> {
-  const chave = await chaveCifragem(env);
+/** Chave derivada por HKDF, separada por pessoa; o id também vai como AAD. */
+async function chaveCifragem(env: Env, pessoaId: string): Promise<CryptoKey | null> {
+  if (!env.TOTP_CHAVE_CIFRAGEM || env.TOTP_CHAVE_CIFRAGEM.length < 32) return null;
+  const base = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(env.TOTP_CHAVE_CIFRAGEM), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256",
+      salt: new TextEncoder().encode("virtusolis-totp-v2"),
+      info: new TextEncoder().encode(`totp-segredo:${pessoaId}`) },
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function cifrarSegredo(env: Env, pessoaId: string, segredo: Uint8Array): Promise<string | null> {
+  const chave = await chaveCifragem(env, pessoaId);
   if (!chave) return null;
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const cifrado = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv as BufferSource }, chave, segredo as BufferSource);
-  return `v1.${b64(iv)}.${b64(new Uint8Array(cifrado))}`;
+  const cifrado = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as BufferSource,
+      additionalData: new TextEncoder().encode(pessoaId) as BufferSource },
+    chave, segredo as BufferSource);
+  return `v2.${b64(iv)}.${b64(new Uint8Array(cifrado))}`;
 }
-async function decifrarSegredo(env: Env, guardado: string | null | undefined): Promise<Uint8Array | null> {
-  const chave = await chaveCifragem(env);
-  if (!chave || !guardado) return null;
+async function decifrarSegredo(
+  env: Env, pessoaId: string, guardado: string | null | undefined,
+): Promise<Uint8Array | null> {
+  if (!guardado) return null;
   const partes = guardado.split(".");
-  if (partes.length !== 3 || partes[0] !== "v1") return null;
+  if (partes.length !== 3 || (partes[0] !== "v1" && partes[0] !== "v2")) return null;
+  // v1 é o formato anterior à correção: só leitura, para quem já cadastrou
+  // não ficar de fora; no login certo o segredo é recifrado como v2.
+  const chave = partes[0] === "v2"
+    ? await chaveCifragem(env, pessoaId) : await chaveCifragemLegada(env);
+  if (!chave) return null;
   try {
     const claro = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: decodificarBase64Url(partes[1]) as BufferSource }, chave,
-      decodificarBase64Url(partes[2]) as BufferSource);
+      { name: "AES-GCM", iv: decodificarBase64Url(partes[1]) as BufferSource,
+        ...(partes[0] === "v2"
+          ? { additionalData: new TextEncoder().encode(pessoaId) as BufferSource } : {}) },
+      chave, decodificarBase64Url(partes[2]) as BufferSource);
     return new Uint8Array(claro);
   } catch { return null; }
 }
@@ -549,16 +594,67 @@ async function codigoTotp(segredo: Uint8Array, passo: number): Promise<string> {
   const numero = ((mac[inicio] & 127) << 24) | (mac[inicio + 1] << 16) | (mac[inicio + 2] << 8) | mac[inicio + 3];
   return String(numero % 1000000).padStart(6, "0");
 }
-async function totpConfere(segredo: Uint8Array, codigo: string): Promise<boolean> {
-  if (!/^\d{6}$/.test(codigo)) return false;
+/** Devolve o passo aceito (para barrar replay) ou null se não confere. */
+async function totpPassoConfere(segredo: Uint8Array, codigo: string): Promise<number | null> {
+  if (!/^\d{6}$/.test(codigo)) return null;
   const passo = Math.floor(Date.now() / 30000);
   for (const delta of [-1, 0, 1]) {
-    if (await codigoTotp(segredo, passo + delta) === codigo) return true;
+    if (await codigoTotp(segredo, passo + delta) === codigo) return passo + delta;
   }
-  return false;
+  return null;
+}
+// Código de recuperação novo: 80 bits, guardado como HMAC com sal por
+// código e chave derivada da configuração. O formato antigo (8 letras,
+// hash sem sal) continua aceito na leitura até ser substituído.
+async function chaveRecuperacao(env: Env): Promise<CryptoKey | null> {
+  if (!env.TOTP_CHAVE_CIFRAGEM || env.TOTP_CHAVE_CIFRAGEM.length < 32) return null;
+  const base = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(env.TOTP_CHAVE_CIFRAGEM), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256",
+      salt: new TextEncoder().encode("virtusolis-totp-v2"),
+      info: new TextEncoder().encode("codigos-recuperacao") },
+    base, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+}
+async function hashRecuperacao(env: Env, sal: Uint8Array, codigo: string): Promise<string | null> {
+  const chave = await chaveRecuperacao(env);
+  if (!chave) return null;
+  const dados = new Uint8Array(sal.length + codigo.length);
+  dados.set(sal); dados.set(new TextEncoder().encode(codigo), sal.length);
+  const mac = await crypto.subtle.sign("HMAC", chave, dados as BufferSource);
+  return b64(new Uint8Array(mac));
+}
+async function gerarCodigoRecuperacao(env: Env): Promise<{ exibido: string; guardado: string } | null> {
+  const bruto = base32(crypto.getRandomValues(new Uint8Array(10)));
+  const sal = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await hashRecuperacao(env, sal, bruto);
+  if (!hash) return null;
+  return { exibido: bruto.replace(/(.{4})(?=.)/g, "$1-"),
+    guardado: `v2.${b64(sal)}.${hash}` };
+}
+/** Acha o código de recuperação não usado que confere, novo ou antigo. */
+async function recuperacaoQueConfere(
+  env: Env, pessoaId: string, codigo: string,
+): Promise<string | null> {
+  const normalizado = codigo.replace(/[^A-Z2-7]/g, "");
+  if (normalizado.length !== 16 && normalizado.length !== 8) return null;
+  const { results } = await env.DB.prepare(
+    "SELECT codigo_hash FROM codigos_recuperacao WHERE pessoa_id = ? AND usado_em IS NULL",
+  ).bind(pessoaId).all<{ codigo_hash: string }>();
+  for (const linha of results) {
+    if (linha.codigo_hash.startsWith("v2.")) {
+      if (normalizado.length !== 16) continue;
+      const [, sal, esperado] = linha.codigo_hash.split(".");
+      const calculado = await hashRecuperacao(env, decodificarBase64Url(sal), normalizado);
+      if (calculado && calculado === esperado) return linha.codigo_hash;
+    } else if (normalizado.length === 8 && linha.codigo_hash === await hashToken(normalizado)) {
+      return linha.codigo_hash;
+    }
+  }
+  return null;
 }
 async function iniciarTotp(env: Env, pessoa: Pessoa, status = 200): Promise<Response> {
-  if (!env.TOTP_CHAVE_CIFRAGEM) {
+  if (!env.TOTP_CHAVE_CIFRAGEM || env.TOTP_CHAVE_CIFRAGEM.length < 32) {
     return erro("Verificação em duas etapas não configurada no servidor. Acesso negado.", 503);
   }
   const desafio = b64(crypto.getRandomValues(new Uint8Array(32)));
@@ -572,13 +668,13 @@ async function iniciarTotp(env: Env, pessoa: Pessoa, status = 200): Promise<Resp
     return json({ estado: "totp", desafio, aviso: "Informe o código do aplicativo autenticador." }, status);
   }
   const segredo = crypto.getRandomValues(new Uint8Array(20));
-  const cifrado = await cifrarSegredo(env, segredo);
+  const cifrado = await cifrarSegredo(env, pessoa.id, segredo);
   if (!cifrado) return erro("Verificação em duas etapas não configurada no servidor. Acesso negado.", 503);
   await env.DB.prepare(
     "INSERT INTO desafios_totp (token_hash, pessoa_id, tipo, segredo_cifrado, expira_em, criado_em) VALUES (?, ?, 'cadastro', ?, ?, ?)",
   ).bind(await hashToken(desafio), pessoa.id, cifrado, expira, agora.toISOString()).run();
   const manual = base32(segredo);
-  const otpauth = `otpauth://totp/${encodeURIComponent(`Virtusolis AI Hub:${pessoa.email}`)}?secret=${manual}&issuer=${encodeURIComponent("Virtusolis AI Hub")}&digits=6&period=30`;
+  const otpauth = `otpauth://totp/${encodeURIComponent(`Virtusolis AI Hub:${pessoa.email}`)}?secret=${manual}&issuer=${encodeURIComponent("Virtusolis AI Hub")}&digits=6&period=30&algorithm=SHA1`;
   return json({ estado: "totp-cadastro", desafio, otpauth, segredoManual: manual,
     aviso: "Escaneie o QR code no aplicativo autenticador e informe o código." }, status);
 }
@@ -586,59 +682,97 @@ async function concluirTotp(request: Request, env: Env, corpo: Record<string, un
   const caminho = "/api/auth/totp";
   const desafio = typeof corpo.desafio === "string" ? corpo.desafio : "";
   const codigo = typeof corpo.codigo === "string" ? corpo.codigo.trim().toUpperCase() : "";
-  const chave = await chaveTentativa(request, caminho, await hashToken(desafio));
-  if (await limiteEstourado(env, chave, caminho)) return erroLimite();
   const agora = new Date().toISOString();
+  const hashDesafio = desafio ? await hashToken(desafio) : "";
   const linha = desafio ? await env.DB.prepare(
     `SELECT d.tipo, d.segredo_cifrado AS pendente, p.* FROM desafios_totp d
-     JOIN pessoas p ON p.id = d.pessoa_id WHERE d.token_hash = ? AND d.expira_em > ?`,
-  ).bind(await hashToken(desafio), agora).first<Pessoa & { tipo: string; pendente: string | null }>() : null;
-  if (!linha || linha.ativo !== 1 || linha.aguardando_aprovacao === 1) {
-    await registrarTentativa(env, chave, caminho);
+     JOIN pessoas p ON p.id = d.pessoa_id
+     WHERE d.token_hash = ? AND d.expira_em > ? AND d.usado_em IS NULL`,
+  ).bind(hashDesafio, agora).first<Pessoa & { tipo: string; pendente: string | null }>() : null;
+  // Teto por conta, independente de desafio e de endereço: gerar desafio
+  // novo ou trocar de rede não zera os palpites. Desafio desconhecido
+  // conta pelo endereço.
+  const chave = linha
+    ? await hashToken(`totp-conta|${linha.id}`)
+    : await chaveTentativa(request, caminho, "desafio-desconhecido");
+  if (!await tentativaPermitida(env, chave, caminho)) return erroLimite();
+  if (!linha) {
+    return json({ erro: "Código vencido. Entre de novo.", desafioExpirado: true }, 401);
+  }
+  if (linha.ativo !== 1 || linha.aguardando_aprovacao === 1) {
     return erro("Código inválido ou vencido. Entre de novo.", 401);
   }
   const cifrado = linha.tipo === "cadastro" ? linha.pendente : linha.totp_segredo_cifrado;
-  const segredo = await decifrarSegredo(env, cifrado);
-  let ok = Boolean(segredo && await totpConfere(segredo, codigo));
-  let recuperacaoUsada: string | null = null;
-  if (!ok && linha.tipo === "login") {
-    const normalizado = codigo.replace(/[^A-Z2-7]/g, "");
-    if (normalizado.length === 8) {
-      const hash = await hashToken(normalizado);
-      const achado = await env.DB.prepare(
-        "SELECT codigo_hash FROM codigos_recuperacao WHERE codigo_hash = ? AND pessoa_id = ? AND usado_em IS NULL",
-      ).bind(hash, linha.id).first<{ codigo_hash: string }>();
-      if (achado) { ok = true; recuperacaoUsada = hash; }
-    }
-  }
-  if (!ok) {
-    await registrarTentativa(env, chave, caminho);
+  const segredo = await decifrarSegredo(env, linha.id, cifrado);
+  const passo = segredo ? await totpPassoConfere(segredo, codigo) : null;
+  const recuperacao = passo === null && linha.tipo === "login"
+    ? await recuperacaoQueConfere(env, linha.id, codigo) : null;
+  if (passo === null && !recuperacao) {
     return erro("Código inválido ou vencido. Entre de novo.", 401);
   }
-  const comandos = [
-    env.DB.prepare("DELETE FROM desafios_totp WHERE token_hash = ?").bind(await hashToken(desafio)),
-  ];
+  // Uso único atômico: só um pedido reivindica o desafio. Se o admin
+  // zerar o TOTP no meio, o desafio some e as gravações seguintes,
+  // condicionadas a ele existir reivindicado, não acontecem.
+  const reivindicado = await env.DB.prepare(
+    "UPDATE desafios_totp SET usado_em = ? WHERE token_hash = ? AND usado_em IS NULL AND expira_em > ?",
+  ).bind(agora, hashDesafio, agora).run();
+  if (reivindicado.meta.changes === 0) {
+    return erro("Código inválido ou vencido. Entre de novo.", 401);
+  }
+  const desafioReivindicado =
+    "EXISTS (SELECT 1 FROM desafios_totp WHERE token_hash = ? AND usado_em IS NOT NULL)";
   let codigosRecuperacao: string[] | undefined;
   if (linha.tipo === "cadastro") {
     codigosRecuperacao = [];
-    comandos.push(env.DB.prepare(
-      "UPDATE pessoas SET totp_segredo_cifrado = ?, totp_ativado_em = ?, atualizado_em = ? WHERE id = ?",
-    ).bind(cifrado, agora, agora, linha.id));
-    comandos.push(env.DB.prepare("DELETE FROM codigos_recuperacao WHERE pessoa_id = ?").bind(linha.id));
+    const comandos = [
+      env.DB.prepare(
+        `UPDATE pessoas SET totp_segredo_cifrado = ?, totp_ativado_em = ?,
+           totp_ultimo_passo = ?, atualizado_em = ?
+         WHERE id = ? AND totp_ativado_em IS NULL AND ${desafioReivindicado}`,
+      ).bind(cifrado, agora, passo, agora, linha.id, hashDesafio),
+      env.DB.prepare(
+        `DELETE FROM codigos_recuperacao WHERE pessoa_id = ? AND ${desafioReivindicado}`,
+      ).bind(linha.id, hashDesafio),
+    ];
     for (let i = 0; i < 8; i++) {
-      const bruto = base32(crypto.getRandomValues(new Uint8Array(5)));
-      codigosRecuperacao.push(`${bruto.slice(0, 4)}-${bruto.slice(4)}`);
+      const gerado = await gerarCodigoRecuperacao(env);
+      if (!gerado) return erro("Verificação em duas etapas não configurada no servidor. Acesso negado.", 503);
+      codigosRecuperacao.push(gerado.exibido);
       comandos.push(env.DB.prepare(
-        "INSERT INTO codigos_recuperacao (codigo_hash, pessoa_id, usado_em, criado_em) VALUES (?, ?, NULL, ?)",
-      ).bind(await hashToken(bruto), linha.id, agora));
+        `INSERT INTO codigos_recuperacao (codigo_hash, pessoa_id, usado_em, criado_em)
+         SELECT ?, ?, NULL, ? WHERE ${desafioReivindicado}`,
+      ).bind(gerado.guardado, linha.id, agora, hashDesafio));
+    }
+    const resultados = await env.DB.batch(comandos);
+    if (resultados[0].meta.changes === 0) {
+      return erro("Código inválido ou vencido. Entre de novo.", 401);
+    }
+  } else if (passo !== null) {
+    // Replay: passo já aceito (ou anterior) nunca entra de novo.
+    const recifrado = cifrado?.startsWith("v1.") && segredo
+      ? await cifrarSegredo(env, linha.id, segredo) : null;
+    const aceito = await env.DB.prepare(
+      `UPDATE pessoas SET totp_ultimo_passo = ?,
+         totp_segredo_cifrado = COALESCE(?, totp_segredo_cifrado), atualizado_em = ?
+       WHERE id = ? AND totp_ativado_em IS NOT NULL AND ${desafioReivindicado}
+         AND (totp_ultimo_passo IS NULL OR totp_ultimo_passo < ?)`,
+    ).bind(passo, recifrado, agora, linha.id, hashDesafio, passo).run();
+    if (aceito.meta.changes === 0) {
+      return erro("Código inválido ou vencido. Entre de novo.", 401);
+    }
+  } else if (recuperacao) {
+    const usado = await env.DB.prepare(
+      `UPDATE codigos_recuperacao SET usado_em = ?
+       WHERE codigo_hash = ? AND pessoa_id = ? AND usado_em IS NULL AND ${desafioReivindicado}`,
+    ).bind(agora, recuperacao, linha.id, hashDesafio).run();
+    if (usado.meta.changes === 0) {
+      return erro("Código inválido ou vencido. Entre de novo.", 401);
     }
   }
-  if (recuperacaoUsada) {
-    comandos.push(env.DB.prepare(
-      "UPDATE codigos_recuperacao SET usado_em = ? WHERE codigo_hash = ? AND usado_em IS NULL",
-    ).bind(agora, recuperacaoUsada));
-  }
-  await env.DB.batch(comandos);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM desafios_totp WHERE token_hash = ?").bind(hashDesafio),
+    env.DB.prepare("DELETE FROM tentativas_auth WHERE chave_hash = ?").bind(chave),
+  ]);
   const token = await criarSessao(env, linha.id);
   const r = json({ estado: "ok", pessoa: pessoaPublica({ ...linha, totp_ativado_em: linha.totp_ativado_em ?? agora }),
     ...(codigosRecuperacao ? { codigosRecuperacao } : {}) });
@@ -651,7 +785,7 @@ async function pessoaDaSessao(request: Request, env: Env): Promise<Pessoa | null
   if (!token) return null;
   const linha = await env.DB.prepare(
     `SELECT p.* FROM sessoes s JOIN pessoas p ON p.id = s.pessoa_id
-     WHERE s.token_hash = ? AND s.expira_em > ?`,
+     WHERE s.token_hash = ? AND s.expira_em > ? AND p.totp_ativado_em IS NOT NULL`,
   ).bind(await hashToken(token), new Date().toISOString()).first<Pessoa>();
   return linha;
 }
@@ -6286,12 +6420,14 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
     if (corpoTotp instanceof Response) return corpoTotp;
     const alvo = await env.DB.prepare("SELECT id FROM pessoas WHERE id = ?").bind(idTotp).first<{ id: string }>();
     if (!alvo) return erro("Pessoa não encontrada.", 404);
+    const chaveLimite = await hashToken(`totp-conta|${idTotp}`);
     await env.DB.batch([
-      env.DB.prepare("UPDATE pessoas SET totp_segredo_cifrado = NULL, totp_ativado_em = NULL, atualizado_em = ? WHERE id = ?")
+      env.DB.prepare("UPDATE pessoas SET totp_segredo_cifrado = NULL, totp_ativado_em = NULL, totp_ultimo_passo = NULL, atualizado_em = ? WHERE id = ?")
         .bind(new Date().toISOString(), idTotp),
       env.DB.prepare("DELETE FROM sessoes WHERE pessoa_id = ?").bind(idTotp),
       env.DB.prepare("DELETE FROM desafios_totp WHERE pessoa_id = ?").bind(idTotp),
       env.DB.prepare("DELETE FROM codigos_recuperacao WHERE pessoa_id = ?").bind(idTotp),
+      env.DB.prepare("DELETE FROM tentativas_auth WHERE chave_hash = ?").bind(chaveLimite),
     ]);
     return json({ aviso: "Verificação em duas etapas zerada e sessões encerradas." });
   }
