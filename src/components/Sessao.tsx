@@ -74,7 +74,8 @@ export function Sessao({ children }: { children: ReactNode }) {
     );
   }
 
-  if (eu.estado === "sem-cadastro" || eu.estado === "desativada") {
+  if (pathname === "/entrar") return <>{children}</>;
+  if (eu.estado === "sem-cadastro" || eu.estado === "desativada" || eu.estado === "aguardando-aprovacao") {
     return (
       <main className="aviso-shell">
         <h1>Virtusolis AI Hub</h1>
@@ -96,10 +97,14 @@ export function Sessao({ children }: { children: ReactNode }) {
           </span>
           {eu.estado === "ok" && eu.pessoa ? (
             <span className="sessao-usuario">
-              Conectado: <strong>{eu.pessoa.nome}</strong> ({papel})
+              Conectado: <strong>{eu.pessoa.nome}</strong> ({papel}){" "}
+              <button type="button" onClick={() => {
+                void fetch("/api/auth/sair", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+                  .finally(() => { window.location.href = "/entrar"; });
+              }}>Sair</button>
             </span>
           ) : (
-            <span className="warn">{eu.aviso}</span>
+            <span className="warn">{eu.aviso} <a href="/entrar">Entrar ou criar cadastro</a></span>
           )}
         </header>
         {telaNegada ? (

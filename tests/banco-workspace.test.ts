@@ -33,6 +33,7 @@ function bancoLocal() {
   banco.exec(readFileSync("migrations/0006_vinculos_autor.sql", "utf8"));
   banco.exec(readFileSync("migrations/0011_cotacoes.sql", "utf8"));
   banco.exec(readFileSync("migrations/0012_cotacoes_mutacao.sql", "utf8"));
+  banco.exec(readFileSync("migrations/0013_auth_propria.sql", "utf8"));
   // Conta fictícia ativa para o card do Radar, que agora leva só o id e
   // é montado pelo servidor a partir do banco.
   banco.prepare(

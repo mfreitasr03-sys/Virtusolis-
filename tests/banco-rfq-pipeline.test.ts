@@ -29,6 +29,7 @@ function bancoLocal() {
   banco.exec(readFileSync("migrations/0006_vinculos_autor.sql", "utf8"));
   banco.exec(readFileSync("migrations/0011_cotacoes.sql", "utf8"));
   banco.exec(readFileSync("migrations/0012_cotacoes_mutacao.sql", "utf8"));
+  banco.exec(readFileSync("migrations/0013_auth_propria.sql", "utf8"));
   return {
     banco,
     prepare(sql: string) {

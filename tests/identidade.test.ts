@@ -54,7 +54,7 @@ function bancoLocal(comMigration = true) {
   if (comMigration) {
     for (const migration of [
       "0001_pessoas", "0002_rfqs_pipeline", "0003_workspace",
-      "0004_backup", "0005_radar", "0006_vinculos_autor", "0011_cotacoes", "0012_cotacoes_mutacao",
+      "0004_backup", "0005_radar", "0006_vinculos_autor", "0011_cotacoes", "0012_cotacoes_mutacao", "0013_auth_propria",
     ]) {
       banco.exec(readFileSync(`migrations/${migration}.sql`, "utf8"));
     }
@@ -228,12 +228,12 @@ describe("identidade, papéis e banco", () => {
     expect(eu.corpo).toMatchObject({ estado: "sem-identidade" });
   });
 
-  it("configuração faltando nega a API com aviso claro", async () => {
+  it("sem configuração do Access, token dele não entra e API nega", async () => {
     const semConfig = { DB: banco };
     const eu = await pedir("/api/eu", { token: tokenAdmin() }, semConfig);
-    expect(eu.corpo).toMatchObject({ estado: "configuracao-faltando" });
+    expect(eu.corpo).toMatchObject({ estado: "sem-identidade" });
     const pessoas = await pedir("/api/pessoas", { token: tokenAdmin() }, semConfig);
-    expect(pessoas.status).toBe(503);
+    expect(pessoas.status).toBe(401);
   });
 
   it("chaves públicas ilegíveis negam o acesso", async () => {
