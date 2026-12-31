@@ -104,7 +104,7 @@ export function Sessao({ children }: { children: ReactNode }) {
               }}>Sair</button>
             </span>
           ) : (
-            <span className="warn">{eu.aviso} <a href="/entrar">Entrar ou criar cadastro</a></span>
+            <span className="warn">{eu.aviso} <a href="/entrar">Entrar ou criar conta</a></span>
           )}
         </header>
         {telaNegada ? (
