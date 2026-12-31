@@ -9,6 +9,8 @@ interface Pessoa {
   nome: string;
   papel: string;
   ativo: boolean;
+  aguardandoAprovacao?: boolean;
+  resetSolicitado?: boolean;
 }
 
 interface AutorBackup {
@@ -253,7 +255,8 @@ export default function PessoasPage() {
                 return (
                   <article className="card stack" key={pessoa.id}>
                     <strong>
-                      {pessoa.nome} {pessoa.ativo ? "" : "(desativada)"}
+                      {pessoa.nome} {pessoa.aguardandoAprovacao ? "(aguardando aprovação)" : pessoa.ativo ? "" : "(desativada)"}
+                      {pessoa.resetSolicitado ? " — pediu redefinição de senha" : ""}
                     </strong>
                     <label>
                       Nome de {pessoa.email}
@@ -290,10 +293,15 @@ export default function PessoasPage() {
                       <button
                         className="btn"
                         type="button"
-                        onClick={() => void alterar(pessoa, { ativo: !pessoa.ativo })}
+                        onClick={() => void alterar(pessoa, pessoa.ativo ? { ativo: false } : { ativo: true, papel: edicao.papel })}
                       >
-                        {pessoa.ativo ? `Desativar ${pessoa.nome}` : `Reativar ${pessoa.nome}`}
+                        {pessoa.ativo ? `Desativar ${pessoa.nome}` : pessoa.aguardandoAprovacao ? `Aprovar ${pessoa.nome}` : `Reativar ${pessoa.nome}`}
                       </button>
+                      <button className="btn" type="button" onClick={() => {
+                        void pedir(`/api/pessoas/${pessoa.id}/redefinir-senha`, "POST", {})
+                          .then((d) => setAviso(`Link de redefinição (48h, uso único): ${window.location.origin}${(d as { caminho: string }).caminho}`))
+                          .catch((e: unknown) => setAviso(e instanceof Error ? e.message : "Falhou."));
+                      }}>Gerar link de senha</button>
                     </div>
                   </article>
                 );

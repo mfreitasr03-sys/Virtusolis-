@@ -131,6 +131,9 @@ function canalPermitido(ator: Pessoa, canal: string): boolean {
 }
 
 interface Pessoa {
+  senha_hash?: string | null;
+  aguardando_aprovacao?: number;
+  reset_solicitado_em?: string | null;
   id: string;
   email: string;
   nome: string;
@@ -175,9 +178,6 @@ function variavelInvalida(env: Env): string | null {
 
 function configFaltando(env: Env): string[] {
   const faltando: string[] = [];
-  if (!env.ACCESS_TEAM_DOMAIN) faltando.push("ACCESS_TEAM_DOMAIN");
-  if (!env.ACCESS_AUD) faltando.push("ACCESS_AUD");
-  if (!env.PRIMEIRO_ADMIN_EMAIL) faltando.push("PRIMEIRO_ADMIN_EMAIL");
   if (!env.DB) faltando.push("DB");
   return faltando;
 }
@@ -398,17 +398,91 @@ async function garantirPrimeiroAdmin(env: Env, email: string): Promise<void> {
     .run();
 }
 
+
+// --- Autenticação própria --------------------------------------------------
+// Cadastro aberto só para e-mail da casa; as duas exceções são temporárias
+// para teste e devem sair quando a equipe estiver com e-mail @virtusolis.
+const EXCECOES_CADASTRO = ["m.freitasr03@gmail.com", "mmofr031088@gmail.com"];
+const COOKIE_SESSAO = "virtusolis_sessao";
+const SESSAO_MS = 7 * 24 * 60 * 60 * 1000;
+
+function emailPermitido(email: string): boolean {
+  return EXCECOES_CADASTRO.includes(email) || /^[^@\s]+@virtusolis(\.[a-z]{2,})+$/.test(email);
+}
+function b64(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function hashSenha(senha: string, sal?: Uint8Array): Promise<string> {
+  const salt = sal ?? crypto.getRandomValues(new Uint8Array(16));
+  const chave = await crypto.subtle.importKey("raw", new TextEncoder().encode(senha), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations: 210000 }, chave, 256);
+  return `pbkdf2$210000$${b64(salt)}$${b64(new Uint8Array(bits))}`;
+}
+async function senhaConfere(senha: string, guardado: string | null | undefined): Promise<boolean> {
+  if (!guardado) return false;
+  const partes = guardado.split("$");
+  if (partes.length !== 4) return false;
+  try {
+    const calculado = await hashSenha(senha, decodificarBase64Url(partes[2]));
+    if (calculado.length !== guardado.length) return false;
+    let dif = 0;
+    for (let i = 0; i < calculado.length; i++) dif |= calculado.charCodeAt(i) ^ guardado.charCodeAt(i);
+    return dif === 0;
+  } catch { return false; }
+}
+async function hashToken(token: string): Promise<string> {
+  const resumo = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return b64(new Uint8Array(resumo));
+}
+function cookieSessao(token: string, maxAge: number): string {
+  return `${COOKIE_SESSAO}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+async function criarSessao(env: Env, pessoaId: string): Promise<string> {
+  const token = b64(crypto.getRandomValues(new Uint8Array(32)));
+  const agora = new Date();
+  await env.DB.prepare("INSERT INTO sessoes (token_hash, pessoa_id, expira_em, criado_em) VALUES (?, ?, ?, ?)")
+    .bind(await hashToken(token), pessoaId, new Date(agora.getTime() + SESSAO_MS).toISOString(), agora.toISOString()).run();
+  return token;
+}
+function tokenDoCookie(request: Request): string | null {
+  const bruto = request.headers.get("cookie") ?? "";
+  for (const parte of bruto.split(";")) {
+    const [nome, ...resto] = parte.trim().split("=");
+    if (nome === COOKIE_SESSAO) return resto.join("=") || null;
+  }
+  return null;
+}
+async function pessoaDaSessao(request: Request, env: Env): Promise<Pessoa | null> {
+  const token = tokenDoCookie(request);
+  if (!token) return null;
+  const linha = await env.DB.prepare(
+    `SELECT p.* FROM sessoes s JOIN pessoas p ON p.id = s.pessoa_id
+     WHERE s.token_hash = ? AND s.expira_em > ?`,
+  ).bind(await hashToken(token), new Date().toISOString()).first<Pessoa>();
+  return linha;
+}
+function senhaValida(senha: unknown): senha is string {
+  return typeof senha === "string" && senha.length >= 10 && senha.length <= 200;
+}
+
 type Acesso =
   | { estado: "ok"; pessoa: Pessoa }
   | { estado: "sem-identidade"; diagnostico: Awaited<ReturnType<typeof diagnosticoIdentidade>> }
   | { estado: "sem-cadastro"; email: string }
-  | { estado: "desativada"; email: string };
+  | { estado: "desativada"; email: string }
+  | { estado: "aguardando-aprovacao"; email: string };
 
 async function acesso(
   request: Request,
   env: Env,
   ctx?: ContextoWorker,
 ): Promise<Acesso> {
+  const daSessao = await pessoaDaSessao(request, env).catch(() => null);
+  if (daSessao) {
+    if (daSessao.aguardando_aprovacao === 1) return { estado: "aguardando-aprovacao", email: daSessao.email };
+    if (daSessao.ativo !== 1) return { estado: "desativada", email: daSessao.email };
+    return { estado: "ok", pessoa: daSessao };
+  }
   const resultadoToken = await emailDoToken(request, env);
   if (!("email" in resultadoToken)) {
     return {
@@ -420,6 +494,7 @@ async function acesso(
   await garantirPrimeiroAdmin(env, email);
   const pessoa = await pessoaPorEmail(env, email);
   if (!pessoa) return { estado: "sem-cadastro", email };
+  if (pessoa.aguardando_aprovacao === 1) return { estado: "aguardando-aprovacao", email };
   if (pessoa.ativo !== 1) return { estado: "desativada", email };
   return { estado: "ok", pessoa };
 }
@@ -431,6 +506,8 @@ function pessoaPublica(pessoa: Pessoa) {
     nome: pessoa.nome,
     papel: pessoa.papel,
     ativo: pessoa.ativo === 1,
+    aguardandoAprovacao: pessoa.aguardando_aprovacao === 1,
+    resetSolicitado: Boolean(pessoa.reset_solicitado_em),
     permissoes: PERMISSOES[pessoa.papel],
   };
 }
@@ -460,6 +537,7 @@ const AVISOS: Record<string, string> = {
   "sem-identidade": "Identidade não confirmada pelo login. Entre pelo endereço do sistema.",
   "sem-cadastro": "Seu login ainda não está cadastrado no sistema. Peça o cadastro ao administrador.",
   desativada: "Seu acesso foi desativado. Fale com o administrador.",
+  "aguardando-aprovacao": "Cadastro recebido. Aguarde a aprovação do administrador.",
 };
 
 // --- Alterações ------------------------------------------------------------
@@ -571,20 +649,23 @@ async function alterarPessoa(
     // mesmo com dois pedidos ao mesmo tempo.
     resultado = await env.DB.prepare(
       `UPDATE pessoas
-       SET nome = ?, email = ?, papel = ?, ativo = ?, atualizado_em = ?, atualizado_por = ?
+       SET nome = ?, email = ?, papel = ?, ativo = ?, aguardando_aprovacao = CASE WHEN ? = 1 THEN 0 ELSE aguardando_aprovacao END, atualizado_em = ?, atualizado_por = ?
        WHERE id = ?
          AND (
            NOT (papel = 'administrador' AND ativo = 1 AND (? <> 'administrador' OR ? = 0))
            OR (SELECT COUNT(*) FROM pessoas WHERE papel = 'administrador' AND ativo = 1) > 1
          )`,
     )
-      .bind(nome, email, papel, ativo, agora, ator.id, id, papel, ativo)
+      .bind(nome, email, papel, ativo, ativo, agora, ator.id, id, papel, ativo)
       .run();
   } catch (problema) {
     return erroDoBanco(problema);
   }
   if (resultado.meta.changes === 0) {
     return erro("Não é possível ficar sem administrador ativo.", 409);
+  }
+  if (ativo === 0) {
+    await env.DB.prepare("DELETE FROM sessoes WHERE pessoa_id = ?").bind(id).run().catch(() => undefined);
   }
   const pessoa = await env.DB.prepare("SELECT * FROM pessoas WHERE id = ?")
     .bind(id)
@@ -5760,6 +5841,108 @@ async function atenderCacador(
   return erro("Rota de API não encontrada.", 404);
 }
 
+
+async function atenderAuth(request: Request, env: Env, caminho: string): Promise<Response> {
+  if (request.method !== "POST") return erro("Método não permitido.", 405);
+  const corpo = await lerCorpo(request);
+  if (corpo instanceof Response) return corpo;
+  const agora = new Date().toISOString();
+  if (caminho === "/api/auth/cadastro") {
+    const nome = typeof corpo.nome === "string" ? corpo.nome.trim() : "";
+    const email = typeof corpo.email === "string" ? corpo.email.trim().toLowerCase() : "";
+    if (!nome || nome.length > 120) return erro("Informe seu nome.", 400);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return erro("Informe um e-mail válido.", 400);
+    if (!emailPermitido(email)) return erro("Cadastro só para e-mail @virtusolis.", 403);
+    if (!senhaValida(corpo.senha)) return erro("Senha com pelo menos 10 caracteres.", 400);
+    const hash = await hashSenha(corpo.senha);
+    const existente = await pessoaPorEmail(env, email);
+    if (existente?.senha_hash) return erro("Já existe cadastro com esse e-mail. Entre ou peça redefinição.", 409);
+    if (existente) {
+      // Pessoa pré-cadastrada pelo administrador define a própria senha e
+      // mantém papel/aprovação que ele já deu.
+      await env.DB.prepare("UPDATE pessoas SET nome = ?, senha_hash = ?, atualizado_em = ? WHERE id = ? AND senha_hash IS NULL")
+        .bind(nome, hash, agora, existente.id).run();
+      if (existente.ativo === 1 && existente.aguardando_aprovacao !== 1) {
+        const token = await criarSessao(env, existente.id);
+        const r = json({ estado: "ok", pessoa: pessoaPublica({ ...existente, nome }) });
+        r.headers.set("set-cookie", cookieSessao(token, SESSAO_MS / 1000));
+        return r;
+      }
+      return json({ estado: "aguardando-aprovacao", aviso: AVISOS["aguardando-aprovacao"] }, 201);
+    }
+    const primeiroAdmin = email === (env.PRIMEIRO_ADMIN_EMAIL ?? "").trim().toLowerCase();
+    const id = crypto.randomUUID();
+    try {
+      await env.DB.prepare(
+        `INSERT INTO pessoas (id, email, nome, papel, ativo, aguardando_aprovacao, senha_hash, criado_em, atualizado_em, atualizado_por)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      ).bind(id, email, nome, primeiroAdmin ? "administrador" : "estagiaria",
+        primeiroAdmin ? 1 : 0, primeiroAdmin ? 0 : 1, hash, agora, agora).run();
+    } catch (problema) { return erroDoBanco(problema); }
+    if (primeiroAdmin) {
+      const pessoa = await pessoaPorEmail(env, email) as Pessoa;
+      const token = await criarSessao(env, id);
+      const r = json({ estado: "ok", pessoa: pessoaPublica(pessoa) }, 201);
+      r.headers.set("set-cookie", cookieSessao(token, SESSAO_MS / 1000));
+      return r;
+    }
+    return json({ estado: "aguardando-aprovacao", aviso: AVISOS["aguardando-aprovacao"] }, 201);
+  }
+  if (caminho === "/api/auth/login") {
+    const email = typeof corpo.email === "string" ? corpo.email.trim().toLowerCase() : "";
+    const pessoa = email ? await pessoaPorEmail(env, email) : null;
+    const ok = senhaValida(corpo.senha) && pessoa && await senhaConfere(corpo.senha, pessoa.senha_hash);
+    if (!ok || !pessoa) return erro("E-mail ou senha incorretos.", 401);
+    if (pessoa.aguardando_aprovacao === 1) return erro(AVISOS["aguardando-aprovacao"], 403);
+    if (pessoa.ativo !== 1) return erro(AVISOS.desativada, 403);
+    const token = await criarSessao(env, pessoa.id);
+    const r = json({ estado: "ok", pessoa: pessoaPublica(pessoa) });
+    r.headers.set("set-cookie", cookieSessao(token, SESSAO_MS / 1000));
+    return r;
+  }
+  if (caminho === "/api/auth/sair") {
+    const token = tokenDoCookie(request);
+    if (token) await env.DB.prepare("DELETE FROM sessoes WHERE token_hash = ?").bind(await hashToken(token)).run();
+    const r = json({ estado: "saiu" });
+    r.headers.set("set-cookie", cookieSessao("", 0));
+    return r;
+  }
+  if (caminho === "/api/auth/esqueci-senha") {
+    const email = typeof corpo.email === "string" ? corpo.email.trim().toLowerCase() : "";
+    if (email) {
+      await env.DB.prepare("UPDATE pessoas SET reset_solicitado_em = ? WHERE email = ? COLLATE NOCASE AND senha_hash IS NOT NULL")
+        .bind(agora, email).run();
+    }
+    return json({ aviso: "Pedido registrado. O administrador gera o link de redefinição e passa para você." });
+  }
+  if (caminho === "/api/auth/redefinir-senha") {
+    if (!senhaValida(corpo.senha)) return erro("Senha com pelo menos 10 caracteres.", 400);
+    if (typeof corpo.token !== "string" || !corpo.token) return erro("Link inválido ou vencido.", 400);
+    const linha = await env.DB.prepare(
+      "SELECT pessoa_id FROM tokens_redefinicao WHERE token_hash = ? AND usado_em IS NULL AND expira_em > ?",
+    ).bind(await hashToken(corpo.token), agora).first<{ pessoa_id: string }>();
+    if (!linha) return erro("Link inválido ou vencido.", 400);
+    const hash = await hashSenha(corpo.senha);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE pessoas SET senha_hash = ?, reset_solicitado_em = NULL, atualizado_em = ? WHERE id = ?").bind(hash, agora, linha.pessoa_id),
+      env.DB.prepare("UPDATE tokens_redefinicao SET usado_em = ? WHERE token_hash = ?").bind(agora, await hashToken(corpo.token)),
+      env.DB.prepare("DELETE FROM sessoes WHERE pessoa_id = ?").bind(linha.pessoa_id),
+    ]);
+    return json({ aviso: "Senha redefinida. Entre com a nova senha." });
+  }
+  return erro("Rota de API não encontrada.", 404);
+}
+
+async function gerarLinkRedefinicao(env: Env, pessoaId: string): Promise<Response> {
+  const pessoa = await env.DB.prepare("SELECT * FROM pessoas WHERE id = ?").bind(pessoaId).first<Pessoa>();
+  if (!pessoa) return erro("Pessoa não encontrada.", 404);
+  const token = b64(crypto.getRandomValues(new Uint8Array(32)));
+  const agora = new Date();
+  await env.DB.prepare("INSERT INTO tokens_redefinicao (token_hash, pessoa_id, expira_em, criado_em) VALUES (?, ?, ?, ?)")
+    .bind(await hashToken(token), pessoaId, new Date(agora.getTime() + 48 * 3600 * 1000).toISOString(), agora.toISOString()).run();
+  return json({ caminho: `/entrar?redefinir=${token}` });
+}
+
 // --- Rotas -----------------------------------------------------------------
 
 const worker = {
@@ -5800,6 +5983,9 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
     return erro(aviso, 503);
   }
 
+  if (url.pathname.startsWith("/api/auth/")) {
+    return atenderAuth(request, env, url.pathname);
+  }
   if (url.pathname === "/api/eu") {
     if (request.method !== "GET") return erro("Método não permitido.", 405);
     const resultado = await acesso(request, env, ctx);
@@ -5868,6 +6054,16 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
     return desvincularAutor(env, autorId);
   }
 
+  const resetMatch = url.pathname.match(/^\/api\/pessoas\/([^/]+)\/redefinir-senha$/);
+  if (resetMatch) {
+    if (!PERMISSOES[ator.papel].gerenciarPessoas) return erro("Só o administrador gera link de redefinição.", 403);
+    if (request.method !== "POST") return erro("Método não permitido.", 405);
+    const idReset = decodificarId(resetMatch[1]);
+    if (idReset === null) return erro("Endereço inválido.", 400);
+    const corpoReset = await lerCorpo(request);
+    if (corpoReset instanceof Response) return corpoReset;
+    return gerarLinkRedefinicao(env, idReset);
+  }
   const pessoaMatch = url.pathname.match(/^\/api\/pessoas\/([^/]+)$/);
   if (pessoaMatch) {
     if (!PERMISSOES[ator.papel].gerenciarPessoas) {
