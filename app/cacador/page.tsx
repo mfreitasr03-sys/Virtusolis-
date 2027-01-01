@@ -111,7 +111,7 @@ export default function CacadorPage() {
             ))}
           </select>
         </label>
-        <fieldset>
+        <fieldset className="criterios-portfolio">
           <legend>Critérios do portfólio</legend>
           {TERMOS_PORTFOLIO.map((termo) => (
             <label key={termo} className="checkbox-label">

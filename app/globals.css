@@ -105,6 +105,18 @@ input, select, textarea {
   background: var(--bg); color: var(--text); border: 1px solid var(--border);
   border-radius: 8px; padding: 10px; font: inherit; width: 100%;
 }
+input[type="checkbox"], input[type="radio"] {
+  width: auto; flex: 0 0 auto; padding: 0;
+}
+fieldset {
+  border: 1px solid var(--border); border-radius: 12px;
+  margin: 0; padding: 14px; min-width: 0;
+}
+legend { color: var(--muted); font-size: 0.9rem; padding: 0 6px; }
+.criterios-portfolio {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 4px 16px;
+}
 textarea { min-height: 110px; resize: vertical; }
 pre.draft {
   white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg);
@@ -142,7 +154,7 @@ th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: l
 .card-top-space-lg { margin-top: 20px; }
 .title-tight { margin-top: 8px; }
 .table-scroll { overflow-x: auto; }
-.checkbox-label { display: flex; gap: 8px; align-items: center; }
+.checkbox-label { display: flex; gap: 8px; align-items: center; justify-content: flex-start; }
 .auto-width { width: auto; }
 textarea.draft-en { min-height: 260px; }
 textarea.draft-pt { min-height: 220px; }
@@ -303,13 +315,10 @@ button:disabled:hover, button:disabled:focus,
   .kpi .value { font-size: 1.55rem; }
 }
 
-.sessao-sistema { display: none; }
-@media (max-width: 760px) {
-  .sessao-sistema { display: inline-flex; align-items: center; gap: 9px; }
-  .sessao-sistema strong {
-    display: grid; place-items: center; width: 38px; height: 38px;
-    border-radius: 10px; background: var(--gold); color: #171106; font-size: 1.05rem;
-  }
+.sessao-sistema { display: inline-flex; align-items: center; gap: 9px; font-weight: 800; }
+.sessao-sistema strong {
+  display: grid; place-items: center; width: 38px; height: 38px;
+  border-radius: 10px; background: var(--gold); color: #171106; font-size: 1.05rem;
 }
 
 @media (max-width: 760px) {
