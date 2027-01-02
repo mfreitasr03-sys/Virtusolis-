@@ -53,7 +53,7 @@ describe("inteligência offshore — conversão da planilha", () => {
     if (!resultado.ok) return;
     expect(resultado.base.dataReferencia).toBe("01/01/2027");
     expect(resultado.base.ativos).toHaveLength(1);
-    expect(resultado.base.ativos[0].chave).toBe("sigla:fpex1");
+    expect(resultado.base.ativos[0].chave).toBe("sigla:brasil|fpex1");
     expect(resultado.base.ativos[0].tipoRegistro).toBe("ativo");
     expect(resultado.base.projetos).toHaveLength(1);
     expect(resultado.base.cobertura).toHaveLength(1);
@@ -131,6 +131,78 @@ describe("inteligência offshore — conversão da planilha", () => {
     expect(pares[0].motivo).toContain("Mesmo nome");
   });
 
+  it("chave não muda com operadora/tipo e placeholder não é sigla", () => {
+    const base = { sigla: "", pais: "Brasil", nome: "FPSO Exemplo Um",
+      operadora: "Operadora A", tipo: "FPSO" };
+    expect(chaveAtivo(base)).toBe("nome:brasil|fpso exemplo um");
+    expect(chaveAtivo({ ...base, operadora: "Operadora B",
+      tipo: "Plataforma fixa" })).toBe(chaveAtivo(base));
+    expect(chaveAtivo({ ...base, sigla: "A confirmar" }))
+      .toBe(chaveAtivo(base));
+    expect(chaveAtivo({ ...base, sigla: "FPEX1", pais: "Argentina" }))
+      .not.toBe(chaveAtivo({ ...base, sigla: "FPEX1" }));
+  });
+
+  it("duplicado tem sufixo estável mesmo reordenando as linhas", () => {
+    const gemeo = (operadora: string) => linhaAtivo({
+      "País": "Argentina Exemplo",
+      "Unidade / nome comercial": "Fénix Exemplo",
+      "Tipo de unidade": "Plataforma fixa",
+      "Operador do campo / ativo": operadora,
+      "Status em 01/01/2027": "Em operação",
+    });
+    const ordem1 = converterPlanilhaOffshore(
+      planilha([gemeo("Operadora A"), gemeo("Operadora B")]));
+    const ordem2 = converterPlanilhaOffshore(
+      planilha([gemeo("Operadora B"), gemeo("Operadora A")]));
+    if (!ordem1.ok || !ordem2.ok) throw new Error("conversão deveria funcionar");
+    const chaveDe = (base: typeof ordem1.base, operadora: string) =>
+      base.ativos.find((a) => a.operadora === operadora)?.chave;
+    expect(chaveDe(ordem2.base, "Operadora A"))
+      .toBe(chaveDe(ordem1.base, "Operadora A"));
+    expect(chaveDe(ordem2.base, "Operadora B"))
+      .toBe(chaveDe(ordem1.base, "Operadora B"));
+    expect(validarBaseOffshore(ordem1.base)).toBeNull();
+  });
+
+  it("fonte oficial exige host oficial; nome sozinho não confirma", () => {
+    expect(tipoFonte("ANP – lista oficial", "")).not.toBe("oficial");
+    expect(tipoFonte("ANP", "https://exemplo.com/anp")).not.toBe("oficial");
+    expect(tipoFonte("Qualquer", "https://www.gov.br/anp/x"))
+      .toBe("oficial");
+    const resultado = converterPlanilhaOffshore(planilha([linhaAtivo({
+      "País": "Brasil", "Unidade / nome comercial": "FPSO Sem Fonte",
+      "Tipo de unidade": "FPSO", "Status em 01/01/2027": "A confirmar",
+    })]));
+    if (!resultado.ok) throw new Error("conversão deveria funcionar");
+    const confiancas = confiancasDoAtivo(resultado.base.ativos[0]);
+    const nivel = (campo: string) =>
+      confiancas.find((item) => item.campo === campo)?.nivel;
+    expect(nivel("nome")).toBe("Não verificado");
+    expect(nivel("status")).toBe("Não verificado");
+  });
+
+  it("validação recusa chave inventada, URL não-http e cobertura repetida", () => {
+    const resultado = converterPlanilhaOffshore(planilha([ATIVO_ANP]));
+    if (!resultado.ok) throw new Error("conversão deveria funcionar");
+    const base = resultado.base;
+    expect(validarBaseOffshore({
+      ...base,
+      ativos: [{ ...base.ativos[0], chave: "manual:qualquer" }],
+    })).toContain("Chave de ativo");
+    expect(validarBaseOffshore({
+      ...base,
+      ativos: [{ ...base.ativos[0], fonteUrl: "javascript:alert(1)" }],
+    })).toContain("Ativo inválido");
+    expect(validarBaseOffshore({
+      ...base, cobertura: [base.cobertura[0], base.cobertura[0]],
+    })).toContain("País repetido");
+    expect(validarBaseOffshore({
+      ...base,
+      projetos: [{ ...base.projetos[0], chave: "projeto:inventada" }],
+    })).toContain("Chave de projeto");
+  });
+
   it("classificar prioridade manual exige justificativa", () => {
     expect(validarComercial("Alta", "")).toContain("obrigatória");
     expect(validarComercial("Alta", "Helideck confirmado pela operadora"))
@@ -152,7 +224,7 @@ describe("inteligência offshore — normalizações", () => {
 
   it("chave usa sigla quando existe e listas fechadas são as aprovadas", () => {
     expect(chaveAtivo({ sigla: "FPEX1", pais: "Brasil", nome: "X",
-      operadora: "Y", tipo: "FPSO" })).toBe("sigla:fpex1");
+      operadora: "Y", tipo: "FPSO" })).toBe("sigla:brasil|fpex1");
     expect(PRIORIDADES_MANUAIS).toEqual(
       ["Alta", "Média", "Baixa", "Não avaliada"]);
     expect(NIVEIS_CONFIANCA).toEqual(

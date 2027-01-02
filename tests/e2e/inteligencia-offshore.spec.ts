@@ -15,6 +15,8 @@ test("menu mostra Inteligência Offshore para comercial e esconde de procurement
     { name: "Inteligência Offshore", exact: true })).toBeVisible();
   await expect(page.getByText("Como ler esta base")).toBeVisible();
   await expect(page.getByText("não é censo validado")).toBeVisible();
+  await page.getByRole("tab", { name: "Ativos" }).click();
+  await expect(page.getByLabel("Mostrar inativos")).toBeVisible();
 
   await entrarComo(page, tokens().procurement);
   await page.goto("/inteligencia-offshore", { waitUntil: "networkidle" });

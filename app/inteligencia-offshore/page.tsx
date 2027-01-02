@@ -35,7 +35,8 @@ interface Ativo {
 interface Projeto {
   id: string; nome: string; pais: string; tipo: string; campo: string;
   operadora: string; epc: string; status: string; statusGrupo: string;
-  primeiroOleo: string; acaoSugerida: string; prioridadeManual: string;
+  primeiroOleo: string; acaoSugerida: string; fonteNome: string;
+  fonteUrl: string; prioridadeManual: string;
   justificativaManual: string; proximaAcao: string; observacoes: string;
   ativo: boolean; pendencias: number;
 }
@@ -101,6 +102,17 @@ function Campo({ rotulo, valor }: { rotulo: string; valor?: string | null }) {
   return <p><strong>{rotulo}:</strong> {valor}</p>;
 }
 
+/** Só http(s) vira link: URL da planilha/backup não executa script. */
+function urlSegura(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function Distribuicao({ titulo, itens }: {
   titulo: string; itens: { rotulo: string; total: number }[];
 }) {
@@ -139,6 +151,9 @@ export default function InteligenciaOffshore() {
   });
   const [formEstrutura, setFormEstrutura] = useState<Record<string, string>>({});
   const [conferencia, setConferencia] = useState<ConferenciaCliente | null>(null);
+  const [conferenciaHash, setConferenciaHash] = useState("");
+  const [mostrarInativos, setMostrarInativos] = useState(false);
+  const [formManual, setFormManual] = useState<Record<string, string>>({});
   const [importacaoId, setImportacaoId] = useState("");
   const [decisoes, setDecisoes] = useState<Record<string, string>>({});
   const [confirmo, setConfirmo] = useState(false);
@@ -183,7 +198,7 @@ export default function InteligenciaOffshore() {
       Alta: 0, "Média": 1, Baixa: 2, "Não avaliada": 3,
     };
     return dados.ativos.filter((ativo) =>
-      ativo.ativo &&
+      (mostrarInativos || ativo.ativo) &&
       (registro === "todos" ||
         (registro === "agregados"
           ? ativo.tipoRegistro === "agregado"
@@ -215,13 +230,14 @@ export default function InteligenciaOffshore() {
       return a.nome.localeCompare(b.nome);
     });
   }, [dados, busca, filtroPais, filtroOperadora, filtroTipo, filtroStatus,
-    filtroPrioridade, filtroConfianca, soPendencias, registro, ordenacao]);
+    filtroPrioridade, filtroConfianca, soPendencias, registro, ordenacao,
+    mostrarInativos]);
 
   const projetosVisiveis = useMemo(() => {
     if (!dados) return [];
     const termo = foldText(busca.trim());
     return dados.projetos.filter((projeto) =>
-      projeto.ativo &&
+      (mostrarInativos || projeto.ativo) &&
       (!filtroPais || projeto.pais === filtroPais) &&
       (!filtroOperadora || projeto.operadora === filtroOperadora) &&
       (!filtroStatus || projeto.statusGrupo === filtroStatus) &&
@@ -231,7 +247,7 @@ export default function InteligenciaOffshore() {
       ).includes(termo)),
     );
   }, [dados, busca, filtroPais, filtroOperadora, filtroStatus,
-    filtroPrioridade]);
+    filtroPrioridade, mostrarInativos]);
 
   async function abrirDetalhe(tipo: "ativos" | "projetos", id: string) {
     const resposta = await fetch(
@@ -258,6 +274,17 @@ export default function InteligenciaOffshore() {
         operadora: ativo.operadora, om: ativo.om, tipo: ativo.tipo,
         status: ativo.status, sigla: ativo.sigla, helideck: ativo.helideck,
         frictapeInstalada: ativo.frictapeInstalada,
+        fonteNome: ativo.fonteNome, fonteUrl: ativo.fonteUrl,
+      });
+    } else {
+      const projeto = aberto.registro as Projeto;
+      setFormEstrutura({
+        nome: projeto.nome, pais: projeto.pais, campo: projeto.campo,
+        operadora: projeto.operadora, epc: projeto.epc,
+        tipo: projeto.tipo, status: projeto.status,
+        primeiroOleo: projeto.primeiroOleo,
+        acaoSugerida: projeto.acaoSugerida,
+        fonteNome: projeto.fonteNome, fonteUrl: projeto.fonteUrl,
       });
     }
   }
@@ -312,6 +339,7 @@ export default function InteligenciaOffshore() {
       }
       setImportacaoId(preparada.importacaoId);
       setConferencia(preparada.conferencia);
+      setConferenciaHash(preparada.conferenciaHash);
       setEstado("Conferência pronta. Nada foi gravado ainda: confira " +
         "novos, alterados, removidos, duplicados e conflitos.");
     } catch {
@@ -479,6 +507,11 @@ export default function InteligenciaOffshore() {
                   <option key={valor} value={valor}>{valor}</option>))}
               </select>
             </label>
+            <label>
+              <input type="checkbox" checked={mostrarInativos}
+                onChange={(e) => setMostrarInativos(e.target.checked)} />
+              {" "}Mostrar inativos
+            </label>
             <label>Prioridade manual
               <select value={filtroPrioridade}
                 onChange={(e) => setFiltroPrioridade(e.target.value)}>
@@ -525,12 +558,45 @@ export default function InteligenciaOffshore() {
             )}
           </div>
 
+          {dados.permissoes.editarEstrutura && (
+            <form className="card card-top-space stack" onSubmit={(evento) => {
+              evento.preventDefault();
+              void salvar(`/api/inteligencia-offshore/${aba}`, formManual,
+                "POST").then((ok) => {
+                if (ok) setFormManual({});
+              });
+            }}>
+              <h3>{aba === "ativos"
+                ? "Novo ativo manual" : "Novo projeto manual"}</h3>
+              <p className="muted">Registro manual não é removido pela
+                planilha; mesmo nome/país de registro existente vai para
+                a fila de duplicados.</p>
+              {(aba === "ativos"
+                ? ["nome", "pais", "campo", "operadora", "tipo", "status",
+                  "sigla", "fonteNome", "fonteUrl"]
+                : ["nome", "pais", "campo", "operadora", "epc", "tipo",
+                  "status", "primeiroOleo", "fonteNome", "fonteUrl"]
+              ).map((campo) => (
+                <label key={campo}>{campo}
+                  <input value={formManual[campo] ?? ""}
+                    onChange={(e) => setFormManual({
+                      ...formManual, [campo]: e.target.value })} />
+                </label>
+              ))}
+              <button type="submit" className="btn" disabled={ocupado}>
+                Criar registro manual
+              </button>
+            </form>
+          )}
+
           {aba === "ativos" && (
             <section className="account-list" aria-label="Ativos">
               <p className="muted">{ativosVisiveis.length} registro(s).</p>
               {ativosVisiveis.map((ativo) => (
                 <article className="card" key={ativo.id}>
                   <h3>{ativo.nome}{" "}
+                    {!ativo.ativo &&
+                      <span className="badge">Inativo</span>}{" "}
                     {ativo.tipoRegistro === "agregado" &&
                       <span className="badge">Agregado</span>}{" "}
                     {ativo.pendencias > 0 &&
@@ -566,6 +632,8 @@ export default function InteligenciaOffshore() {
               {projetosVisiveis.map((projeto) => (
                 <article className="card" key={projeto.id}>
                   <h3>{projeto.nome}{" "}
+                    {!projeto.ativo &&
+                      <span className="badge">Inativo</span>}{" "}
                     {projeto.pendencias > 0 &&
                       <span className="badge">
                         {projeto.pendencias} pendência(s)</span>}
@@ -706,13 +774,13 @@ export default function InteligenciaOffshore() {
             </>
           )}
 
-          {dados.permissoes.editarEstrutura && ativoDetalhe && (
+          {dados.permissoes.editarEstrutura && (
             <>
               <h3>Estrutura (administrador)</h3>
               <form className="stack" onSubmit={(evento) => {
                 evento.preventDefault();
                 void salvar(
-                  `/api/inteligencia-offshore/ativos/${ativoDetalhe.id}`,
+                  `/api/inteligencia-offshore/${detalheTipo}/${detalhe.registro.id}`,
                   formEstrutura);
               }}>
                 {Object.entries(formEstrutura).map(([campo, valor]) => (
@@ -729,9 +797,9 @@ export default function InteligenciaOffshore() {
               <div className="row-actions">
                 <button type="button" className="btn" disabled={ocupado}
                   onClick={() => void salvar(
-                    `/api/inteligencia-offshore/ativos/${ativoDetalhe.id}`,
-                    { ativo: !ativoDetalhe.ativo })}>
-                  {ativoDetalhe.ativo ? "Inativar" : "Reativar"}
+                    `/api/inteligencia-offshore/${detalheTipo}/${detalhe.registro.id}`,
+                    { ativo: !detalhe.registro.ativo })}>
+                  {detalhe.registro.ativo ? "Inativar" : "Reativar"}
                 </button>
               </div>
             </>
@@ -741,13 +809,27 @@ export default function InteligenciaOffshore() {
           {ativoDetalhe && (
             <p className="muted">
               Fonte: {ativoDetalhe.fonteNome || "não informada"}
-              {ativoDetalhe.fonteUrl && (
-                <> · <a href={ativoDetalhe.fonteUrl} target="_blank"
-                  rel="noreferrer">abrir fonte</a></>)}
+              {` (${ativoDetalhe.fonteTipo})`}
+              {urlSegura(ativoDetalhe.fonteUrl) && (
+                <> · <a href={urlSegura(ativoDetalhe.fonteUrl) ?? undefined}
+                  target="_blank" rel="noreferrer">abrir fonte</a></>)}
+              {ativoDetalhe.fonteUrl && !urlSegura(ativoDetalhe.fonteUrl) &&
+                " · URL da fonte inválida (não é http/https)"}
               {ativoDetalhe.ultimaValidacao
                 ? ` · última validação: ${ativoDetalhe.ultimaValidacao}` : ""}
               {ativoDetalhe.confiancaRegistro
                 ? ` · ${ativoDetalhe.confiancaRegistro}` : ""}
+            </p>
+          )}
+          {!ativoDetalhe && (
+            <p className="muted">
+              Fonte: {(detalhe.registro as Projeto).fonteNome ||
+                "não informada"}
+              {urlSegura((detalhe.registro as Projeto).fonteUrl) && (
+                <> · <a
+                  href={urlSegura(
+                    (detalhe.registro as Projeto).fonteUrl) ?? undefined}
+                  target="_blank" rel="noreferrer">abrir fonte</a></>)}
             </p>
           )}
           <ul>
@@ -785,7 +867,7 @@ export default function InteligenciaOffshore() {
             <p className="muted">Nenhum duplicado na fila.</p>}
           {dados.duplicados.map((duplicado) => {
             const campos = ["nome", "pais", "campo", "operadora", "tipo",
-              "status", "sigla", "fonteNome"];
+              "status", "sigla", "fonteNome", "fonteUrl"];
             return (
               <article className="card" key={duplicado.id}>
                 <h3>{String(duplicado.principal?.nome ?? "Duplicado")}{" "}
@@ -816,8 +898,7 @@ export default function InteligenciaOffshore() {
                             ...camposDup,
                             [duplicado.id]: {
                               ...(camposDup[duplicado.id] ?? {}),
-                              [campo === "fonteNome" ? "fonte_nome" : campo]:
-                                e.target.value,
+                              [campo]: e.target.value,
                             },
                           })}>
                           <option value="principal">Principal</option>
@@ -838,7 +919,14 @@ export default function InteligenciaOffshore() {
                         onClick={() => void salvar(
                           `/api/inteligencia-offshore/duplicados/${duplicado.id}/mesclar`,
                           { justificativa: justificativasDup[duplicado.id] ?? "",
-                            campos: camposDup[duplicado.id] ?? {} },
+                            campos: Object.fromEntries(
+                              Object.entries(camposDup[duplicado.id] ?? {})
+                                .map(([campo, escolha]) => [
+                                  campo === "fonteNome" ? "fonte_nome"
+                                    : campo === "fonteUrl" ? "fonte_url"
+                                    : campo,
+                                  escolha,
+                                ])) },
                           "POST").then(() => carregar())}>
                         Mesclar no principal
                       </button>
@@ -904,7 +992,11 @@ export default function InteligenciaOffshore() {
           </button>
           <input ref={arquivoRef} type="file" accept=".xlsx" hidden
             aria-label="Planilha offshore"
-            onChange={(e) => void escolherArquivo(e.target.files?.[0])} />
+            onChange={(e) => {
+              const arquivo = e.target.files?.[0];
+              e.target.value = "";
+              void escolherArquivo(arquivo);
+            }} />
 
           {conferencia && (
             <div className="stack card-top-space">
@@ -917,12 +1009,21 @@ export default function InteligenciaOffshore() {
                   {conferencia.ativos.removidos.length} removidos
                   ({conferencia.percentualRemocao}%) ·{" "}
                   {conferencia.ativos.agregados} agregado(s)</li>
-                <li>Projetos: {conferencia.projetos.novos} novos ·{" "}
-                  {conferencia.projetos.alterados} alterados ·{" "}
-                  {conferencia.projetos.removidos} removidos</li>
-                <li>Cobertura: {conferencia.cobertura.novos} novos ·{" "}
-                  {conferencia.cobertura.alterados} alterados ·{" "}
-                  {conferencia.cobertura.removidos} removidos</li>
+                <li>Projetos: {conferencia.projetos.total} na planilha ·{" "}
+                  {conferencia.projetos.novos.length} novos ·{" "}
+                  {conferencia.projetos.alterados.length} alterados ·{" "}
+                  {conferencia.projetos.inalterados} inalterados ·{" "}
+                  {conferencia.projetos.removidos.length} removidos</li>
+                <li>Cobertura: {conferencia.cobertura.total} na planilha ·{" "}
+                  {conferencia.cobertura.novos.length} novos
+                  {conferencia.cobertura.novos.length > 0 &&
+                    ` (${conferencia.cobertura.novos.join(", ")})`} ·{" "}
+                  {conferencia.cobertura.alterados.length} alterados
+                  {conferencia.cobertura.alterados.length > 0 &&
+                    ` (${conferencia.cobertura.alterados.join(", ")})`} ·{" "}
+                  {conferencia.cobertura.removidos.length} removidos
+                  {conferencia.cobertura.removidos.length > 0 &&
+                    ` (${conferencia.cobertura.removidos.join(", ")})`}</li>
                 <li>Duplicados candidatos: {conferencia.duplicados.length}
                   {conferencia.duplicados.map((item) =>
                     ` ${item.nome} (${item.motivo})`).join(";")}</li>
@@ -930,9 +1031,16 @@ export default function InteligenciaOffshore() {
                   {conferencia.placeholders.porCampo.map((item) =>
                     ` · ${item.rotulo}: ${item.total}`).join("")}</li>
               </ul>
+              {conferencia.ativos.novos.length > 0 && (
+                <p>Ativos novos:{" "}
+                  {conferencia.ativos.novos.slice(0, 30)
+                    .map((item) => item.nome).join(", ")}
+                  {conferencia.ativos.novos.length > 30 &&
+                    ` e mais ${conferencia.ativos.novos.length - 30}`}</p>
+              )}
               {conferencia.ativos.alterados.length > 0 && (
                 <>
-                  <h4>Alterados</h4>
+                  <h4>Ativos alterados</h4>
                   <ul>
                     {conferencia.ativos.alterados.slice(0, 30).map((item) => (
                       <li key={item.chave}>{item.nome}:{" "}
@@ -941,12 +1049,50 @@ export default function InteligenciaOffshore() {
                       </li>
                     ))}
                   </ul>
+                  {conferencia.ativos.alterados.length > 30 && (
+                    <p className="muted">Mostrando 30 de{" "}
+                      {conferencia.ativos.alterados.length} alterados.</p>
+                  )}
                 </>
               )}
+              {conferencia.projetos.alterados.length > 0 && (
+                <>
+                  <h4>Projetos alterados</h4>
+                  <ul>
+                    {conferencia.projetos.alterados.slice(0, 30)
+                      .map((item) => (
+                        <li key={item.chave}>{item.nome}:{" "}
+                          {item.diferencas.map((d) =>
+                            `${d.campo} ${d.antes} → ${d.depois}`).join("; ")}
+                        </li>
+                      ))}
+                  </ul>
+                  {conferencia.projetos.alterados.length > 30 && (
+                    <p className="muted">Mostrando 30 de{" "}
+                      {conferencia.projetos.alterados.length} alterados.</p>
+                  )}
+                </>
+              )}
+              {conferencia.projetos.novos.length > 0 && (
+                <p>Projetos novos:{" "}
+                  {conferencia.projetos.novos.slice(0, 30)
+                    .map((item) => item.nome).join(", ")}
+                  {conferencia.projetos.novos.length > 30 &&
+                    ` e mais ${conferencia.projetos.novos.length - 30}`}</p>
+              )}
+              {conferencia.projetos.removidos.length > 0 && (
+                <p>Projetos removidos (inativam, sem apagar):{" "}
+                  {conferencia.projetos.removidos.slice(0, 30)
+                    .map((item) => item.nome).join(", ")}
+                  {conferencia.projetos.removidos.length > 30 &&
+                    ` e mais ${conferencia.projetos.removidos.length - 30}`}</p>
+              )}
               {conferencia.ativos.removidos.length > 0 && (
-                <p>Removidos (inativam, sem apagar):{" "}
-                  {conferencia.ativos.removidos.map((item) => item.nome)
-                    .join(", ")}</p>
+                <p>Ativos removidos (inativam, sem apagar):{" "}
+                  {conferencia.ativos.removidos.slice(0, 30)
+                    .map((item) => item.nome).join(", ")}
+                  {conferencia.ativos.removidos.length > 30 &&
+                    ` e mais ${conferencia.ativos.removidos.length - 30}`}</p>
               )}
               {conferencia.conflitos.map((item) => (
                 <fieldset key={item.chave}>
@@ -989,11 +1135,15 @@ export default function InteligenciaOffshore() {
               <div className="row-actions">
                 <button type="button" className="btn primary"
                   disabled={ocupado || !confirmo ||
+                    conferencia.conflitos.some((item) =>
+                      decisoes[item.chave] !== "manter-hub" &&
+                      decisoes[item.chave] !== "usar-planilha") ||
                     (conferencia.exigeConfirmacaoRemocao && !confirmoRemocao)}
                   onClick={() => {
                     setOcupado(true);
                     void confirmarImportacaoOffshore(
-                      importacaoId, confirmoRemocao, decisoes)
+                      importacaoId, confirmoRemocao, decisoes,
+                      conferenciaHash)
                       .then(async (resultado) => {
                         setEstado(resultado.aviso);
                         if (resultado.ok) {

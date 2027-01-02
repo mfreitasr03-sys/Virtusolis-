@@ -231,8 +231,9 @@ export function tipoFonte(fonteNome: string, fonteUrl: string): string {
   } catch {
     host = "";
   }
-  if (HOSTS_OFICIAIS.some((h) => host === h || host.endsWith(`.${h}`)) ||
-      normalizarOffshore(fonteNome).startsWith("anp")) {
+  // Nome da fonte sozinho não prova origem: "ANP" digitado sem URL
+  // oficial é só um rótulo. Oficial/operadora exigem o host da URL.
+  if (HOSTS_OFICIAIS.some((h) => host === h || host.endsWith(`.${h}`))) {
     return "oficial";
   }
   if (HOSTS_OPERADORA.some((h) => host === h || host.endsWith(`.${h}`))) {
@@ -257,7 +258,8 @@ interface ConfiancaCampo {
  * linha exista. Prioridade sugerida é sugestão, não classificação.
  */
 export function confiancasDoAtivo(ativo: AtivoPlanilha): ConfiancaCampo[] {
-  const oficial = tipoFonte(ativo.fonteNome, ativo.fonteUrl) === "oficial";
+  const tipo = tipoFonte(ativo.fonteNome, ativo.fonteUrl);
+  const oficial = tipo === "oficial";
   const base = {
     fonteNome: ativo.fonteNome,
     fonteUrl: ativo.fonteUrl,
@@ -265,17 +267,19 @@ export function confiancasDoAtivo(ativo: AtivoPlanilha): ConfiancaCampo[] {
   };
   const nivelPresenca: NivelConfianca = oficial
     ? "Confirmado"
-    : "Parcialmente confirmado";
+    : tipo === "desconhecida"
+      ? "Não verificado"
+      : "Parcialmente confirmado";
   const doValor = (valor: string): NivelConfianca =>
     !valor || ehPlaceholder(valor) ? "Não verificado" : nivelPresenca;
   const campos: [string, NivelConfianca, string][] = [
-    ["nome", nivelPresenca, "Presença na fonte da linha."],
-    ["pais", nivelPresenca, ""],
+    ["nome", doValor(ativo.nome), "Presença na fonte da linha."],
+    ["pais", doValor(ativo.pais), ""],
     ["campo", doValor(ativo.campo), ""],
     ["operadora", doValor(ativo.operadora),
       "Operador do campo; não confundir com O&M da unidade."],
     ["tipo", doValor(ativo.tipo), ""],
-    ["status", nivelPresenca, ativo.status],
+    ["status", doValor(ativo.status), ativo.status],
     ["sigla", doValor(ativo.sigla), ""],
     ["om", doValor(ativo.om), "Exige contrato vigente da unidade."],
     ["proprietario", doValor(ativo.proprietario), ""],
@@ -322,19 +326,46 @@ function inteiro(valor: string): number | null {
 }
 
 /**
- * Chave estável do ativo entre importações: sigla regulatória quando
- * existe; senão país + nome + operadora + tipo normalizados. Duplicado
- * de verdade (mesmo nome, operadora parecida) gera chaves distintas e
- * entra na fila de duplicados — nunca é fundido na conversão.
+ * Chave estável do ativo entre importações: sigla regulatória válida
+ * (placeholder não é sigla) dentro do país; senão país + nome. Operadora
+ * e tipo ficam fora de propósito: corrigir operadora/tipo na planilha
+ * não pode trocar a identidade e perder classificação manual. Duplicado
+ * de verdade (mesmo nome no mesmo país) recebe sufixo determinístico
+ * pelo conteúdo que o distingue e entra na fila — nunca é fundido.
  */
 export function chaveAtivo(ativo: {
   sigla: string; pais: string; nome: string; operadora: string; tipo: string;
 }): string {
-  if (ativo.sigla.trim()) return `sigla:${normalizarOffshore(ativo.sigla)}`;
-  return [
-    "nome", normalizarOffshore(ativo.pais), normalizarOffshore(ativo.nome),
-    normalizarOffshore(ativo.operadora), normalizarOffshore(ativo.tipo),
-  ].join("|");
+  const sigla = ativo.sigla.trim();
+  if (sigla && !ehPlaceholder(sigla)) {
+    return `sigla:${normalizarOffshore(ativo.pais)}|${normalizarOffshore(sigla)}`;
+  }
+  return `nome:${normalizarOffshore(ativo.pais)}|${normalizarOffshore(ativo.nome)}`;
+}
+
+export function chaveProjeto(projeto: { pais: string; nome: string }): string {
+  return `projeto:${normalizarOffshore(projeto.pais)}|${normalizarOffshore(projeto.nome)}`;
+}
+
+/** Sufixo estável (não depende da ordem das linhas) p/ chave repetida. */
+function sufixoDistincao(partes: string[]): string {
+  const textoBase = partes.map(normalizarOffshore).join("|");
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < textoBase.length; i++) {
+    hash ^= textoBase.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+function urlFonteValida(url: string): boolean {
+  if (!url.trim()) return true;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 export function converterPlanilhaOffshore(
@@ -356,7 +387,7 @@ export function converterPlanilhaOffshore(
   if (typeof coberturaBruta === "string") return { ok: false, erro: coberturaBruta };
 
   const problemas: string[] = [];
-  const chavesVistas = new Map<string, number>();
+  const chavesVistas = new Set<string>();
   const ativos: AtivoPlanilha[] = ativosBrutos.map((r, indice) => {
     const nome = r["Unidade / nome comercial"];
     if (!nome || !r["País"]) {
@@ -367,9 +398,26 @@ export function converterPlanilhaOffshore(
       operadora: r["Operador do campo / ativo"], tipo: r["Tipo de unidade"],
     };
     let chave = chaveAtivo(parcial);
-    const repeticoes = chavesVistas.get(chave) ?? 0;
-    chavesVistas.set(chave, repeticoes + 1);
-    if (repeticoes > 0) chave = `${chave}#${repeticoes + 1}`;
+    if (chavesVistas.has(chave)) {
+      // Mesmo nome/sigla: sufixo pelo conteúdo que distingue, estável
+      // mesmo se a planilha reordenar as linhas.
+      chave = `${chave}#${sufixoDistincao([
+        parcial.operadora, parcial.tipo, r["Campo / desenvolvimento"],
+        parcial.sigla, r["Status em 01/01/2027"],
+      ])}`;
+      let extra = 2;
+      while (chavesVistas.has(chave)) {
+        chave = `${chaveAtivo(parcial)}#${sufixoDistincao([
+          parcial.operadora, parcial.tipo, r["Campo / desenvolvimento"],
+        ])}-${extra}`;
+        extra += 1;
+      }
+    }
+    chavesVistas.add(chave);
+    if (!urlFonteValida(r["URL fonte"])) {
+      problemas.push(
+        `Ativos, linha ${indice + 2}: URL da fonte deve ser http(s).`);
+    }
     const omPlanilha = r["Operador O&M da unidade"] ||
       r["Operador O&M / proprietário da unidade"];
     return {
@@ -417,13 +465,27 @@ export function converterPlanilhaOffshore(
     };
   });
 
+  const chavesProjetoVistas = new Set<string>();
   const projetos: ProjetoPlanilha[] = projetosBrutos.map((r, indice) => {
     if (!r["Projeto / unidade"] || !r["País"]) {
       problemas.push(`Projetos, linha ${indice + 2}: país e projeto são obrigatórios.`);
     }
+    let chave = chaveProjeto({
+      pais: r["País"], nome: r["Projeto / unidade"],
+    });
+    if (chavesProjetoVistas.has(chave)) {
+      chave = `${chave}#${sufixoDistincao([
+        r["Operador"], r["Campo / bloco"], r["Tipo"], r["Status"],
+      ])}`;
+      let extra = 2;
+      while (chavesProjetoVistas.has(chave)) {
+        chave = `${chaveProjeto({ pais: r["País"], nome: r["Projeto / unidade"] })}#${sufixoDistincao([r["Operador"], r["Campo / bloco"]])}-${extra}`;
+        extra += 1;
+      }
+    }
+    chavesProjetoVistas.add(chave);
     return {
-      chave: ["projeto", normalizarOffshore(r["País"]),
-        normalizarOffshore(r["Projeto / unidade"])].join("|"),
+      chave,
       nome: r["Projeto / unidade"],
       pais: r["País"],
       tipo: r["Tipo"],
@@ -445,6 +507,14 @@ export function converterPlanilhaOffshore(
     prioridadeInvestigacao: r["Prioridade de investigação"],
     dadosOriginais: r,
   })).filter((item) => item.pais);
+  const paisesCobertura = new Set<string>();
+  for (const item of cobertura) {
+    const paisNorm = normalizarOffshore(item.pais);
+    if (paisesCobertura.has(paisNorm)) {
+      problemas.push(`Cobertura: país repetido (${item.pais}).`);
+    }
+    paisesCobertura.add(paisNorm);
+  }
 
   if (problemas.length > 0) {
     return { ok: false, erro: `${problemas.slice(0, 5).join(" ")} Nada foi importado.` };
@@ -524,8 +594,42 @@ function textoLimitado(valor: unknown, limite: number): boolean {
 
 /**
  * Validação do payload já convertido, refeita no servidor: o navegador
- * não é fonte de verdade sobre formato, tamanho ou chave repetida.
+ * não é fonte de verdade sobre formato, tamanho ou chave. A chave tem
+ * de ser a derivada do próprio registro (com sufixo de duplicado): o
+ * cliente não inventa chave para casar com registro manual ou alheio.
  */
+const CAMPOS_TEXTO_ATIVO = [
+  "nome", "pais", "campo", "operadora", "om", "proprietario", "tipo",
+  "status", "bacia", "sigla", "capacidadeNominal", "capacidadePetroleo",
+  "capacidadeGas", "laminaAgua", "latitude", "longitude", "escoamento",
+  "construtorEpc", "compradorCanal", "compradorTecnico",
+  "compradorContratual", "responsavelIntegridade", "frictapeInstalada",
+  "frictapeProduto", "frictapeAno", "helideck", "helideckRede",
+  "vidaEstimadaAte", "descomissionamento", "fonteNome", "fonteUrl",
+  "confiancaRegistro", "ultimaValidacao", "prioridadeSugerida",
+  "justificativaSugerida", "proximaAcaoSugerida",
+] as const;
+const CAMPOS_TEXTO_PROJETO = [
+  "nome", "pais", "tipo", "campo", "operadora", "epc", "status",
+  "primeiroOleo", "acaoSugerida",
+] as const;
+
+function dadosOriginaisValidos(valor: unknown): boolean {
+  if (typeof valor !== "object" || valor === null || Array.isArray(valor)) {
+    return false;
+  }
+  const entradas = Object.entries(valor as Record<string, unknown>);
+  return entradas.length <= 80 && entradas.every(([chave, item]) =>
+    chave.length <= 200 && typeof item === "string" && item.length <= 5000);
+}
+
+function chaveDerivadaValida(chave: unknown, derivada: string): boolean {
+  if (typeof chave !== "string") return false;
+  if (chave === derivada) return true;
+  return chave.startsWith(`${derivada}#`) &&
+    /^[0-9a-f]{8}(-\d+)?$/.test(chave.slice(derivada.length + 1));
+}
+
 export function validarBaseOffshore(base: unknown): string | null {
   if (typeof base !== "object" || base === null || Array.isArray(base)) {
     return "Base inválida.";
@@ -533,6 +637,19 @@ export function validarBaseOffshore(base: unknown): string | null {
   const registro = base as Record<string, unknown>;
   for (const campo of ["ativos", "projetos", "cobertura"] as const) {
     if (!Array.isArray(registro[campo])) return `Base sem ${campo}.`;
+  }
+  if (registro.dataReferencia !== undefined &&
+      !textoLimitado(registro.dataReferencia, 200)) {
+    return "Data de referência inválida na base enviada.";
+  }
+  if (registro.metodologia !== undefined &&
+      (!Array.isArray(registro.metodologia) ||
+        registro.metodologia.length > 200 ||
+        registro.metodologia.some((item) =>
+          typeof item !== "object" || item === null ||
+          !textoLimitado((item as Record<string, unknown>).chave, 300) ||
+          !textoLimitado((item as Record<string, unknown>).valor, 5000)))) {
+    return "Metodologia inválida na base enviada.";
   }
   const ativos = registro.ativos as Record<string, unknown>[];
   const projetos = registro.projetos as Record<string, unknown>[];
@@ -543,37 +660,72 @@ export function validarBaseOffshore(base: unknown): string | null {
   }
   const chaves = new Set<string>();
   for (const ativo of ativos) {
-    if (!textoLimitado(ativo.chave, 400) || !textoLimitado(ativo.nome, 300) ||
-        !(ativo.nome as string).trim() || !textoLimitado(ativo.pais, 120) ||
-        (ativo.tipoRegistro !== "ativo" && ativo.tipoRegistro !== "agregado") ||
-        typeof ativo.dadosOriginais !== "object" || ativo.dadosOriginais === null) {
+    if ((ativo.tipoRegistro !== "ativo" && ativo.tipoRegistro !== "agregado") ||
+        !dadosOriginaisValidos(ativo.dadosOriginais) ||
+        CAMPOS_TEXTO_ATIVO.some((campo) => !textoLimitado(ativo[campo], 3000)) ||
+        !(ativo.nome as string).trim() || !(ativo.pais as string).trim() ||
+        !urlFonteValida(ativo.fonteUrl as string)) {
       return "Ativo inválido na base enviada.";
+    }
+    const anoInicio = ativo.anoInicio;
+    if (anoInicio !== null && anoInicio !== undefined &&
+        (!Number.isInteger(anoInicio) || (anoInicio as number) < 1900 ||
+          (anoInicio as number) > 2200)) {
+      return "Ano de início inválido na base enviada.";
+    }
+    const anosOperacao = ativo.anosOperacao;
+    if (anosOperacao !== null && anosOperacao !== undefined &&
+        (!Number.isInteger(anosOperacao) || (anosOperacao as number) < 0 ||
+          (anosOperacao as number) > 200)) {
+      return "Anos de operação inválidos na base enviada.";
+    }
+    const derivada = chaveAtivo({
+      sigla: ativo.sigla as string, pais: ativo.pais as string,
+      nome: ativo.nome as string, operadora: ativo.operadora as string,
+      tipo: ativo.tipo as string,
+    });
+    if (!chaveDerivadaValida(ativo.chave, derivada)) {
+      return "Chave de ativo não corresponde ao registro na base enviada.";
     }
     if (chaves.has(ativo.chave as string)) {
       return "Chave de ativo repetida na base enviada.";
     }
     chaves.add(ativo.chave as string);
-    for (const valor of Object.values(ativo)) {
-      if (typeof valor === "string" && valor.length > 5000) {
-        return "Campo longo demais na base enviada.";
-      }
-    }
   }
   const chavesProjeto = new Set<string>();
   for (const projeto of projetos) {
-    if (!textoLimitado(projeto.chave, 400) ||
-        !textoLimitado(projeto.nome, 300) || !(projeto.nome as string).trim()) {
+    if (!dadosOriginaisValidos(projeto.dadosOriginais) ||
+        CAMPOS_TEXTO_PROJETO.some((campo) =>
+          !textoLimitado(projeto[campo], 3000)) ||
+        !(projeto.nome as string).trim() ||
+        !(projeto.pais as string).trim()) {
       return "Projeto inválido na base enviada.";
+    }
+    const derivada = chaveProjeto({
+      pais: projeto.pais as string, nome: projeto.nome as string,
+    });
+    if (!chaveDerivadaValida(projeto.chave, derivada)) {
+      return "Chave de projeto não corresponde ao registro na base enviada.";
     }
     if (chavesProjeto.has(projeto.chave as string)) {
       return "Chave de projeto repetida na base enviada.";
     }
     chavesProjeto.add(projeto.chave as string);
   }
+  const paisesCobertura = new Set<string>();
   for (const item of cobertura) {
-    if (!textoLimitado(item.pais, 120) || !(item.pais as string).trim()) {
+    if (!dadosOriginaisValidos(item.dadosOriginais) ||
+        ["pais", "situacao", "baseInicial", "lacuna",
+          "prioridadeInvestigacao"].some((campo) =>
+          !textoLimitado(item[campo], 5000)) ||
+        !(item.pais as string).trim()) {
       return "Cobertura inválida na base enviada.";
     }
+    const paisNorm = normalizarOffshore(item.pais as string);
+    if (paisesCobertura.has(paisNorm)) {
+      return "País repetido na cobertura da base enviada.";
+    }
+    paisesCobertura.add(paisNorm);
   }
   return null;
 }

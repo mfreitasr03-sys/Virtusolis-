@@ -17,10 +17,11 @@ export interface ConferenciaCliente {
   ativos: { total: number; novos: ItemDiffCliente[];
     alterados: ItemDiffCliente[]; inalterados: number;
     removidos: ItemDiffCliente[]; agregados: number };
-  projetos: { total: number; novos: number; alterados: number;
-    inalterados: number; removidos: number };
-  cobertura: { total: number; novos: number; alterados: number;
-    inalterados: number; removidos: number };
+  projetos: { total: number; novos: ItemDiffCliente[];
+    alterados: ItemDiffCliente[]; inalterados: number;
+    removidos: ItemDiffCliente[] };
+  cobertura: { total: number; novos: string[]; alterados: string[];
+    inalterados: number; removidos: string[] };
   duplicados: { nome: string; motivo: string }[];
   placeholders: { total: number;
     porCampo: { rotulo: string; total: number }[] };
@@ -76,8 +77,8 @@ function partirBaseOffshore(base: BaseOffshore): Record<string, unknown>[] {
 export async function prepararImportacaoOffshore(
   base: BaseOffshore, arquivoNome: string,
   progresso: (parte: number, total: number) => void,
-): Promise<{ importacaoId: string; conferencia: ConferenciaCliente } |
-  { aviso: string }> {
+): Promise<{ importacaoId: string; conferencia: ConferenciaCliente;
+    conferenciaHash: string } | { aviso: string }> {
   const partes = partirBaseOffshore(base);
   const inicio = await pedir(
     "/api/inteligencia-offshore/importar/iniciar",
@@ -106,16 +107,18 @@ export async function prepararImportacaoOffshore(
   return {
     importacaoId,
     conferencia: conferencia.dados.conferencia as ConferenciaCliente,
+    conferenciaHash: String(conferencia.dados.conferenciaHash ?? ""),
   };
 }
 
 export async function confirmarImportacaoOffshore(
   importacaoId: string, confirmacaoRemocao: boolean,
-  decisoesConflito: Record<string, string>,
+  decisoesConflito: Record<string, string>, conferenciaHash: string,
 ): Promise<{ ok: boolean; aviso: string }> {
   const resposta = await pedir(
     "/api/inteligencia-offshore/importar/confirmar",
-    { importacaoId, confirmado: true, confirmacaoRemocao, decisoesConflito });
+    { importacaoId, confirmado: true, confirmacaoRemocao, decisoesConflito,
+      conferenciaHash });
   return {
     ok: resposta.status === 200,
     aviso: resposta.status === 200
