@@ -10,12 +10,31 @@ async function semTransbordar(page: Page) {
 
 test.beforeEach(async ({ request }) => { await cadastrarEquipe(request); });
 
+async function criteriosLegiveis(page: Page) {
+  const criterios = page.locator("fieldset label.checkbox-label");
+  await expect(criterios).toHaveCount(4);
+  for (let i = 0; i < 4; i++) {
+    const rotulo = criterios.nth(i);
+    const caixa = rotulo.locator('input[type="checkbox"]');
+    const [rotuloCaixa, caixaCaixa] = await Promise.all([
+      rotulo.boundingBox(),
+      caixa.boundingBox(),
+    ]);
+    expect(caixaCaixa?.width ?? 999).toBeLessThanOrEqual(24);
+    expect((caixaCaixa?.x ?? 999) - (rotuloCaixa?.x ?? 0)).toBeLessThanOrEqual(2);
+    expect(rotuloCaixa?.height ?? 999).toBeLessThanOrEqual(50);
+  }
+}
+
 test("Caçador agente: comando, login confirmado, candidatos e papéis", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await entrarComo(page, tokens().admin);
   await page.goto("/cacador", { waitUntil: "networkidle" });
   await expect(page.getByRole("heading", { name: /Caçador de RFQs/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Nova busca" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Módulos" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
+  await criteriosLegiveis(page);
   await expect(page.getByText(/senha do portal nunca/i)).toBeVisible();
   await page.getByRole("button", { name: "Enviar comando" }).click();
   await expect(page.getByText(/Aguardando seu login/).first()).toBeVisible();
@@ -43,6 +62,8 @@ test("Caçador agente em 390px não transborda e comandar tem alvo de toque", as
   await entrarComo(page, tokens().admin);
   await page.goto("/cacador", { waitUntil: "networkidle" });
   await expect(page.getByRole("heading", { name: "Nova busca" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Módulos" })).toBeVisible();
+  await criteriosLegiveis(page);
   await semTransbordar(page);
   const enviar = page.getByRole("button", { name: "Enviar comando" });
   const caixa = await enviar.boundingBox();

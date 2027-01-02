@@ -113,15 +113,17 @@ export default function CacadorPage() {
         </label>
         <fieldset>
           <legend>Critérios do portfólio</legend>
-          {TERMOS_PORTFOLIO.map((termo) => (
-            <label key={termo} className="checkbox-label">
-              <input
-                type="checkbox" checked={termos.includes(termo)} disabled={!podeComandar}
-                onChange={(e) => setTermos(e.target.checked
-                  ? [...termos, termo] : termos.filter((t) => t !== termo))}
-              /> {termo}
-            </label>
-          ))}
+          <div className="criterios-portfolio">
+            {TERMOS_PORTFOLIO.map((termo) => (
+              <label key={termo} className="checkbox-label">
+                <input
+                  type="checkbox" checked={termos.includes(termo)} disabled={!podeComandar}
+                  onChange={(e) => setTermos(e.target.checked
+                    ? [...termos, termo] : termos.filter((t) => t !== termo))}
+                /> {termo}
+              </label>
+            ))}
+          </div>
         </fieldset>
         <label>
           Janela de publicação (dias)

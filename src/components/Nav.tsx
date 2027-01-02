@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 import { CANAIS_PROCUREMENT, CHANNELS } from "../domain/workspace";
 
 export interface PermissoesCasca {
@@ -77,8 +77,12 @@ function NavConteudo({
   permissoes?: PermissoesCasca;
 }) {
   const pathname = usePathname();
-  const search = useSearchParams();
-  const canal = search.get("canal");
+  // Sem useSearchParams: o menu não pode sumir atrás de um Suspense na
+  // exportação estática. O canal só destaca o item atual do Workspace e
+  // o menu só monta no cliente, depois da sessão confirmada.
+  const canal = typeof window === "undefined"
+    ? null
+    : new URLSearchParams(window.location.search).get("canal");
   const restrito = papelCodigo === "procurement";
   const canais = restrito ? CANAIS_PROCUREMENT : CHANNELS;
   const canalAtual = canal && (canais as readonly string[]).includes(canal) ? canal : canais[0];
@@ -221,9 +225,5 @@ export function Nav(props: {
   papelCodigo?: string;
   permissoes?: PermissoesCasca;
 }) {
-  return (
-    <Suspense fallback={null}>
-      <NavConteudo {...props} />
-    </Suspense>
-  );
+  return <NavConteudo {...props} />;
 }
