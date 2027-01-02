@@ -793,7 +793,7 @@ describe("inteligência offshore — API, papéis e importação", () => {
     const semDecisao = await importar(novaBase);
     expect(semDecisao.confirmacao.status).toBe(409);
     const decidida = await importar(novaBase, {
-      decisoesConflito: { [gemeos[0].chave]: "usar-planilha" },
+      decisoesConflito: { [gemeos[1].chave]: "usar-planilha" },
     });
     expect(decidida.confirmacao.status).toBe(200);
     const linhaPrincipal = banco().prepare(
