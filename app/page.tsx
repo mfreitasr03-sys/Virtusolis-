@@ -29,6 +29,89 @@ interface RespostaDashboard {
   };
 }
 
+interface RegistroOffshore {
+  id: string;
+  tipo: string;
+  dados: Record<string, string>;
+  prioridade: string;
+}
+
+// Posição ilustrativa do ponto de cada país no mapa; a contagem ao lado
+// é a dos registros importados na Inteligência Offshore, sem estimativa.
+const PONTO_PAIS: Record<string, [number, number]> = {
+  "Brasil": [168, 158],
+  "Argentina": [138, 238],
+  "Guiana": [158, 82],
+  "Colômbia": [118, 74],
+  "Equador": [98, 112],
+  "Peru": [104, 142],
+  "Venezuela": [140, 66],
+  "Uruguai": [152, 218],
+  "Suriname": [172, 84],
+  "Trinidad e Tobago": [152, 58],
+};
+
+function MapaAtlanticoSul({ registros }: { registros: RegistroOffshore[] }) {
+  const porPais = new Map<string, number>();
+  for (const registro of registros) {
+    const pais = (registro.dados["País"] ?? "").trim() || "País não informado";
+    porPais.set(pais, (porPais.get(pais) ?? 0) + 1);
+  }
+  const paises = [...porPais.entries()].sort((a, b) => b[1] - a[1]);
+  const maior = Math.max(1, ...paises.map(([, total]) => total));
+  const ativos = registros.filter((r) => r.tipo === "ativo").length;
+  const projetos = registros.filter((r) => r.tipo === "projeto").length;
+  const alta = registros.filter((r) => r.prioridade === "Alta").length;
+  return (
+    <Link className="card dashboard-mapa dashboard-card-link" href="/inteligencia-offshore"
+      aria-label="Inteligência Offshore: mapa do Atlântico Sul">
+      <div className="dashboard-mapa-texto">
+        <div className="dashboard-card-label">Inteligência Offshore</div>
+        <h2>Atlântico Sul</h2>
+        <p className="muted">
+          {registros.length === 0
+            ? "Nenhum registro importado ainda."
+            : `${registros.length} registros importados · ${ativos} ativos · ${projetos} projetos`}
+        </p>
+        {alta > 0 && <p className="dashboard-mapa-alta">{alta} com prioridade Alta</p>}
+        <ul className="dashboard-mapa-paises">
+          {paises.map(([pais, total]) => (
+            <li key={pais}><span>{pais}</span><strong>{total}</strong></li>
+          ))}
+        </ul>
+        <p className="dashboard-mapa-nota">
+          Pontos por país, posição ilustrativa. Contagem dos registros da planilha importada.
+        </p>
+      </div>
+      <svg className="dashboard-mapa-svg" viewBox="0 0 400 300" role="img"
+        aria-label={`Mapa do Atlântico Sul com ${registros.length} registros por país`}>
+        <defs>
+          <linearGradient id="mapa-aurora" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="#fbbf24" />
+            <stop offset="0.58" stopColor="#22d3ee" />
+            <stop offset="1" stopColor="#a78bfa" />
+          </linearGradient>
+        </defs>
+        <path className="mapa-continente" d="M96 58 L150 48 L196 78 L210 118 L188 168 L160 226 L138 282 L124 238 L104 188 L84 140 L78 96 Z" />
+        <path className="mapa-continente" d="M318 40 L384 30 L400 84 L386 150 L356 214 L330 262 L322 196 L306 128 L300 76 Z" />
+        {paises.map(([pais, total]) => {
+          const ponto = PONTO_PAIS[pais];
+          if (!ponto) return null;
+          const raio = 5 + Math.round((total / maior) * 9);
+          return (
+            <g key={pais} className="mapa-ponto">
+              <circle cx={ponto[0]} cy={ponto[1]} r={raio + 7} className="mapa-halo" />
+              <circle cx={ponto[0]} cy={ponto[1]} r={raio} fill="url(#mapa-aurora)" />
+              <text x={ponto[0]} y={ponto[1] + 4} textAnchor="middle">{total}</text>
+              <text x={ponto[0]} y={ponto[1] - raio - 10} textAnchor="middle" className="mapa-rotulo">{pais}</text>
+            </g>
+          );
+        })}
+      </svg>
+    </Link>
+  );
+}
+
 const brl = (valor: number) => valor.toLocaleString("pt-BR", {
   style: "currency", currency: "BRL", maximumFractionDigits: 0,
 });
@@ -69,6 +152,9 @@ export default function DashboardPage() {
   // nenhum dado da base vai nos arquivos publicados.
   const [dados, setDados] = useState<RespostaDashboard | null>(null);
   const [erro, setErro] = useState("");
+  // null = sem acesso à Inteligência Offshore (o servidor corta por
+  // papel); nesse caso o mapa nem aparece, sem erro na tela.
+  const [offshore, setOffshore] = useState<RegistroOffshore[] | null>(null);
 
   useEffect(() => {
     let vivo = true;
@@ -84,6 +170,13 @@ export default function DashboardPage() {
       .catch(() => {
         if (vivo) setErro("Não foi possível falar com o servidor para carregar os indicadores.");
       });
+    pedirApi<{ registros: RegistroOffshore[] }>("/api/inteligencia-offshore")
+      .then(({ status, corpo }) => {
+        if (vivo && status === 200 && Array.isArray(corpo.registros)) {
+          setOffshore(corpo.registros);
+        }
+      })
+      .catch(() => { /* mapa é complemento; o Dashboard segue sem ele */ });
     return () => { vivo = false; };
   }, []);
 
@@ -145,6 +238,8 @@ export default function DashboardPage() {
                 </Link>
               ))}
             </div>
+
+            {offshore && <MapaAtlanticoSul registros={offshore} />}
 
             <div className="dashboard-charts">
               <GraficoBarras titulo="Contas por prioridade" href="/radar" barras={dashboard.prioridades.map((item) => ({
