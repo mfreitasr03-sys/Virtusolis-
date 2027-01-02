@@ -3459,7 +3459,7 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
       Object.entries(dados).every(([campo, valor]) =>
         campo.length >= 1 && campo.length <= 100 && textoValido(valor, 5000));
     return (registro.tipo === "ativo" || registro.tipo === "projeto") &&
-        dadosValidos && textoValido(registro.prioridade, 40) &&
+        dadosValidos && PRIORIDADES_OFFSHORE.includes(registro.prioridade as string) &&
         textoValido(registro.justificativa, 2000) &&
         textoValido(registro.proximaAcao, 1000) &&
         textoValido(registro.observacoes, 3000) &&
@@ -6850,8 +6850,12 @@ function validarImportacaoOffshore(
       }
       const textos = campos as Record<string, string>;
       const id = (textos.ID ?? "").trim();
-      if (!id || id.length > 100) {
+      if (!id) {
         semId.push(`${aba}, linha ${linha}`);
+        continue;
+      }
+      if (id.length > 100) {
+        semId.push(`${aba}, linha ${linha} (ID com mais de 100 caracteres)`);
         continue;
       }
       if (vistos.has(id)) {
@@ -6864,27 +6868,32 @@ function validarImportacaoOffshore(
       for (const [campo, valor] of Object.entries(textos)) {
         const manual = Object.entries(CAMPOS_MANUAIS_OFFSHORE)
           .find(([, nomes]) => nomes.includes(campo))?.[0];
-        if (manual) manuais[manual] = valor.trim();
+        // Coluna manual duplicada por alias: vale a primeira preenchida.
+        if (manual) { if (!manuais[manual]) manuais[manual] = valor.trim(); }
         else if (campo !== "ID") dadosPlanilha[campo] = valor;
       }
-      if (!PRIORIDADES_OFFSHORE.includes(manuais.prioridade ?? "")) {
-        manuais.prioridade = "";
+      const prioridadeBruta = (manuais.prioridade ?? "").trim();
+      const prioridade = PRIORIDADES_OFFSHORE.find((opcao) =>
+        opcao.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") ===
+        prioridadeBruta.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+      if (prioridade === undefined ||
+          (manuais.justificativa ?? "").length > 2000 ||
+          (manuais.proximaAcao ?? "").length > 1000 ||
+          (manuais.observacoes ?? "").length > 3000) {
+        return { erro: `Campo manual inválido ou acima do limite na aba "${aba}", linha ${linha} (prioridade: Alta, Média, Baixa ou Não avaliada; justificativa até 2000, próxima ação até 1000, observações até 3000 caracteres). Nada foi gravado.` };
       }
+      manuais.prioridade = prioridade;
       const dadosOrdenados = Object.fromEntries(
         Object.entries(dadosPlanilha).sort(([a], [b]) => a.localeCompare(b)),
       );
       registros.push({ id, tipo, linha: linha as number, dados: dadosOrdenados, manuais });
     }
   }
-  if (semId.length > 0) {
-    return {
-      erro: `Importação recusada: linha sem ID (a coluna ID é obrigatória) em ${semId.join("; ")}. Nada foi gravado.`,
-    };
-  }
-  if (repetidos.length > 0) {
-    return {
-      erro: `Importação recusada: ID repetido em ${repetidos.join("; ")}. Nada foi gravado.`,
-    };
+  if (semId.length > 0 || repetidos.length > 0) {
+    const partes: string[] = [];
+    if (semId.length > 0) partes.push(`linha sem ID válido (a coluna ID é obrigatória) em ${semId.join("; ")}`);
+    if (repetidos.length > 0) partes.push(`ID repetido em ${repetidos.join("; ")}`);
+    return { erro: `Importação recusada: ${partes.join("; ")}. Nada foi gravado.` };
   }
   if (registros.length === 0) {
     return { erro: "A planilha não tem linhas nas duas abas. Nada foi gravado." };

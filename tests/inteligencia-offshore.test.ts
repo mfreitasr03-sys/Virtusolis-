@@ -267,4 +267,30 @@ describe("inteligência offshore enxuta", () => {
     ).get() as { total: number };
     expect(total.total).toBe(2);
   });
+  it("campo manual acima do limite recusa tudo e ID ausente+repetido vêm juntos", async () => {
+    const longa = planilha();
+    (longa.ativos[0].dados as Record<string, string>)["Justificativa da prioridade"] = "x".repeat(2001);
+    const recusada = await ambiente.pedir("/api/inteligencia-offshore/confirmar", {
+      metodo: "POST", email: ADMIN, corpo: longa,
+    });
+    expect(recusada.status).toBe(422);
+    const mista = {
+      ativos: [
+        { linha: 2, dados: { ID: "", País: "Brasil" } },
+        { linha: 3, dados: { ID: "dup", País: "Brasil" } },
+        { linha: 4, dados: { ID: "dup", País: "Brasil" } },
+      ],
+      projetos: [],
+    };
+    const resposta = await ambiente.pedir("/api/inteligencia-offshore/confirmar", {
+      metodo: "POST", email: ADMIN, corpo: mista,
+    });
+    expect(resposta.status).toBe(422);
+    expect(JSON.stringify(resposta.corpo)).toContain("linha 2");
+    expect(JSON.stringify(resposta.corpo)).toContain("ID repetido");
+    const total = ambiente.banco.prepare(
+      "SELECT COUNT(*) AS total FROM offshore_registros",
+    ).get() as { total: number };
+    expect(total.total).toBe(0);
+  });
 });

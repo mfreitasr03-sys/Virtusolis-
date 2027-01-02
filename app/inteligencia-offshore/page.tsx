@@ -275,9 +275,9 @@ export default function InteligenciaOffshore() {
                 Novos: {previa.novos} · Alterados: {previa.alterados} ·{" "}
                 Inalterados: {previa.inalterados} · Ausentes mantidos: {previa.ausentes}
               </p>
-              {previa.idsNovos.length > 0 && <p className="muted">Novos: {previa.idsNovos.join(", ")}</p>}
-              {previa.idsAlterados.length > 0 && <p className="muted">Alterados: {previa.idsAlterados.join(", ")}</p>}
-              {previa.idsAusentes.length > 0 && <p className="muted">Ausentes: {previa.idsAusentes.join(", ")}</p>}
+              {previa.idsNovos.length > 0 && <p className="muted">Novos: {previa.idsNovos.join(", ")}{previa.novos > previa.idsNovos.length ? ` … e mais ${previa.novos - previa.idsNovos.length}` : ""}</p>}
+              {previa.idsAlterados.length > 0 && <p className="muted">Alterados: {previa.idsAlterados.join(", ")}{previa.alterados > previa.idsAlterados.length ? ` … e mais ${previa.alterados - previa.idsAlterados.length}` : ""}</p>}
+              {previa.idsAusentes.length > 0 && <p className="muted">Ausentes: {previa.idsAusentes.join(", ")}{previa.ausentes > previa.idsAusentes.length ? ` … e mais ${previa.ausentes - previa.idsAusentes.length}` : ""}</p>}
               <div className="row-actions">
                 <button type="button" className="btn primary" disabled={ocupado} onClick={confirmarImportacao}>
                   Confirmar importação
