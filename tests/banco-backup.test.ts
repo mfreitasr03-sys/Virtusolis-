@@ -42,6 +42,7 @@ function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
   }
   banco.exec(readFileSync("migrations/0018_feed_offshore.sql", "utf8"));
   banco.exec(readFileSync("migrations/0019_limpeza_apagados_teste.sql", "utf8"));
+  banco.exec(readFileSync("migrations/0020_inteligencia_offshore.sql", "utf8"));
   banco.prepare(
     "INSERT INTO radar_contas (id, nome, prioridade, ativo, dados, versao, atualizado_em) VALUES (?, ?, 'A', 1, ?, 1, ?)",
   ).run("conta-exemplo", "Conta Exemplo", JSON.stringify({
@@ -206,7 +207,7 @@ function arquivoManual(
     exportadoEm: "2026-12-17T12:00:00.000Z",
     dados: {
       rfqs: [], oportunidades: [], workspace: [], autores: [], vinculos: [],
-      gestao90: [], cotacoes: [], cotacoesHistorico: [], feedItens: [], feedSalvos: [], ...parcial,
+      gestao90: [], cotacoes: [], cotacoesHistorico: [], feedItens: [], feedSalvos: [], offshore: [], ...parcial,
     } as ArquivoBackup["dados"],
   };
 }
@@ -1074,7 +1075,7 @@ describe("Backup compartilhado no banco", () => {
     const exportado = await exportarBackupCompartilhado(ambiente.pedirCliente());
     if (!exportado.ok) throw new Error(exportado.aviso);
     const arquivo = exportado.arquivo;
-    expect(arquivo.versao).toBe(5);
+    expect(arquivo.versao).toBe(6);
     expect(arquivo.dados.cotacoes).toHaveLength(2);
     expect(arquivo.dados.cotacoesHistorico).toHaveLength(6);
     expect(arquivo.dados.cotacoes.find((c) => c.id === cotacaoId)).toMatchObject({
@@ -1199,10 +1200,10 @@ describe("Backup compartilhado no banco", () => {
       expect("aviso" in recusadaHistorico && recusadaHistorico.aviso)
         .toContain("não contém Cotações");
     }
-    const v6 = lerArquivoBackup(JSON.stringify({
-      sistema: "virtusolis-ai-hub", versao: 6, dados: {},
+    const v7 = lerArquivoBackup(JSON.stringify({
+      sistema: "virtusolis-ai-hub", versao: 7, dados: {},
     }));
-    expect("aviso" in v6 && v6.aviso).toContain("desconhecida");
+    expect("aviso" in v7 && v7.aviso).toContain("desconhecida");
   });
 
   it("cotação e histórico inválidos bloqueiam tudo e a soma fecha", async () => {

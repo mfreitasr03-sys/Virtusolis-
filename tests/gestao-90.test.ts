@@ -41,6 +41,7 @@ describe("Gestão 90 dias", () => {
       banco.exec(readFileSync(`migrations/${arquivo}`, "utf8"));
     banco.exec(readFileSync("migrations/0018_feed_offshore.sql", "utf8"));
     banco.exec(readFileSync("migrations/0019_limpeza_apagados_teste.sql", "utf8"));
+  banco.exec(readFileSync("migrations/0020_inteligencia_offshore.sql", "utf8"));
     const db = {
       prepare(sql: string) {
         const comando = banco.prepare(sql); let valores: unknown[] = [];
@@ -132,7 +133,7 @@ describe("Gestão 90 dias", () => {
     const resultado = await exportarBackupCompartilhado(pedirBackup as never);
     expect(resultado.ok).toBe(true);
     if (!resultado.ok) return;
-    expect(resultado.arquivo.versao).toBe(5);
+    expect(resultado.arquivo.versao).toBe(6);
     expect(resultado.arquivo.dados.gestao90).toHaveLength(1);
     expect(JSON.stringify(resultado.arquivo)).not.toContain("segredo-pessoal");
     const v2 = lerArquivoBackup(JSON.stringify({ sistema: "virtusolis-ai-hub", versao: 2, exportadoEm: "", dados: {} }));

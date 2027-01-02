@@ -122,14 +122,15 @@ const PERMISSOES: Record<
     cacador: "comandar" | "ver" | "nenhum";
     cotacoes: "comercial" | "compras" | "ambos" | "nenhum";
     feed: boolean;
+    inteligencia: "admin" | "consulta" | "comercial" | "nenhum";
   }
 > = {
-  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true, cacador: "comandar", cotacoes: "ambos" , feed: true },
-  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true, cacador: "comandar", cotacoes: "comercial" , feed: true },
-  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "comandar", cotacoes: "comercial" , feed: true },
-  procurement: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "compras" , feed: false },
-  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" , feed: false },
-  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" , feed: false },
+  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true, cacador: "comandar", cotacoes: "ambos" , feed: true, inteligencia: "admin" },
+  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true, cacador: "comandar", cotacoes: "comercial" , feed: true, inteligencia: "consulta" },
+  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "comandar", cotacoes: "comercial" , feed: true, inteligencia: "comercial" },
+  procurement: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "compras" , feed: false, inteligencia: "nenhum" },
+  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" , feed: false, inteligencia: "nenhum" },
+  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" , feed: false, inteligencia: "nenhum" },
 };
 
 /** Procurement é negado por padrão: só os canais de Compras do Workspace. */
@@ -2956,7 +2957,7 @@ async function atenderWorkspace(
 // quando. O arquivo pode ter sido alterado à mão: a autoria dele é
 // exibida, mas não vale como prova.
 
-const BACKUP_VERSAO = 5;
+const BACKUP_VERSAO = 6;
 const LIMITE_CORPO_PARTE = 1_900_000;
 const LIMITE_BLOCO_BYTES = 2_000_000;
 const MAX_PARTES = 1_000;
@@ -2976,10 +2977,10 @@ const CANAL_DA_ORIGEM: Record<string, string> = {
 
 type TipoBackup =
   | "rfqs" | "oportunidades" | "workspace" | "autores" | "vinculos" | "gestao90"
-  | "cotacoes" | "cotacoesHistorico" | "feedItens" | "feedSalvos";
+  | "cotacoes" | "cotacoesHistorico" | "feedItens" | "feedSalvos" | "offshore";
 const TIPOS_BACKUP: TipoBackup[] = [
   "rfqs", "oportunidades", "workspace", "autores", "vinculos", "gestao90",
-  "cotacoes", "cotacoesHistorico", "feedItens", "feedSalvos",
+  "cotacoes", "cotacoesHistorico", "feedItens", "feedSalvos", "offshore",
 ];
 
 interface MarcaBackup {
@@ -2993,6 +2994,7 @@ interface MarcaBackup {
   cotacoesHistorico: [number, number];
   feedItens: [number, number];
   feedSalvos: [number, number];
+  offshore: [number, number];
 }
 
 async function marcaBackup(env: Env): Promise<MarcaBackup> {
@@ -3014,6 +3016,8 @@ async function marcaBackup(env: Env): Promise<MarcaBackup> {
        (SELECT COALESCE(SUM(relevancia), 0) FROM feed_itens) AS feed_itens_relevancia,
        (SELECT COUNT(*) FROM feed_salvos) AS feed_salvos_total,
        (SELECT COALESCE(SUM(salvo + sinal), 0) FROM feed_salvos) AS feed_salvos_marcas,
+       (SELECT COUNT(*) FROM offshore_registros) AS offshore_total,
+       (SELECT COALESCE(SUM(LENGTH(dados) + LENGTH(prioridade) + LENGTH(justificativa) + LENGTH(proxima_acao) + LENGTH(observacoes)), 0) FROM offshore_registros) AS offshore_tamanho,
        (SELECT COALESCE(GROUP_CONCAT(autor_id || '>' || pessoa_id || '>' ||
           vinculado_por || '>' || vinculado_em, '|'), '')
         FROM (SELECT * FROM vinculos_autor_backup ORDER BY autor_id)) AS vinculos`,
@@ -3033,6 +3037,7 @@ async function marcaBackup(env: Env): Promise<MarcaBackup> {
     cotacoesHistorico: [Number(l.historico_total ?? 0), 0],
     feedItens: [Number(l.feed_itens_total ?? 0), Number(l.feed_itens_relevancia ?? 0)],
     feedSalvos: [Number(l.feed_salvos_total ?? 0), Number(l.feed_salvos_marcas ?? 0)],
+    offshore: [Number(l.offshore_total ?? 0), Number(l.offshore_tamanho ?? 0)],
   };
 }
 
@@ -3228,6 +3233,19 @@ async function exportarBackup(request: Request, env: Env): Promise<Response> {
       salvo: linha.salvo === 1, sinal: linha.sinal === 1,
       atualizadoEm: linha.atualizado_em,
     }));
+  } else if (tipo === "offshore") {
+    const { results } = await env.DB.prepare(
+      "SELECT * FROM offshore_registros WHERE id > ? ORDER BY id LIMIT ?",
+    )
+      .bind(depois, limite)
+      .all<Record<string, unknown>>();
+    itens = results.map((linha) => ({
+      id: linha.id, tipo: linha.tipo,
+      dados: JSON.parse(String(linha.dados)),
+      prioridade: linha.prioridade, justificativa: linha.justificativa,
+      proximaAcao: linha.proxima_acao, observacoes: linha.observacoes,
+      atualizadoEm: linha.atualizado_em,
+    }));
   } else {
     const { results } = await env.DB.prepare(
       "SELECT * FROM workspace_itens WHERE id > ? ORDER BY id LIMIT ?",
@@ -3280,6 +3298,7 @@ const CAMPOS_BACKUP: Record<TipoBackup, string[]> = {
     "contaCitada", "produto", "publicadoEm", "coletadoEm",
   ],
   feedSalvos: ["id", "pessoaId", "itemId", "salvo", "sinal", "atualizadoEm"],
+  offshore: ["id", "tipo", "dados", "prioridade", "justificativa", "proximaAcao", "observacoes", "atualizadoEm"],
 };
 
 function comprimento(texto: string): number {
@@ -3429,6 +3448,21 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
         registro.id === `${registro.pessoaId}|${registro.itemId}` &&
         typeof registro.salvo === "boolean" &&
         typeof registro.sinal === "boolean" &&
+        dataValida(registro.atualizadoEm)
+      ? { invalido: false, regraDiferente: false }
+      : invalido;
+  }
+  if (tipo === "offshore") {
+    const dados = registro.dados;
+    const dadosValidos = typeof dados === "object" && dados !== null &&
+      !Array.isArray(dados) && Object.keys(dados).length <= 60 &&
+      Object.entries(dados).every(([campo, valor]) =>
+        campo.length >= 1 && campo.length <= 100 && textoValido(valor, 5000));
+    return (registro.tipo === "ativo" || registro.tipo === "projeto") &&
+        dadosValidos && PRIORIDADES_OFFSHORE.includes(registro.prioridade as string) &&
+        textoValido(registro.justificativa, 2000) &&
+        textoValido(registro.proximaAcao, 1000) &&
+        textoValido(registro.observacoes, 3000) &&
         dataValida(registro.atualizadoEm)
       ? { invalido: false, regraDiferente: false }
       : invalido;
@@ -3608,7 +3642,7 @@ async function iniciarRestauracao(
 ): Promise<Response> {
   const corpo = await lerCorpo(request);
   if (corpo instanceof Response) return corpo;
-  if (corpo.versao !== BACKUP_VERSAO && corpo.versao !== 2 && corpo.versao !== 3 && corpo.versao !== 4) {
+  if (corpo.versao !== BACKUP_VERSAO && corpo.versao !== 2 && corpo.versao !== 3 && corpo.versao !== 4 && corpo.versao !== 5) {
     return erro(
       corpo.versao === 1
         ? "Este é o arquivo antigo do navegador, que não entra na restauração compartilhada: ele não tem os ids, a autoria e as datas do banco. Exporte o backup compartilhado e restaure esse arquivo."
@@ -3684,6 +3718,12 @@ async function receberParte(request: Request, env: Env, ator: Pessoa): Promise<R
        (Array.isArray(bloco.feedSalvos) && bloco.feedSalvos.length > 0))) {
     return erro(
       `Arquivo versão ${atual.versao_arquivo ?? 2} não contém o Feed Offshore. Nada foi restaurado.`,
+      400,
+    );
+  }
+  if ((atual.versao_arquivo ?? 2) < 6 && Array.isArray(bloco.offshore) && bloco.offshore.length > 0) {
+    return erro(
+      `Arquivo versão ${atual.versao_arquivo ?? 2} não contém Inteligência Offshore. Nada foi restaurado.`,
       400,
     );
   }
@@ -3787,6 +3827,10 @@ const IGUAL_BACKUP: Record<string, string> = {
     e.relevancia = ${JE("relevancia")} AND
     e.conta_citada IS ${JE("contaCitada")} AND e.produto IS ${JE("produto")} AND
     e.publicado_em IS ${JE("publicadoEm")} AND e.coletado_em = ${JE("coletadoEm")}`,
+  offshore: `e.tipo = ${JE("tipo")} AND e.dados = ${JE("dados")} AND
+    e.prioridade = ${JE("prioridade")} AND e.justificativa = ${JE("justificativa")} AND
+    e.proxima_acao = ${JE("proximaAcao")} AND e.observacoes = ${JE("observacoes")} AND
+    e.atualizado_em = ${JE("atualizadoEm")}`,
   cotacoesHistorico: `e.cotacao_id = ${JE("cotacaoId")} AND
     e.acao = ${JE("acao")} AND e.de_status IS ${JE("deStatus")} AND
     e.para_status IS ${JE("paraStatus")} AND e.motivo = ${JE("motivo")} AND
@@ -3799,6 +3843,7 @@ const TABELA_BACKUP: Record<string, string> = {
   cotacoes: "cotacoes",
   cotacoesHistorico: "cotacoes_historico",
   feedItens: "feed_itens",
+  offshore: "offshore_registros",
 };
 const ITENS_ARQUIVO = (tipo: string) =>
   `(SELECT value AS item FROM backup_partes p, json_each(p.bloco, '$.${tipo}')) f`;
@@ -3915,7 +3960,7 @@ async function conferirRestauracao(
   // Categorias exclusivas: inválido (formato ou duplicado) aparece só como
   // inválido; novos + iguais + diferentes + inválidos fecha com o total
   // do arquivo em cada tipo.
-  for (const tipo of ["rfqs", "oportunidades", "workspace", "cotacoes", "feedItens"] as const) {
+  for (const tipo of ["rfqs", "oportunidades", "workspace", "cotacoes", "feedItens", "offshore"] as const) {
     const linha = await env.DB.prepare(
       `SELECT COUNT(*) AS total,
          COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND e.id IS NULL THEN 1 ELSE 0 END), 0) AS novos,
@@ -4157,7 +4202,7 @@ async function conferirRestauracao(
     totais.workspace.novos * 4 + totais.autores.novos * 2 +
     totais.vinculos.novos * 2 + totais.gestao90.novos * 2 +
     totais.cotacoes.novos * 5 + totais.cotacoesHistorico.novos * 3 +
-    totais.feedItens.novos * 3 + totais.feedSalvos.novos * 2 +
+    totais.feedItens.novos * 3 + totais.feedSalvos.novos * 2 + totais.offshore.novos * 2 +
     atual.total_partes + 1;
   const conferencia = {
     totais,
@@ -4425,6 +4470,17 @@ async function confirmarRestauracao(
            AND NOT EXISTS (
              SELECT 1 FROM feed_salvos e
              WHERE e.pessoa_id = ${JE("pessoaId")} AND e.item_id = ${JE("itemId")})`,
+      ).bind(),
+      env.DB.prepare(
+        `INSERT INTO offshore_registros (id, tipo, dados, prioridade,
+           justificativa, proxima_acao, observacoes, atualizado_em)
+         SELECT ${JE("id")}, ${JE("tipo")}, ${JE("dados")}, ${JE("prioridade")},
+           ${JE("justificativa")}, ${JE("proximaAcao")}, ${JE("observacoes")},
+           ${JE("atualizadoEm")}
+         FROM ${ITENS_ARQUIVO("offshore")}
+         WHERE COALESCE(json_extract(f.item, '$._invalido'), 0) <> 1
+           AND NOT EXISTS (
+             SELECT 1 FROM offshore_registros e WHERE e.id = ${JE("id")})`,
       ).bind(),
       env.DB.prepare("DELETE FROM backup_partes").bind(),
       env.DB.prepare(
@@ -6715,6 +6771,245 @@ async function atenderFeed(request: Request, env: Env, ator: Pessoa, resto: stri
   return erro("Rota de API não encontrada.", 404);
 }
 
+
+// --- Inteligência Offshore (V1 enxuta) --------------------------------------
+//
+// Ativos e projetos numa tabela só, identidade pela coluna ID da
+// planilha. A prévia não grava; a confirmação grava em um batch (tudo
+// ou nada) e nunca toca nos campos manuais de registro existente.
+// Ausente da planilha continua no banco. Confiança e fonte são texto
+// da planilha, exibidos sem cálculo.
+
+const PRIORIDADES_OFFSHORE = ["", "Alta", "Média", "Baixa", "Não avaliada"];
+const CAMPOS_MANUAIS_OFFSHORE: Record<string, string[]> = {
+  prioridade: ["Prioridade", "Prioridade comercial sugerida"],
+  justificativa: ["Justificativa", "Justificativa da prioridade"],
+  proximaAcao: ["Próxima ação", "Próxima ação comercial", "Ação comercial sugerida"],
+  observacoes: ["Observações"],
+};
+
+interface LinhaOffshore {
+  id: string; tipo: string; dados: string; prioridade: string;
+  justificativa: string; proxima_acao: string; observacoes: string;
+  atualizado_em: string;
+}
+
+interface RegistroImportado {
+  id: string; tipo: "ativo" | "projeto"; linha: number;
+  dados: Record<string, string>; manuais: Record<string, string>;
+}
+
+function registroOffshorePublico(linha: LinhaOffshore) {
+  return {
+    id: linha.id, tipo: linha.tipo,
+    dados: JSON.parse(linha.dados) as Record<string, string>,
+    prioridade: linha.prioridade, justificativa: linha.justificativa,
+    proximaAcao: linha.proxima_acao, observacoes: linha.observacoes,
+    atualizadoEm: linha.atualizado_em,
+  };
+}
+
+async function registrosOffshore(env: Env): Promise<LinhaOffshore[]> {
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM offshore_registros ORDER BY tipo, id",
+  ).bind().all<LinhaOffshore>();
+  return results;
+}
+
+/** Valida a planilha convertida; qualquer problema recusa tudo. */
+function validarImportacaoOffshore(
+  corpo: Record<string, unknown>,
+): { registros: RegistroImportado[] } | { erro: string } {
+  const registros: RegistroImportado[] = [];
+  const vistos = new Map<string, string>();
+  const semId: string[] = [];
+  const repetidos: string[] = [];
+  for (const [chave, tipo, aba] of [
+    ["ativos", "ativo", "Ativos em operação"],
+    ["projetos", "projeto", "Projetos e novas unidades"],
+  ] as const) {
+    const linhas = corpo[chave];
+    if (!Array.isArray(linhas)) {
+      return { erro: `A aba "${aba}" não veio na planilha. Nada foi gravado.` };
+    }
+    for (const item of linhas) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) {
+        return { erro: `Linha inválida na aba "${aba}". Nada foi gravado.` };
+      }
+      const { linha, dados } = item as { linha?: unknown; dados?: unknown };
+      if (!Number.isInteger(linha) || (linha as number) < 2 ||
+          typeof dados !== "object" || dados === null || Array.isArray(dados)) {
+        return { erro: `Linha inválida na aba "${aba}". Nada foi gravado.` };
+      }
+      const campos = dados as Record<string, unknown>;
+      if (Object.keys(campos).length > 60 ||
+          Object.entries(campos).some(([campo, valor]) =>
+            campo.trim() === "" || campo.length > 100 ||
+            typeof valor !== "string" || valor.length > 5000)) {
+        return { erro: `Campo inválido na aba "${aba}", linha ${linha}. Nada foi gravado.` };
+      }
+      const textos = campos as Record<string, string>;
+      const id = (textos.ID ?? "").trim();
+      if (!id) {
+        semId.push(`${aba}, linha ${linha}`);
+        continue;
+      }
+      if (id.length > 100) {
+        semId.push(`${aba}, linha ${linha} (ID com mais de 100 caracteres)`);
+        continue;
+      }
+      if (vistos.has(id)) {
+        repetidos.push(`${aba}, linha ${linha} (ID ${id}, já na ${vistos.get(id)})`);
+        continue;
+      }
+      vistos.set(id, `${aba}, linha ${linha}`);
+      const manuais: Record<string, string> = {};
+      const dadosPlanilha: Record<string, string> = {};
+      for (const [campo, valor] of Object.entries(textos)) {
+        const manual = Object.entries(CAMPOS_MANUAIS_OFFSHORE)
+          .find(([, nomes]) => nomes.includes(campo))?.[0];
+        // Coluna manual duplicada por alias: vale a primeira preenchida.
+        if (manual) { if (!manuais[manual]) manuais[manual] = valor.trim(); }
+        else if (campo !== "ID") dadosPlanilha[campo] = valor;
+      }
+      const prioridadeBruta = (manuais.prioridade ?? "").trim();
+      const prioridade = PRIORIDADES_OFFSHORE.find((opcao) =>
+        opcao.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") ===
+        prioridadeBruta.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+      if (prioridade === undefined ||
+          (manuais.justificativa ?? "").length > 2000 ||
+          (manuais.proximaAcao ?? "").length > 1000 ||
+          (manuais.observacoes ?? "").length > 3000) {
+        return { erro: `Campo manual inválido ou acima do limite na aba "${aba}", linha ${linha} (prioridade: Alta, Média, Baixa ou Não avaliada; justificativa até 2000, próxima ação até 1000, observações até 3000 caracteres). Nada foi gravado.` };
+      }
+      manuais.prioridade = prioridade;
+      const dadosOrdenados = Object.fromEntries(
+        Object.entries(dadosPlanilha).sort(([a], [b]) => a.localeCompare(b)),
+      );
+      registros.push({ id, tipo, linha: linha as number, dados: dadosOrdenados, manuais });
+    }
+  }
+  if (semId.length > 0 || repetidos.length > 0) {
+    const partes: string[] = [];
+    if (semId.length > 0) partes.push(`linha sem ID válido (a coluna ID é obrigatória) em ${semId.join("; ")}`);
+    if (repetidos.length > 0) partes.push(`ID repetido em ${repetidos.join("; ")}`);
+    return { erro: `Importação recusada: ${partes.join("; ")}. Nada foi gravado.` };
+  }
+  if (registros.length === 0) {
+    return { erro: "A planilha não tem linhas nas duas abas. Nada foi gravado." };
+  }
+  if (registros.length > 2000) {
+    return { erro: "A planilha tem linhas demais para esta importação. Nada foi gravado." };
+  }
+  return { registros };
+}
+
+function previaOffshore(registros: RegistroImportado[], atuais: LinhaOffshore[]) {
+  const porId = new Map(atuais.map((linha) => [linha.id, linha]));
+  const novos: string[] = [];
+  const alterados: string[] = [];
+  for (const registro of registros) {
+    const atual = porId.get(registro.id);
+    if (!atual) novos.push(registro.id);
+    else if (atual.tipo !== registro.tipo ||
+        atual.dados !== JSON.stringify(registro.dados)) alterados.push(registro.id);
+  }
+  const importados = new Set(registros.map((r) => r.id));
+  const ausentes = atuais.filter((linha) => !importados.has(linha.id)).map((l) => l.id);
+  return {
+    novos: novos.length, alterados: alterados.length,
+    ausentes: ausentes.length,
+    inalterados: registros.length - novos.length - alterados.length,
+    idsNovos: novos.slice(0, 50), idsAlterados: alterados.slice(0, 50),
+    idsAusentes: ausentes.slice(0, 50),
+  };
+}
+
+async function atenderInteligenciaOffshore(
+  request: Request, env: Env, ator: Pessoa, resto: string,
+): Promise<Response> {
+  const nivel = PERMISSOES[ator.papel].inteligencia;
+  if (nivel === "nenhum") {
+    return erro("Seu papel não acessa a Inteligência Offshore.", 403);
+  }
+  if (resto === "" && request.method === "GET") {
+    const linhas = await registrosOffshore(env);
+    return json({
+      registros: linhas.map(registroOffshorePublico),
+      podeImportar: nivel === "admin",
+      podeEditar: nivel === "admin" || nivel === "comercial",
+    });
+  }
+  if ((resto === "/previa" || resto === "/confirmar") && request.method === "POST") {
+    if (nivel !== "admin") {
+      return erro("Só o administrador importa a planilha.", 403);
+    }
+    const corpo = await lerCorpo(request, LIMITE_CORPO_PARTE);
+    if (corpo instanceof Response) return corpo;
+    const validado = validarImportacaoOffshore(corpo);
+    if ("erro" in validado) return erro(validado.erro, 422);
+    const atuais = await registrosOffshore(env);
+    const previa = previaOffshore(validado.registros, atuais);
+    if (resto === "/previa") return json({ previa });
+    const agora = new Date().toISOString();
+    try {
+      // Um batch só: falha no meio não deixa importação pela metade.
+      // No conflito, só tipo e dados da planilha mudam; os campos
+      // manuais do registro existente ficam como estão.
+      await env.DB.batch(validado.registros.map((registro) =>
+        env.DB.prepare(
+          `INSERT INTO offshore_registros
+             (id, tipo, dados, prioridade, justificativa, proxima_acao,
+              observacoes, atualizado_em)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             tipo = excluded.tipo, dados = excluded.dados,
+             atualizado_em = excluded.atualizado_em`,
+        ).bind(
+          registro.id, registro.tipo, JSON.stringify(registro.dados),
+          registro.manuais.prioridade ?? "", registro.manuais.justificativa ?? "",
+          registro.manuais.proximaAcao ?? "", registro.manuais.observacoes ?? "",
+          agora,
+        ),
+      ));
+    } catch (problema) {
+      return erroDoBanco(problema);
+    }
+    return json({
+      aviso: `Importação concluída: ${previa.novos} novo(s), ${previa.alterados} alterado(s), ${previa.ausentes} ausente(s) mantido(s) no banco.`,
+      previa,
+    });
+  }
+  const edicao = resto.match(/^\/([^/]+)$/);
+  if (edicao && request.method === "PATCH") {
+    if (nivel !== "admin" && nivel !== "comercial") {
+      return erro("Seu papel só consulta a Inteligência Offshore.", 403);
+    }
+    const id = decodificarId(edicao[1]);
+    if (id === null) return erro("Endereço inválido.", 400);
+    const corpo = await lerCorpo(request);
+    if (corpo instanceof Response) return corpo;
+    const permitidos = ["prioridade", "justificativa", "proximaAcao", "observacoes"];
+    if (Object.keys(corpo).some((campo) => !permitidos.includes(campo)) ||
+        !PRIORIDADES_OFFSHORE.includes(corpo.prioridade as string) ||
+        typeof corpo.justificativa !== "string" || corpo.justificativa.length > 2000 ||
+        typeof corpo.proximaAcao !== "string" || corpo.proximaAcao.length > 1000 ||
+        typeof corpo.observacoes !== "string" || corpo.observacoes.length > 3000) {
+      return erro("Informe só prioridade, justificativa, próxima ação e observações.", 400);
+    }
+    const resultado = await env.DB.prepare(
+      `UPDATE offshore_registros
+       SET prioridade = ?, justificativa = ?, proxima_acao = ?,
+           observacoes = ?, atualizado_em = ?
+       WHERE id = ?`,
+    ).bind(corpo.prioridade, corpo.justificativa, corpo.proximaAcao,
+      corpo.observacoes, new Date().toISOString(), id).run();
+    if (resultado.meta.changes === 0) return erro("Registro não encontrado.", 404);
+    return json({ aviso: "Salvo." });
+  }
+  return erro("Rota de API não encontrada.", 404);
+}
+
 // --- Rotas -----------------------------------------------------------------
 
 const worker = {
@@ -6896,6 +7191,11 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
   const cacador = url.pathname.match(/^\/api\/cacador(\/.*)?$/);
   if (cacador) {
     return atenderCacador(request, env, ator, cacador[1] ?? "");
+  }
+
+  const inteligencia = url.pathname.match(/^\/api\/inteligencia-offshore(\/.*)?$/);
+  if (inteligencia) {
+    return atenderInteligenciaOffshore(request, env, ator, inteligencia[1] ?? "");
   }
 
   const feed = url.pathname.match(/^\/api\/feed-offshore(\/.*)?$/);
