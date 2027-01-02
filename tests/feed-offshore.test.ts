@@ -441,7 +441,7 @@ describe("feed offshore — API e papéis", () => {
       pedir(caminho, { metodo, token: token("admin@exemplo.test"), corpo });
     const exportado = await exportarBackupCompartilhado(pedirAdmin as never);
     if (!exportado.ok) throw new Error(exportado.aviso);
-    expect(exportado.arquivo.versao).toBe(5);
+    expect(exportado.arquivo.versao).toBe(6);
     expect(exportado.arquivo.dados.feedItens.length).toBeGreaterThan(0);
     expect(exportado.arquivo.dados.feedSalvos).toHaveLength(1);
     banco().exec("DELETE FROM feed_salvos; DELETE FROM feed_itens;");
