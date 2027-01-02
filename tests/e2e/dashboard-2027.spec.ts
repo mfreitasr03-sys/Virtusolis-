@@ -42,20 +42,24 @@ test.beforeEach(async ({ request }) => {
   expect(importada.ok()).toBeTruthy();
 });
 
-test("Dashboard 2027 mostra mapa do Atlântico Sul com contagem real por país", async ({ page }) => {
+test("Dashboard 2027 mostra mapa da América do Sul com contagem real por país", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await entrarComo(page, tokens().admin);
   await page.goto("/", { waitUntil: "networkidle" });
 
-  const mapa = page.getByRole("link", { name: /Inteligência Offshore: mapa do Atlântico Sul/ });
+  const mapa = page.getByRole("link", { name: /Inteligência Offshore: mapa da América do Sul/ });
   await expect(mapa).toBeVisible();
   await expect(mapa).toHaveAttribute("href", "/inteligencia-offshore");
-  await expect(mapa.getByRole("heading", { name: "Atlântico Sul" })).toBeVisible();
+  await expect(mapa.getByRole("heading", { name: "América do Sul" })).toBeVisible();
   await expect(mapa.getByText(/registros importados/)).toBeVisible();
   await expect(mapa.locator(".dashboard-mapa-paises li", { hasText: "Brasil" })).toBeVisible();
   await expect(mapa.locator(".dashboard-mapa-paises li", { hasText: "Argentina" })).toBeVisible();
-  await expect(mapa.getByText(/contornos simplificados/)).toBeVisible();
-  await expect(mapa.locator("[data-continente]")).toHaveCount(2);
+  await expect(mapa.getByText(/mapa da América do Sul/)).toBeVisible();
+  await expect(mapa.locator(".dashboard-mapa-base")).toHaveAttribute("src", "/mapa-america-do-sul.svg");
+  await expect(mapa.locator(".dashboard-mapa-svg")).toHaveAttribute("viewBox", "0 0 800 1000");
+  await expect(mapa.getByText("África")).toHaveCount(0);
+  // Números dos marcadores vêm dos registros importados neste teste.
+  await expect(mapa.locator(".mapa-numero")).toHaveText(["2", "1", "1", "1", "1", "1", "1"]);
   const sobreposicoes = await mapa.locator(".mapa-rotulo").evaluateAll((rotulos) => {
     const caixas = rotulos.map((rotulo) => {
       const caixa = rotulo.getBoundingClientRect();
@@ -75,7 +79,7 @@ test("Dashboard 2027 celular não transborda e papel sem Inteligência não vê 
   await page.setViewportSize({ width: 390, height: 844 });
   await entrarComo(page, tokens().admin);
   await page.goto("/", { waitUntil: "networkidle" });
-  await expect(page.getByRole("heading", { name: "Atlântico Sul" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "América do Sul" })).toBeVisible();
   const overflow = await page.evaluate(
     () => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth,
   );
@@ -84,5 +88,5 @@ test("Dashboard 2027 celular não transborda e papel sem Inteligência não vê 
   await entrarComo(page, tokens().estagiaria);
   await page.goto("/", { waitUntil: "networkidle" });
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Atlântico Sul" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "América do Sul" })).toHaveCount(0);
 });
