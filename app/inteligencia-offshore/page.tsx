@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { foldText } from "../../src/domain/text";
 
 interface Registro {
@@ -83,19 +84,29 @@ function converterAba(
 }
 
 export default function InteligenciaOffshore() {
+  return (
+    <Suspense>
+      <InteligenciaOffshoreComUrl />
+    </Suspense>
+  );
+}
+
+function InteligenciaOffshoreComUrl() {
+  // Filtro de país vindo da URL (marcadores do mapa do Dashboard):
+  // sobrevive a atualizar a página e ao botão Voltar. A chave remonta
+  // o conteúdo quando o parâmetro muda por navegação.
+  const paisDaUrl = useSearchParams().get("pais") ?? "";
+  return <InteligenciaOffshoreConteudo key={paisDaUrl} paisInicial={paisDaUrl} />;
+}
+
+function InteligenciaOffshoreConteudo({ paisInicial }: { paisInicial: string }) {
   const [registros, setRegistros] = useState<Registro[]>([]);
   const [podeImportar, setPodeImportar] = useState(false);
   const [podeEditar, setPodeEditar] = useState(false);
   const [estado, setEstado] = useState("Carregando…");
   const [busca, setBusca] = useState("");
   const [tipo, setTipo] = useState("");
-  // Filtro de país vindo da URL (marcadores do mapa do Dashboard):
-  // sobrevive a atualizar a página e ao botão Voltar.
-  const [pais, setPais] = useState(() =>
-    typeof window === "undefined"
-      ? ""
-      : new URLSearchParams(window.location.search).get("pais") ?? "",
-  );
+  const [pais, setPais] = useState(paisInicial);
   const [operadora, setOperadora] = useState("");
   const [tipoUnidade, setTipoUnidade] = useState("");
   const [status, setStatus] = useState("");
