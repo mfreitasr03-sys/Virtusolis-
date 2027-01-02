@@ -388,6 +388,19 @@ export function converterPlanilhaOffshore(
 
   const problemas: string[] = [];
   const chavesVistas = new Set<string>();
+  // Grupo duplicado inteiro recebe sufixo: se só o segundo recebesse,
+  // reordenar a planilha trocaria quem fica com a chave base (e com a
+  // classificação manual dela).
+  const contagemChaveAtivo = new Map<string, number>();
+  for (const r of ativosBrutos) {
+    const baseChave = chaveAtivo({
+      sigla: r["Sigla ANP / ID regulatório"], pais: r["País"],
+      nome: r["Unidade / nome comercial"],
+      operadora: r["Operador do campo / ativo"], tipo: r["Tipo de unidade"],
+    });
+    contagemChaveAtivo.set(baseChave,
+      (contagemChaveAtivo.get(baseChave) ?? 0) + 1);
+  }
   const ativos: AtivoPlanilha[] = ativosBrutos.map((r, indice) => {
     const nome = r["Unidade / nome comercial"];
     if (!nome || !r["País"]) {
@@ -398,7 +411,8 @@ export function converterPlanilhaOffshore(
       operadora: r["Operador do campo / ativo"], tipo: r["Tipo de unidade"],
     };
     let chave = chaveAtivo(parcial);
-    if (chavesVistas.has(chave)) {
+    if ((contagemChaveAtivo.get(chave) ?? 0) > 1 ||
+        chavesVistas.has(chave)) {
       // Mesmo nome/sigla: sufixo pelo conteúdo que distingue, estável
       // mesmo se a planilha reordenar as linhas.
       chave = `${chave}#${sufixoDistincao([
@@ -466,6 +480,14 @@ export function converterPlanilhaOffshore(
   });
 
   const chavesProjetoVistas = new Set<string>();
+  const contagemChaveProjeto = new Map<string, number>();
+  for (const r of projetosBrutos) {
+    const baseChave = chaveProjeto({
+      pais: r["País"], nome: r["Projeto / unidade"],
+    });
+    contagemChaveProjeto.set(baseChave,
+      (contagemChaveProjeto.get(baseChave) ?? 0) + 1);
+  }
   const projetos: ProjetoPlanilha[] = projetosBrutos.map((r, indice) => {
     if (!r["Projeto / unidade"] || !r["País"]) {
       problemas.push(`Projetos, linha ${indice + 2}: país e projeto são obrigatórios.`);
@@ -473,7 +495,8 @@ export function converterPlanilhaOffshore(
     let chave = chaveProjeto({
       pais: r["País"], nome: r["Projeto / unidade"],
     });
-    if (chavesProjetoVistas.has(chave)) {
+    if ((contagemChaveProjeto.get(chave) ?? 0) > 1 ||
+        chavesProjetoVistas.has(chave)) {
       chave = `${chave}#${sufixoDistincao([
         r["Operador"], r["Campo / bloco"], r["Tipo"], r["Status"],
       ])}`;

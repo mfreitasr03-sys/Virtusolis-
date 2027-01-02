@@ -1065,11 +1065,16 @@ export function criarAtenderInteligencia(deps: Deps) {
           tipoNormalizado(txt(valores.tipo)), statusGrupo(txt(valores.status)),
           JSON.stringify(manuaisDepois), JSON.stringify(ativo.dadosOriginais),
           ativoDepois, importacaoId, agora, id));
-        const diferencas = diferencasAtivo(existente, ativo);
-        if (diferencas.length > 0 || existente.ativo !== 1) {
+        // Histórico só quando o valor efetivo muda: manter-Hub repetido
+        // não gera "alterado" a cada importação.
+        const camposMudados = COLUNAS_ATIVO
+          .filter(([, coluna]) =>
+            txt(existente[coluna]) !== txt(valores[coluna]))
+          .map(([campo]) => campo as string);
+        if (camposMudados.length > 0 || existente.ativo !== ativoDepois) {
           comandos.push(historicoStmt(env, "ativo", id, "importado-alterado",
             ator, agora, {
-              depois: diferencas.map((d) => d.campo).join(", ") ||
+              depois: camposMudados.join(", ") ||
                 "reativado pela planilha",
               importacaoId,
             }));
@@ -1173,8 +1178,8 @@ export function criarAtenderInteligencia(deps: Deps) {
           JSON.stringify(projeto.dadosOriginais),
           JSON.stringify(manuaisDepois), ativoDepois,
           importacaoId, agora, id));
-        const mudou = COLUNAS_PROJETO_APLICAR.some(([campo, coluna]) =>
-          txt(existente[coluna]) !== txt(projeto[campo]));
+        const mudou = COLUNAS_PROJETO_APLICAR.some(([, coluna]) =>
+          txt(existente[coluna]) !== txt(valores[coluna]));
         if (mudou || existente.ativo !== ativoDepois) {
           comandos.push(historicoStmt(env, "projeto", id,
             "importado-alterado", ator, agora,

@@ -621,11 +621,8 @@ describe("inteligência offshore — API, papéis e importação", () => {
       (item) => item.tabela === "offshore_ativos");
     if (!ativoItem) throw new Error("ativo deveria estar no backup");
     const registro = ativoItem.registro as Record<string, unknown>;
-    const clone = JSON.parse(JSON.stringify(ativoItem)) as
-      Record<string, unknown>;
-    (clone.registro as Record<string, unknown>).id =
-      "00000000-0000-4000-8000-000000000001";
-    clone.id = `offshore_ativos:${(clone.registro as Record<string, unknown>).id}`;
+    // Mesmo id, conteúdo diferente: conta diferente, não igual/novo.
+    registro.nome = "Nome Adulterado no Arquivo";
     const invalido = JSON.parse(JSON.stringify(ativoItem)) as
       Record<string, unknown>;
     (invalido.registro as Record<string, unknown>).id =
@@ -636,8 +633,7 @@ describe("inteligência offshore — API, papéis e importação", () => {
     invalido.id =
       `offshore_ativos:${(invalido.registro as Record<string, unknown>).id}`;
     expect(registro.chave).toBeTruthy();
-    adulterado.dados.inteligenciaOffshore.push(
-      clone as never, invalido as never);
+    adulterado.dados.inteligenciaOffshore.push(invalido as never);
     const conferencia = await prepararRestauracao(
       adulterado, () => {}, pedirAdmin as never);
     if (!("restauracaoId" in conferencia)) throw new Error(conferencia.aviso);

@@ -3237,16 +3237,33 @@ async function exportarBackup(request: Request, env: Env): Promise<Response> {
       ...autoriaArquivo(linha),
     }));
   } else if (tipo === "cotacoesHistorico") {
+    // Ordem cronológica de inserção (feito_em + rowid), não por id:
+    // ações no mesmo milissegundo mantêm a sequência real no arquivo.
+    const corte = depois.lastIndexOf("|");
+    const feitoCursor = corte > 0 ? depois.slice(0, corte) : "";
+    const rowidCursor = corte > 0 ? Number(depois.slice(corte + 1)) : 0;
+    if (depois && (corte <= 0 || !Number.isInteger(rowidCursor))) {
+      return erro("Cursor de exportação inválido.", 400);
+    }
     const { results } = await env.DB.prepare(
-      "SELECT * FROM cotacoes_historico WHERE id > ? ORDER BY id LIMIT ?",
+      `SELECT *, rowid AS _rowid FROM cotacoes_historico
+       WHERE feito_em > ? OR (feito_em = ? AND rowid > ?)
+       ORDER BY feito_em ASC, rowid ASC LIMIT ?`,
     )
-      .bind(depois, limite)
+      .bind(feitoCursor, feitoCursor, rowidCursor, limite)
       .all<Record<string, unknown>>();
     itens = results.map((linha) => ({
       id: linha.id, cotacaoId: linha.cotacao_id, acao: linha.acao,
       deStatus: linha.de_status ?? null, paraStatus: linha.para_status ?? null,
       motivo: linha.motivo, feitoPor: linha.feito_por, feitoEm: linha.feito_em,
     }));
+    const ultimo = results[results.length - 1];
+    return json({
+      itens,
+      proximoCursor: itens.length === limite && ultimo
+        ? `${String(ultimo.feito_em)}|${String(ultimo._rowid)}`
+        : null,
+    });
   } else if (tipo === "feedItens") {
     const { results } = await env.DB.prepare(
       "SELECT * FROM feed_itens WHERE id > ? ORDER BY id LIMIT ?",
@@ -4037,7 +4054,8 @@ const TABELA_BACKUP: Record<string, string> = {
   feedItens: "feed_itens",
 };
 const ITENS_ARQUIVO = (tipo: string) =>
-  `(SELECT value AS item FROM backup_partes p, json_each(p.bloco, '$.${tipo}')) f`;
+  `(SELECT j.value AS item, p.numero AS _parte, j.key AS _posicao
+    FROM backup_partes p, json_each(p.bloco, '$.${tipo}') j) f`;
 
 interface TotaisTipo {
   total: number;
@@ -4803,7 +4821,8 @@ async function confirmarRestauracao(
          WHERE NOT EXISTS (
              SELECT 1 FROM cotacoes_historico e WHERE e.id = ${JE("id")})
            AND EXISTS (
-             SELECT 1 FROM cotacoes c WHERE c.id = ${JE("cotacaoId")})`,
+             SELECT 1 FROM cotacoes c WHERE c.id = ${JE("cotacaoId")})
+         ORDER BY f._parte, f._posicao`,
       ).bind(),
       // Feed: item entra pelo id, sem colidir chave de dedupe nem URL;
       // salvo só com pessoa e item existentes (FK), sem sobrescrever.
