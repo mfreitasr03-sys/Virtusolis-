@@ -311,7 +311,8 @@ describe("inteligência offshore — API, papéis e importação", () => {
     const detalhe = await pedir(`/api/inteligencia-offshore/ativos/${id}`,
       { token: admin() });
     expect(JSON.stringify(detalhe.corpo)).toContain("Campo Corrigido");
-    expect(JSON.stringify(detalhe.corpo)).toContain("importado-alterado");
+    // Manter-Hub sem mudança efetiva não gera histórico de alterado.
+    expect(JSON.stringify(detalhe.corpo)).not.toContain("importado-alterado");
   });
 
   it("trava de remoção acima de 20% e reversão da última importação", async () => {
