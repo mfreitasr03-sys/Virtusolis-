@@ -36,58 +36,27 @@ interface RegistroOffshore {
   prioridade: string;
 }
 
-// Contornos simplificados a partir de coordenadas geográficas reais,
-// projetados em longitude/latitude para o Atlântico Sul ser reconhecível.
-const AMERICA_DO_SUL: [number, number][] = [
-  [-77, 7], [-75, 10], [-72, 12], [-68, 11], [-64, 10], [-60, 8],
-  [-55, 6], [-52, 5], [-50, 0], [-44, -3], [-35, -8], [-39, -13],
-  [-39, -18], [-40, -22], [-48, -26], [-52, -33], [-57, -38],
-  [-62, -39], [-65, -41], [-65, -45], [-67, -50], [-68, -52],
-  [-68, -55], [-71, -54], [-73, -50], [-73, -44], [-73, -37],
-  [-71, -30], [-70, -23], [-70, -18], [-75, -15], [-77, -12],
-  [-80, -5], [-80, 1], [-77, 4],
-];
-const AFRICA: [number, number][] = [
-  [-6, 35], [0, 36], [10, 37], [11, 34], [20, 32], [30, 31],
-  [32, 31], [34, 28], [35, 24], [38, 22], [40, 15], [43, 12],
-  [48, 11], [51, 12], [48, 5], [42, -2], [40, -10], [40, -18],
-  [36, -22], [33, -26], [28, -33], [20, -35], [18, -33],
-  [16, -28], [14, -22], [13, -18], [12, -15], [13, -10], [9, -1],
-  [9, 4], [6, 4], [3, 6], [-3, 5], [-8, 5], [-13, 8], [-17, 15],
-  [-17, 21], [-16, 24], [-13, 28], [-9, 31],
-];
-
-function projetar([longitude, latitude]: [number, number]): [number, number] {
-  return [55 + (longitude + 88) * 3.55, (38 - latitude) * 3.55];
-}
-
-function caminhoContinente(coordenadas: [number, number][]): string {
-  return coordenadas.map((coordenada, indice) => {
-    const [x, y] = projetar(coordenada);
-    return `${indice === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
-  }).join(" ") + " Z";
-}
-
-// Longitude/latitude aproximadas do país e deslocamento próprio do
-// rótulo, para países vizinhos não escreverem um sobre o outro.
+// Posições dos marcadores no viewBox 0 0 800 1000 do mapa anexo
+// (public/mapa-america-do-sul.svg, servido sem alterar os paths),
+// vindas de coordenadas.json. Rótulo com deslocamento próprio para
+// países vizinhos não escreverem um sobre o outro.
 const PONTO_PAIS: Record<string, {
-  coordenada: [number, number];
+  ponto: [number, number];
   rotulo: [number, number];
   ancora: "start" | "middle" | "end";
 }> = {
-  "Brasil": { coordenada: [-52, -10], rotulo: [20, 4], ancora: "start" },
-  "Argentina": { coordenada: [-64, -35], rotulo: [18, 12], ancora: "start" },
-  "Guiana": { coordenada: [-59, 5], rotulo: [18, -14], ancora: "start" },
-  "Colômbia": { coordenada: [-74, 4], rotulo: [-12, -16], ancora: "end" },
-  "Equador": { coordenada: [-78, -1], rotulo: [-12, 4], ancora: "end" },
-  "Peru": { coordenada: [-75, -9], rotulo: [-12, 12], ancora: "end" },
-  "Venezuela": { coordenada: [-66, 8], rotulo: [0, -20], ancora: "middle" },
-  "Uruguai": { coordenada: [-56, -33], rotulo: [18, -8], ancora: "start" },
-  "Suriname": { coordenada: [-56, 4], rotulo: [20, 12], ancora: "start" },
-  "Trinidad e Tobago": { coordenada: [-61, 10.5], rotulo: [18, -12], ancora: "start" },
+  "Brasil": { ponto: [510.2, 322.4], rotulo: [44, 8], ancora: "start" },
+  "Argentina": { ponto: [313, 630.4], rotulo: [34, 8], ancora: "start" },
+  "Guiana": { ponto: [382.6, 124.1], rotulo: [0, -34], ancora: "middle" },
+  "Equador": { ponto: [156.3, 199.6], rotulo: [-30, 8], ancora: "end" },
+  "Colômbia": { ponto: [208.5, 135.7], rotulo: [0, -36], ancora: "middle" },
+  "Peru": { ponto: [196.9, 298.8], rotulo: [-30, 34], ancora: "end" },
+  "Suriname": { ponto: [419.7, 135.7], rotulo: [34, -22], ancora: "start" },
 };
+// Ponto de convergência das linhas curvas, também de coordenadas.json.
+const BACIA_DE_CAMPOS: [number, number] = [603.1, 450.2];
 
-function MapaAtlanticoSul({ registros }: { registros: RegistroOffshore[] }) {
+function MapaAmericaDoSul({ registros }: { registros: RegistroOffshore[] }) {
   const porPais = new Map<string, number>();
   for (const registro of registros) {
     const pais = (registro.dados["País"] ?? "").trim() || "País não informado";
@@ -98,12 +67,16 @@ function MapaAtlanticoSul({ registros }: { registros: RegistroOffshore[] }) {
   const ativos = registros.filter((r) => r.tipo === "ativo").length;
   const projetos = registros.filter((r) => r.tipo === "projeto").length;
   const alta = registros.filter((r) => r.prioridade === "Alta").length;
+  const marcadores = paises.flatMap(([pais, total]) => {
+    const dadosPonto = PONTO_PAIS[pais];
+    return dadosPonto ? [{ pais, total, ...dadosPonto }] : [];
+  });
   return (
     <Link className="card dashboard-mapa dashboard-card-link" href="/inteligencia-offshore"
-      aria-label="Inteligência Offshore: mapa do Atlântico Sul">
+      aria-label="Inteligência Offshore: mapa da América do Sul">
       <div className="dashboard-mapa-texto">
         <div className="dashboard-card-label">Inteligência Offshore</div>
-        <h2>Atlântico Sul</h2>
+        <h2>América do Sul</h2>
         <p className="muted">
           {registros.length === 0
             ? "Nenhum registro importado ainda."
@@ -116,39 +89,31 @@ function MapaAtlanticoSul({ registros }: { registros: RegistroOffshore[] }) {
           ))}
         </ul>
         <p className="dashboard-mapa-nota">
-          Pontos por país sobre contornos simplificados. Contagem dos registros da planilha importada.
+          Marcadores por país sobre o mapa da América do Sul. Contagem dos registros da planilha importada.
         </p>
       </div>
-      <svg className="dashboard-mapa-svg" viewBox="0 0 560 360" role="img"
-        aria-label={`Mapa do Atlântico Sul com ${registros.length} registros por país`}>
-        <defs>
-          <linearGradient id="mapa-aurora" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#fbbf24" />
-            <stop offset="0.58" stopColor="#22d3ee" />
-            <stop offset="1" stopColor="#a78bfa" />
-          </linearGradient>
-        </defs>
-        <path className="mapa-continente" data-continente="america-do-sul" d={caminhoContinente(AMERICA_DO_SUL)} />
-        <path className="mapa-continente" data-continente="africa" d={caminhoContinente(AFRICA)} />
-        <text x="150" y="352" textAnchor="middle" className="mapa-nome-continente">América do Sul</text>
-        <text x="410" y="352" textAnchor="middle" className="mapa-nome-continente">África</text>
-        {paises.map(([pais, total]) => {
-          const dadosPonto = PONTO_PAIS[pais];
-          if (!dadosPonto) return null;
-          const [x, y] = projetar(dadosPonto.coordenada);
-          const [dx, dy] = dadosPonto.rotulo;
-          const raio = 5 + Math.round((total / maior) * 9);
-          return (
-            <g key={pais} className="mapa-ponto">
-              <line x1={x} y1={y} x2={x + dx} y2={y + dy - 4} className="mapa-linha-rotulo" />
-              <circle cx={x} cy={y} r={raio + 7} className="mapa-halo" />
-              <circle cx={x} cy={y} r={raio} fill="url(#mapa-aurora)" />
-              <text x={x} y={y + 4} textAnchor="middle">{total}</text>
-              <text x={x + dx} y={y + dy} textAnchor={dadosPonto.ancora} className="mapa-rotulo">{pais}</text>
-            </g>
-          );
-        })}
-      </svg>
+      <div className="dashboard-mapa-quadro">
+        {/* eslint-disable-next-line @next/next/no-img-element -- arquivo estático do mapa, sem otimização */}
+        <img className="dashboard-mapa-base" src="/mapa-america-do-sul.svg" alt="" aria-hidden="true" />
+        <svg className="dashboard-mapa-svg" viewBox="0 0 800 1000" role="img"
+          aria-label={`Mapa da América do Sul com ${registros.length} registros por país`}>
+          {marcadores.map(({ pais, ponto: [x, y] }) => (
+            <path key={`linha-${pais}`} className="mapa-linha-curva"
+              d={`M${x} ${y} Q${(x + BACIA_DE_CAMPOS[0]) / 2} ${Math.min(y, BACIA_DE_CAMPOS[1]) - 40} ${BACIA_DE_CAMPOS[0]} ${BACIA_DE_CAMPOS[1]}`} />
+          ))}
+          {marcadores.map(({ pais, total, ponto: [x, y], rotulo: [dx, dy], ancora }) => {
+            const raio = 17 + Math.round((total / maior) * 17);
+            return (
+              <g key={pais} className="mapa-ponto">
+                <circle cx={x} cy={y} r={raio + 16} className="mapa-halo" />
+                <circle cx={x} cy={y} r={raio} className="mapa-marcador" />
+                <text x={x} y={y + 8} textAnchor="middle" className="mapa-numero">{total}</text>
+                <text x={x + dx} y={y + dy} textAnchor={ancora} className="mapa-rotulo">{pais}</text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
     </Link>
   );
 }
@@ -280,7 +245,7 @@ export default function DashboardPage() {
               ))}
             </div>
 
-            {offshore && <MapaAtlanticoSul registros={offshore} />}
+            {offshore && <MapaAmericaDoSul registros={offshore} />}
 
             <div className="dashboard-charts">
               <GraficoBarras titulo="Contas por prioridade" href="/radar" barras={dashboard.prioridades.map((item) => ({
