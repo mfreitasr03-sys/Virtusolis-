@@ -62,7 +62,8 @@ import {
   criarAtenderInteligencia, type NivelInteligencia,
 } from "./inteligenciaOffshore";
 import {
-  anoTextualValido, ehAusente,
+  anoTextualValido, ehAgregado, ehAusente, normalizarOffshore,
+  paisCanonicoOffshore, statusGrupo, tipoFonte, tipoNormalizado,
 } from "../src/domain/inteligenciaOffshore";
 
 interface D1Result {
@@ -3123,6 +3124,16 @@ const AUTORES_UNIAO = unirAgrupado([
    )`,
   `SELECT atualizado_por AS id FROM gestao_90`,
   `SELECT feito_por AS id FROM cotacoes_historico`,
+  `SELECT id FROM (
+     SELECT autor_id AS id FROM offshore_historico
+       WHERE autor_id IS NOT NULL
+     UNION SELECT iniciado_por FROM offshore_importacoes
+       WHERE iniciado_por IS NOT NULL
+     UNION SELECT revertido_por FROM offshore_importacoes
+       WHERE revertido_por IS NOT NULL
+     UNION SELECT decidido_por FROM offshore_duplicados
+       WHERE decidido_por IS NOT NULL
+   )`,
 ]);
 
 function autoriaArquivo(linha: Record<string, unknown>) {
@@ -3157,12 +3168,18 @@ async function exportarBackup(request: Request, env: Env): Promise<Response> {
   if (tipo === "autores") {
     const { results } = await env.DB.prepare(
       `SELECT r.id AS id,
-              COALESCE(p.nome, vp.nome, a.nome, 'pessoa removida') AS nome
+              COALESCE(p.nome, vp.nome, a.nome, h.nome, 'pessoa removida')
+                AS nome
        FROM (${AUTORES_UNIAO}) r
        LEFT JOIN pessoas p ON p.id = r.id
        LEFT JOIN autores_backup a ON a.id = r.id
        LEFT JOIN vinculos_autor_backup v ON v.autor_id = r.id
        LEFT JOIN pessoas vp ON vp.id = v.pessoa_id
+       LEFT JOIN (
+         SELECT autor_id, MAX(autor_nome) AS nome
+         FROM offshore_historico WHERE autor_id IS NOT NULL
+         GROUP BY autor_id
+       ) h ON h.autor_id = r.id
        WHERE r.id > ? ORDER BY r.id LIMIT ?`,
     )
       .bind(depois, limite)
@@ -3584,8 +3601,8 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
     const ENUMS: Record<string, string[]> = {
       tipo_registro: ["ativo", "agregado"],
       prioridade_manual: ["Alta", "Média", "Baixa", "Não avaliada"],
-      estado: ["preparando", "concluida", "revertida", "cancelada",
-        "pendente", "mesclado", "rejeitado"],
+      estado: ["preparando", "confirmando", "concluida", "revertida",
+        "cancelada", "pendente", "mesclado", "rejeitado"],
       tipo: ["oficial", "operadora", "setorial", "desconhecida"],
       entidade_tipo: ["ativo", "projeto", "importacao", "cobertura"],
       nivel: ["Confirmado", "Parcialmente confirmado", "Não verificado"],
@@ -3647,7 +3664,8 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
     // Enums por tabela (estado/tipo têm domínios diferentes por tabela).
     const enumDaTabela: Record<string, Record<string, string[]>> = {
       offshore_importacoes: {
-        estado: ["preparando", "concluida", "revertida", "cancelada"],
+        estado: ["preparando", "confirmando", "concluida", "revertida",
+          "cancelada"],
       },
       offshore_ativos: {
         tipo_registro: ENUMS.tipo_registro,
@@ -3692,6 +3710,103 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
     if (tabela === "offshore_ativos" &&
         (!anoTextualValido(String(linha.frictape_ano ?? "")) ||
           !anoTextualValido(String(linha.vida_estimada_ate ?? "")))) {
+      return invalido;
+    }
+    // Derivados têm de ser os que o sistema calcularia: backup com
+    // norma/grupo/agregado divergente não entra como fato.
+    if (tabela === "offshore_ativos" || tabela === "offshore_projetos") {
+      if (linha.nome_norm !== normalizarOffshore(String(linha.nome)) ||
+          linha.operadora_norm !==
+            normalizarOffshore(String(linha.operadora ?? "")) ||
+          linha.tipo_norm !== tipoNormalizado(String(linha.tipo ?? "")) ||
+          linha.status_grupo !== statusGrupo(String(linha.status ?? ""))) {
+        return invalido;
+      }
+      const chave = String(linha.chave ?? "");
+      const chaveValida = chave === `manual:${String(linha.id)}` ||
+        /^(sigla|nome|projeto):[^|]+\|.+/.test(chave);
+      if (!chaveValida) return invalido;
+      if (linha.prioridade_manual !== "Não avaliada" &&
+          (String(linha.justificativa_manual ?? "").trim().length < 3 ||
+            ehAusente(String(linha.justificativa_manual ?? ""), "acao"))) {
+        return invalido;
+      }
+      let manuais: unknown;
+      let originais: unknown;
+      try {
+        manuais = JSON.parse(String(linha.campos_manuais_json));
+        originais = JSON.parse(String(linha.dados_originais_json));
+      } catch {
+        return invalido;
+      }
+      if (!Array.isArray(manuais) ||
+          manuais.some((campo) => typeof campo !== "string") ||
+          typeof originais !== "object" || originais === null ||
+          Array.isArray(originais) ||
+          Object.values(originais as Record<string, unknown>)
+            .some((valor) => typeof valor !== "string")) {
+        return invalido;
+      }
+    }
+    if (tabela === "offshore_ativos" &&
+        ehAgregado(String(linha.nome), String(linha.tipo ?? "")) &&
+        linha.tipo_registro !== "agregado") {
+      return invalido;
+    }
+    if (tabela === "offshore_fontes" &&
+        linha.tipo !== tipoFonte(String(linha.nome),
+          String(linha.url ?? ""))) {
+      return invalido;
+    }
+    if (tabela === "offshore_importacoes") {
+      if ((linha.estado === "concluida" && !linha.concluido_em) ||
+          ((linha.estado === "preparando" ||
+            linha.estado === "confirmando") && linha.concluido_em) ||
+          (linha.estado === "revertida" &&
+            (!linha.revertido_em || !linha.revertido_por))) {
+        return invalido;
+      }
+      if (linha.totais_json !== null) {
+        try {
+          const totais = JSON.parse(String(linha.totais_json)) as unknown;
+          if (typeof totais !== "object" || totais === null ||
+              Array.isArray(totais)) return invalido;
+        } catch {
+          return invalido;
+        }
+      }
+    }
+    if (tabela === "offshore_duplicados") {
+      if ((linha.estado === "pendente" && linha.decidido_em) ||
+          (linha.estado !== "pendente" &&
+            (!linha.decidido_em ||
+              String(linha.justificativa ?? "").trim().length < 3 ||
+              ehAusente(String(linha.justificativa ?? ""), "acao")))) {
+        return invalido;
+      }
+      if (linha.decisao_json !== null) {
+        try {
+          const decisao = JSON.parse(String(linha.decisao_json)) as unknown;
+          if (typeof decisao !== "object" || decisao === null ||
+              Array.isArray(decisao)) return invalido;
+        } catch {
+          return invalido;
+        }
+      }
+    }
+    if (tabela === "offshore_campo_confianca" &&
+        String(linha.fonte_url ?? "").trim() &&
+        ehAusente(String(linha.fonte_nome ?? ""))) {
+      return invalido;
+    }
+    if (tabela === "offshore_historico" &&
+        !/^(edicao|reativado|inativado|criado-manual|importado-novo|importado-alterado|importado-removido-inativado|duplicado-rejeitado|duplicado-mesclado-principal|duplicado-mesclado-secundario|importacao-concluida|importacao-revertida)$/
+          .test(String(linha.acao ?? ""))) {
+      return invalido;
+    }
+    if (tabela === "offshore_ativos" &&
+        (linha.ano_inicio === undefined ||
+          linha.anos_operacao === undefined)) {
       return invalido;
     }
     return { invalido: false, regraDiferente: false };
@@ -3991,18 +4106,32 @@ async function receberParte(request: Request, env: Env, ator: Pessoa): Promise<R
     return erro("Parte do arquivo grande demais.", 413);
   }
   try {
-    await env.DB.prepare(
-      `INSERT INTO backup_partes (numero, bloco, resumo) VALUES (?, ?, ?)
-       ON CONFLICT(numero) DO UPDATE SET bloco = excluded.bloco, resumo = excluded.resumo`,
+    // Parte amarrada à restauração e ao estado no momento da
+    // gravação: outra restauração iniciada no meio não recebe a parte.
+    const gravadaParte = await env.DB.prepare(
+      `INSERT INTO backup_partes (numero, bloco, resumo)
+       SELECT ?, ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM backup_restauracao
+         WHERE id = 1 AND restauracao_id = ? AND iniciado_por = ? AND
+           estado IN ('preparando', 'conferida'))
+       ON CONFLICT(numero) DO UPDATE SET bloco = excluded.bloco,
+         resumo = excluded.resumo`,
     )
-      .bind(corpo.numero, blocoTexto, JSON.stringify(resumo))
+      .bind(corpo.numero, blocoTexto, JSON.stringify(resumo),
+        atual.restauracao_id, ator.id)
       .run();
+    if ((gravadaParte.meta.changes ?? 0) === 0) {
+      return erro(AVISO_OUTRA_RESTAURACAO, 409);
+    }
     // Parte nova depois da conferência invalida a conferência anterior.
     if (atual.estado === "conferida") {
       await env.DB.prepare(
-        "UPDATE backup_restauracao SET estado = 'preparando', marca = NULL, conferencia = NULL, atualizado_em = ? WHERE id = 1",
+        `UPDATE backup_restauracao SET estado = 'preparando',
+           marca = NULL, conferencia = NULL, atualizado_em = ?
+         WHERE id = 1 AND restauracao_id = ? AND iniciado_por = ?`,
       )
-        .bind(new Date().toISOString())
+        .bind(new Date().toISOString(), atual.restauracao_id, ator.id)
         .run();
     }
   } catch (problema) {
@@ -4111,6 +4240,12 @@ const REFS_ARQUIVO_SQL = unirAgrupado([
   `SELECT json_extract(value, '$.feitoPor') AS id
    FROM backup_partes p, json_each(p.bloco, '$.cotacoesHistorico')
    WHERE json_extract(value, '$.feitoPor') IS NOT NULL`,
+  `SELECT id FROM (${["autor_id", "iniciado_por", "revertido_por",
+      "decidido_por"].map((campo) =>
+      `SELECT json_extract(value, '$.registro.${campo}') AS id
+       FROM backup_partes p, json_each(p.bloco, '$.inteligenciaOffshore')
+       WHERE json_extract(value, '$.registro.${campo}') IS NOT NULL`)
+      .join(" UNION ")})`,
 ]);
 
 // Citações por item, para dizer quantos itens citam o autor ausente.
@@ -4144,6 +4279,14 @@ const CITACOES_ARQUIVO_SQL = unirAgrupado(
             json_extract(value, '$.id') AS item
      FROM backup_partes p, json_each(p.bloco, '$.cotacoesHistorico')
      WHERE json_extract(value, '$.feitoPor') IS NOT NULL`,
+    `SELECT autor, item FROM (${["autor_id", "iniciado_por",
+        "revertido_por", "decidido_por"].map((campo) =>
+        `SELECT json_extract(value, '$.registro.${campo}') AS autor,
+                json_extract(value, '$.id') AS item
+         FROM backup_partes p,
+           json_each(p.bloco, '$.inteligenciaOffshore')
+         WHERE json_extract(value, '$.registro.${campo}') IS NOT NULL`)
+        .join(" UNION ")})`,
   ],
   "autor, item",
 );
@@ -4199,7 +4342,8 @@ function classificarOffshoreBackup(
       return JSON.stringify([tabela, linha.chave ?? ""]);
     }
     if (tabela === "offshore_cobertura") {
-      return JSON.stringify([tabela, linha.pais ?? ""]);
+      return JSON.stringify([tabela,
+        paisCanonicoOffshore(String(linha.pais ?? ""))]);
     }
     if (tabela === "offshore_fontes") {
       return JSON.stringify([tabela, linha.nome ?? "", linha.url ?? ""]);
@@ -4209,8 +4353,10 @@ function classificarOffshoreBackup(
         linha.entidade_id ?? "", linha.campo ?? ""]);
     }
     if (tabela === "offshore_duplicados") {
+      // Par não ordenado: (A,B) e (B,A) são o mesmo duplicado.
       return JSON.stringify([tabela, linha.entidade_tipo ?? "",
-        linha.principal_id ?? "", linha.secundario_id ?? ""]);
+        ...[String(linha.principal_id ?? ""),
+          String(linha.secundario_id ?? "")].sort()]);
     }
     return null;
   };
@@ -4329,6 +4475,22 @@ function classificarOffshoreBackup(
       const registro = (item.registro ?? {}) as Record<string, unknown>;
       if (referenciasDe(tabela, registro)
         .some(([alvo, id]) => !existeRef(alvo, id))) {
+        estados[indice] = "invalido";
+        mudou = true;
+        return;
+      }
+      // Cascata: referência estrutural do alvo (existente ou que
+      // entra) quebrada orfana também quem aponta para ele.
+      const estruturalQuebrada = referenciasDe(tabela, registro)
+        .filter(([alvo]) => alvo !== "offshore_importacoes")
+        .some(([alvo, id]) => {
+          const alvoRegistro = registroQueEntra(alvo, id);
+          return alvoRegistro !== null &&
+            referenciasDe(alvo, alvoRegistro)
+              .filter(([subAlvo]) => subAlvo !== "offshore_importacoes")
+              .some(([subAlvo, subId]) => !existeRef(subAlvo, subId));
+        });
+      if (estruturalQuebrada) {
         estados[indice] = "invalido";
         mudou = true;
         return;
@@ -4517,6 +4679,7 @@ async function conferirRestauracao(
     diferentes: feedSalvosTotal - feedSalvosNovos - feedSalvosIguais - feedSalvosInvalidos,
     invalidos: feedSalvosInvalidos, regraDiferente: 0,
   };
+  let hashOffshore = "";
   {
     const itens = await itensOffshoreArquivo(env);
     const existentesPorTabela = await existentesOffshoreBackup(env);
@@ -4527,6 +4690,13 @@ async function conferirRestauracao(
       iguais: classificacao.iguais, diferentes: classificacao.diferentes,
       invalidos: classificacao.invalidos, regraDiferente: 0,
     };
+    // Hash dos IDs e do conteúdo que entra: contagem igual com outro
+    // conjunto não confirma.
+    const bytes = new TextEncoder().encode(JSON.stringify(
+      classificacao.entram.map((item) => [item.id, item.registro])));
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    hashOffshore = [...new Uint8Array(digest)]
+      .map((byte) => byte.toString(16).padStart(2, "0")).join("");
   }
   const autoresLinha = await env.DB.prepare(
     `SELECT COUNT(*) AS total,
@@ -4661,6 +4831,7 @@ async function conferirRestauracao(
     atual.total_partes + 1;
   const conferencia = {
     totais,
+    hashOffshore,
     invalidos,
     autoresAusentes,
     problemas,
@@ -4672,9 +4843,11 @@ async function conferirRestauracao(
   await env.DB.prepare(
     `UPDATE backup_restauracao
      SET estado = 'conferida', marca = ?, conferencia = ?, atualizado_em = ?
-     WHERE id = 1 AND restauracao_id = ?`,
+     WHERE id = 1 AND restauracao_id = ? AND iniciado_por = ? AND
+       estado IN ('preparando', 'conferida')`,
   )
-    .bind(marca, JSON.stringify(conferencia), new Date().toISOString(), atual.restauracao_id)
+    .bind(marca, JSON.stringify(conferencia), new Date().toISOString(),
+      atual.restauracao_id, ator.id)
     .run();
   return json({ conferencia });
 }
@@ -4703,6 +4876,7 @@ async function confirmarRestauracao(
   }
   const conferencia = JSON.parse(atual.conferencia) as {
     totais: Record<string, TotaisTipo>;
+    hashOffshore?: string;
     invalidos: number;
     autoresAusentes?: { id: string; nome: string | null; itens: number }[];
     problemas?: string[];
@@ -4790,6 +4964,11 @@ async function confirmarRestauracao(
     const existentesPorTabela = await existentesOffshoreBackup(env);
     const classificacao = classificarOffshoreBackup(
       itens, existentesPorTabela);
+    const bytesHash = new TextEncoder().encode(JSON.stringify(
+      classificacao.entram.map((item) => [item.id, item.registro])));
+    const digestHash = await crypto.subtle.digest("SHA-256", bytesHash);
+    const hashAtual = [...new Uint8Array(digestHash)]
+      .map((byte) => byte.toString(16).padStart(2, "0")).join("");
     if (itens.length !== conferencia.totais.inteligenciaOffshore.total ||
         classificacao.novos !==
           conferencia.totais.inteligenciaOffshore.novos ||
@@ -4798,7 +4977,9 @@ async function confirmarRestauracao(
         classificacao.diferentes !==
           conferencia.totais.inteligenciaOffshore.diferentes ||
         classificacao.invalidos !==
-          conferencia.totais.inteligenciaOffshore.invalidos) {
+          conferencia.totais.inteligenciaOffshore.invalidos ||
+        (conferencia.hashOffshore !== undefined &&
+          hashAtual !== conferencia.hashOffshore)) {
       return erro(
         "O banco mudou entre a conferência e a confirmação. " +
         "Nada foi restaurado; confira o arquivo de novo.",
@@ -4811,24 +4992,104 @@ async function confirmarRestauracao(
       lista.push((item.registro ?? {}) as Record<string, unknown>);
       porTabela.set(tabela, lista);
     }
+    // Principal antes do alias: o INSERT condicional do alias exige
+    // o principal já gravado no mesmo batch.
+    for (const tabela of ["offshore_ativos", "offshore_projetos"]) {
+      porTabela.get(tabela)?.sort((a, b) =>
+        Number(Boolean(a.mesclado_em_id)) -
+        Number(Boolean(b.mesclado_em_id)));
+    }
+    const referenciasSql = (
+      tabela: string, linha: Record<string, unknown>,
+    ): { condicoes: string[]; binds: unknown[] } => {
+      const condicoes: string[] = [];
+      const binds: unknown[] = [];
+      const exige = (alvo: string, id: unknown) => {
+        if (id === null || id === undefined) return;
+        condicoes.push(
+          `EXISTS (SELECT 1 FROM ${alvo} WHERE id = ?)`);
+        binds.push(id);
+      };
+      const alvoEntidade = (tipo: unknown) =>
+        tipo === "projeto" ? "offshore_projetos"
+          : tipo === "importacao" ? "offshore_importacoes"
+            : tipo === "cobertura" ? "offshore_cobertura"
+              : "offshore_ativos";
+      if (tabela === "offshore_ativos" ||
+          tabela === "offshore_projetos") {
+        exige(tabela, linha.mesclado_em_id);
+        exige("offshore_importacoes", linha.ultima_importacao_id);
+      }
+      if (tabela === "offshore_cobertura") {
+        exige("offshore_importacoes", linha.ultima_importacao_id);
+      }
+      if (tabela === "offshore_campo_confianca") {
+        exige(alvoEntidade(linha.entidade_tipo), linha.entidade_id);
+        exige("offshore_fontes", linha.fonte_id);
+      }
+      if (tabela === "offshore_duplicados") {
+        exige(alvoEntidade(linha.entidade_tipo), linha.principal_id);
+        exige(alvoEntidade(linha.entidade_tipo), linha.secundario_id);
+      }
+      if (tabela === "offshore_historico") {
+        exige(alvoEntidade(linha.entidade_tipo), linha.entidade_id);
+        exige("offshore_importacoes", linha.importacao_id);
+      }
+      return { condicoes, binds };
+    };
+    const idsEntramPorTabela = new Map<string, string[]>();
     for (const tabela of ORDEM_OFFSHORE_BACKUP) {
       for (const linhaOriginal of porTabela.get(tabela) ?? []) {
-        // Importação em preparo no arquivo não tem partes neste banco:
-        // entra cancelada, nunca como preparo fantasma.
+        // Importação em preparo/confirmação no arquivo não tem partes
+        // neste banco: entra cancelada, nunca como preparo fantasma.
         const linha = tabela === "offshore_importacoes" &&
-            linhaOriginal.estado === "preparando"
+            (linhaOriginal.estado === "preparando" ||
+              linhaOriginal.estado === "confirmando")
           ? { ...linhaOriginal, estado: "cancelada" }
           : linhaOriginal;
         const colunas = TABELAS_OFFSHORE_BACKUP[tabela]
           .filter((coluna) => coluna in linha);
-        // INSERT puro: corrida que ocupa id/chave aborta o batch e
-        // vira 409, em vez de INSERT OR IGNORE divergir da contagem
-        // conferida em silêncio.
+        const ids = idsEntramPorTabela.get(tabela) ?? [];
+        ids.push(String(linha.id ?? ""));
+        idsEntramPorTabela.set(tabela, ids);
+        // INSERT condicional às referências: referência que sumiu em
+        // corrida não grava órfão; a sentinela de contagem abaixo
+        // aborta o batch inteiro em vez de divergir em silêncio.
+        const refs = referenciasSql(tabela, linha);
         comandosOffshore.push(env.DB.prepare(
           `INSERT INTO ${tabela} (${colunas.join(", ")})
-           VALUES (${colunas.map(() => "?").join(", ")})`,
-        ).bind(...colunas.map((coluna) => linha[coluna] ?? null)));
+           SELECT ${colunas.map(() => "?").join(", ")}
+           ${refs.condicoes.length > 0
+             ? `WHERE ${refs.condicoes.join(" AND ")}` : ""}`,
+        ).bind(...colunas.map((coluna) => linha[coluna] ?? null),
+          ...refs.binds));
       }
+    }
+    if (idsEntramPorTabela.size > 0) {
+      const condicoesGuarda: string[] = [];
+      const bindsGuarda: unknown[] = [];
+      for (const [tabela, ids] of idsEntramPorTabela) {
+        condicoesGuarda.push(
+          `(SELECT COUNT(*) FROM ${tabela}
+            WHERE id IN (SELECT value FROM json_each(?))) <> ?`);
+        bindsGuarda.push(JSON.stringify(ids), ids.length);
+      }
+      // Sentinela: duplicar o id=1 da restauração aborta o batch se
+      // algum INSERT condicional não gravou ou se a restauração
+      // conferida não é mais esta (id+estado+marca+conferência).
+      comandosOffshore.push(env.DB.prepare(
+        `INSERT INTO backup_restauracao
+           (id, restauracao_id, iniciado_por, estado, total_partes,
+            atualizado_em)
+         SELECT 1, restauracao_id, iniciado_por, estado, total_partes,
+           atualizado_em
+         FROM backup_restauracao
+         WHERE id = 1 AND (
+           restauracao_id <> ? OR iniciado_por <> ? OR
+           estado <> 'conferida' OR marca IS NOT ? OR
+           conferencia IS NOT ? OR ${condicoesGuarda.join(" OR ")})`,
+      ).bind(atual.restauracao_id, ator.id, atual.marca,
+        atual.conferencia, ...bindsGuarda));
     }
   }
   let resultados: D1Result[];
@@ -4982,8 +5243,10 @@ async function confirmarRestauracao(
       env.DB.prepare(
         `UPDATE backup_restauracao
          SET estado = 'concluida', resultado = ?, atualizado_em = ?
-         WHERE id = 1 AND restauracao_id = ?`,
-      ).bind(JSON.stringify(resultado), agora, atual.restauracao_id),
+         WHERE id = 1 AND restauracao_id = ? AND iniciado_por = ? AND
+           estado = 'conferida'`,
+      ).bind(JSON.stringify(resultado), agora, atual.restauracao_id,
+        ator.id),
     ]);
   } catch (problema) {
     return erroDoBanco(problema);
@@ -5012,8 +5275,15 @@ async function cancelarRestauracao(
   }
   try {
     await env.DB.batch([
-      env.DB.prepare("DELETE FROM backup_partes").bind(),
-      env.DB.prepare("DELETE FROM backup_restauracao WHERE id = 1").bind(),
+      env.DB.prepare(
+        `DELETE FROM backup_partes WHERE EXISTS (
+           SELECT 1 FROM backup_restauracao
+           WHERE id = 1 AND restauracao_id = ? AND iniciado_por = ?)`,
+      ).bind(atual.restauracao_id, ator.id),
+      env.DB.prepare(
+        `DELETE FROM backup_restauracao
+         WHERE id = 1 AND restauracao_id = ? AND iniciado_por = ?`,
+      ).bind(atual.restauracao_id, ator.id),
     ]);
   } catch (problema) {
     return erroDoBanco(problema);

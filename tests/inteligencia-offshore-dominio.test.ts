@@ -4,7 +4,8 @@ import {
   CABECALHOS_ATIVOS, CABECALHOS_COBERTURA, CABECALHOS_PROJETOS,
   NIVEIS_CONFIANCA, PRIORIDADES_MANUAIS, chaveAtivo, confiancasDoAtivo,
   converterPlanilhaOffshore, duplicadosPotenciais, ehAgregado,
-  ehPlaceholder, normalizarOffshore, placeholdersDoAtivo, statusGrupo,
+  ehPlaceholder, identidadeCanonicaOffshore, normalizarOffshore,
+  paisCanonicoOffshore, placeholdersDoAtivo, statusGrupo,
   tipoFonte, tipoNormalizado, validarBaseOffshore, validarComercial,
 } from "../src/domain/inteligenciaOffshore";
 
@@ -424,4 +425,135 @@ describe("inteligência offshore — auditoria: placeholder, ano e confiança", 
     })).toContain("Ano textual");
   });
 
+});
+
+describe("inteligência offshore — auditoria focada", () => {
+  it("placeholder ampliado e ação com destinatário não é placeholder", () => {
+    for (const valor of ["Não consta", "Não identificado",
+      "Não disponível", "Não há informação", "Sem confirmação",
+      "Em verificação", "Em levantamento", "Por confirmar", "Incerto",
+      "Status incerto", "Operadora não identificada"]) {
+      expect(ehPlaceholder(valor)).toBe(true);
+    }
+    expect(ehPlaceholder("Confirmar com a operadora se há helideck", "acao"))
+      .toBe(false);
+    expect(validarComercial("Alta",
+      "Confirmar com a operadora se há helideck")).toBeNull();
+    expect(validarComercial("Alta", "A confirmar")).toContain("obrigatória");
+  });
+
+  it("status: incerteza, negação por cláusula, pré-produção", () => {
+    expect(statusGrupo("Possivelmente em operação")).toBe("A confirmar");
+    expect(statusGrupo("Em operação (não confirmado)")).toBe("A confirmar");
+    expect(statusGrupo("Não em operação; em construção"))
+      .toBe("Em construção");
+    expect(statusGrupo("Em operação, não em produção")).toBe("Em operação");
+    expect(statusGrupo("Não inativo, em operação")).toBe("Em operação");
+    expect(statusGrupo("Pré-produção")).toBe("Pré-produção");
+    expect(statusGrupo("Em comissionamento")).toBe("Comissionamento");
+    expect(statusGrupo("A confirmar")).toBe("Não informado");
+  });
+
+  it("agregado: conjunto de FPSOs, contagem, grupo e complexo", () => {
+    expect(ehAgregado("Conjunto de FPSOs Exemplo", "FPSO")).toBe(true);
+    expect(ehAgregado("38 plataformas Exemplo", "Plataforma fixa")).toBe(true);
+    expect(ehAgregado("Grupo Exemplo", "FPSO")).toBe(true);
+    expect(ehAgregado("Complexo Exemplo", "FPSO")).toBe(true);
+    expect(ehAgregado("FPSO Exemplo Um", "FPSO")).toBe(false);
+  });
+
+  it("confiança: oficial só presença/status, todo campo exibido, tetos", () => {
+    const resultado = converterPlanilhaOffshore(planilha([linhaAtivo({
+      "País": "Brasil", "Unidade / nome comercial": "FPSO Confiança Dois",
+      "Tipo de unidade": "FPSO", "Status em 01/01/2027": "Em operação",
+      "Campo / desenvolvimento": "Campo Exemplo",
+      "Operador do campo / ativo": "Operadora Exemplo",
+      "Sigla ANP / ID regulatório": "FPEX1",
+      "Capacidade nominal (bpd)": "100000",
+      "Fonte principal": "ANP", "URL fonte": "https://www.gov.br/anp/x",
+    })]));
+    if (!resultado.ok) throw new Error("conversão deveria funcionar");
+    const ativo = resultado.base.ativos[0];
+    const confiancas = confiancasDoAtivo(ativo);
+    const nivel = (item: typeof ativo, campo: string,
+      opcoes?: { camposSemFontePropria?: string[] }) =>
+      confiancasDoAtivo(item, opcoes)
+        .find((c) => c.campo === campo)?.nivel;
+    expect(nivel(ativo, "nome")).toBe("Confirmado");
+    expect(nivel(ativo, "status")).toBe("Confirmado");
+    for (const campo of ["pais", "campo", "operadora", "tipo", "sigla",
+      "capacidadeNominal"]) {
+      expect(nivel(ativo, campo)).toBe("Parcialmente confirmado");
+    }
+    expect(confiancas.map((c) => c.campo)).toContain("compradorTecnico");
+    expect(confiancas.map((c) => c.campo)).toContain("proximaAcaoSugerida");
+    for (const declarada of ["Incerta", "Fraca"]) {
+      expect(nivel({ ...ativo, confiancaRegistro: declarada }, "nome"))
+        .toBe("Não verificado");
+    }
+    for (const declarada of ["Preliminar", "Não totalmente confirmado"]) {
+      expect(nivel({ ...ativo, confiancaRegistro: declarada }, "nome"))
+        .toBe("Parcialmente confirmado");
+    }
+    // Campo copiado sem a fonte dele rebaixa.
+    expect(nivel(ativo, "nome", { camposSemFontePropria: ["nome"] }))
+      .toBe("Parcialmente confirmado");
+  });
+
+  it("duplicado por pontuação e país canônico, sem fundir a chave", () => {
+    expect(identidadeCanonicaOffshore("P-74"))
+      .toBe(identidadeCanonicaOffshore("P74"));
+    expect(paisCanonicoOffshore("BR")).toBe(paisCanonicoOffshore("Brazil"));
+    expect(duplicadosPotenciais([
+      { chave: "a", nome: "P-74", pais: "BR", sigla: "ABC-1" },
+      { chave: "b", nome: "P74", pais: "Brasil", sigla: "ABC1" },
+    ])).toHaveLength(1);
+    expect(chaveAtivo({ sigla: "ABC-1", pais: "Brasil", nome: "P-74",
+      operadora: "X", tipo: "FPSO" }))
+      .not.toBe(chaveAtivo({ sigla: "ABC1", pais: "Brasil", nome: "P74",
+        operadora: "X", tipo: "FPSO" }));
+  });
+
+  it("sufixo de duplicado usa conteúdo completo e é estável", () => {
+    const gemeo = (bacia: string) => linhaAtivo({
+      "País": "Brasil", "Unidade / nome comercial": "Fénix Exemplo",
+      "Tipo de unidade": "FPSO",
+      "Operador do campo / ativo": "Operadora Exemplo",
+      "Campo / desenvolvimento": "Campo Exemplo",
+      "Status em 01/01/2027": "Em operação", "Bacia / região": bacia,
+    });
+    const ordem1 = converterPlanilhaOffshore(
+      planilha([gemeo("Santos"), gemeo("Campos")]));
+    const ordem2 = converterPlanilhaOffshore(
+      planilha([gemeo("Campos"), gemeo("Santos")]));
+    if (!ordem1.ok || !ordem2.ok) throw new Error("conversão deveria funcionar");
+    const chaveDe = (base: typeof ordem1.base, bacia: string) =>
+      base.ativos.find((a) => a.bacia === bacia)?.chave;
+    expect(chaveDe(ordem1.base, "Santos"))
+      .not.toBe(chaveDe(ordem1.base, "Campos"));
+    expect(chaveDe(ordem2.base, "Santos")).toBe(chaveDe(ordem1.base, "Santos"));
+    expect(validarBaseOffshore(ordem1.base)).toBeNull();
+    // Idênticos: conjunto de chaves igual em qualquer ordem.
+    const identicos = converterPlanilhaOffshore(
+      planilha([gemeo("Santos"), gemeo("Santos")]));
+    if (!identicos.ok) throw new Error("conversão deveria funcionar");
+    expect(new Set(identicos.base.ativos.map((a) => a.chave)).size).toBe(2);
+    expect(validarBaseOffshore(identicos.base)).toBeNull();
+  });
+
+  it("ano omitido e cobertura BR/Brasil são inválidos", () => {
+    const resultado = converterPlanilhaOffshore(planilha([ATIVO_ANP]));
+    if (!resultado.ok) throw new Error("conversão deveria funcionar");
+    const semAno = { ...resultado.base.ativos[0] } as
+      Record<string, unknown>;
+    delete semAno.anoInicio;
+    expect(validarBaseOffshore({
+      ...resultado.base, ativos: [semAno],
+    })).toContain("Ano de início");
+    expect(validarBaseOffshore({
+      ...resultado.base,
+      cobertura: [resultado.base.cobertura[0],
+        { ...resultado.base.cobertura[0], pais: "BR" }],
+    })).toContain("País repetido");
+  });
 });

@@ -23,10 +23,33 @@ function bancoLocal() {
   return {
     banco,
     prepare(sql: string) {
+      // Travas do D1 que o SQLite local não impõe: função com mais
+      // de 32 argumentos (json_object do snapshot) quebra em produção.
+      for (const achado of sql.matchAll(/json_object\(/g)) {
+        let profundidade = 1;
+        let argumentos = 1;
+        for (let i = (achado.index ?? 0) + achado[0].length;
+          i < sql.length && profundidade > 0; i++) {
+          if (sql[i] === "(") profundidade += 1;
+          else if (sql[i] === ")") profundidade -= 1;
+          else if (sql[i] === "," && profundidade === 1) argumentos += 1;
+        }
+        if (argumentos > 32) {
+          throw new Error(
+            `json_object com ${argumentos} argumentos passa do teto D1`);
+        }
+      }
       const comando = banco.prepare(sql);
       let valores: unknown[] = [];
       const stmt = {
-        bind(...novos: unknown[]) { valores = novos; return stmt; },
+        bind(...novos: unknown[]) {
+          if (novos.length > 100) {
+            throw new Error(
+              `statement com ${novos.length} binds passa do teto D1`);
+          }
+          valores = novos;
+          return stmt;
+        },
         async first<T>() { return (comando.get(...(valores as never[])) as T) ?? null; },
         async all<T>() { return { results: comando.all(...(valores as never[])) as T[] }; },
         async run() {
@@ -628,6 +651,7 @@ describe("inteligência offshore — API, papéis e importação", () => {
     const registro = ativoItem.registro as Record<string, unknown>;
     // Mesmo id, conteúdo diferente: conta diferente, não igual/novo.
     registro.nome = "Nome Adulterado no Arquivo";
+    registro.nome_norm = "nome adulterado no arquivo";
     const invalido = JSON.parse(JSON.stringify(ativoItem)) as
       Record<string, unknown>;
     (invalido.registro as Record<string, unknown>).id =
@@ -1440,4 +1464,330 @@ describe("inteligência offshore — API, papéis e importação", () => {
     expect(totais.novos).toBe(2);
   });
 
+
+  it("comercial salva com atualizadoEmEsperado e edição repetida não grava", async () => {
+    await importar(baseSintetica());
+    const lista = dados((await listar()).corpo) as unknown as {
+      ativos: { id: string; atualizadoEm: string }[] };
+    const ativo = lista.ativos[0];
+    const ok = await pedir(
+      `/api/inteligencia-offshore/ativos/${ativo.id}`, {
+        metodo: "PATCH", token: como("comercial"),
+        corpo: { prioridadeManual: "Alta",
+          justificativaManual: "Confirmar com a operadora o helideck",
+          atualizadoEmEsperado: ativo.atualizadoEm },
+      });
+    expect(ok.status).toBe(200);
+    const historicoAntes = (banco().prepare(
+      "SELECT COUNT(*) AS total FROM offshore_historico").get() as
+      { total: number }).total;
+    const repetida = await pedir(
+      `/api/inteligencia-offshore/ativos/${ativo.id}`, {
+        metodo: "PATCH", token: admin(),
+        corpo: { campo: "Campo Concorrente",
+          atualizadoEmEsperado: ativo.atualizadoEm },
+      });
+    expect(repetida.status).toBe(409);
+    const historicoDepois = (banco().prepare(
+      "SELECT COUNT(*) AS total FROM offshore_historico").get() as
+      { total: number }).total;
+    expect(historicoDepois).toBe(historicoAntes);
+  });
+
+  it("reimportação de 103 ativos e poda de snapshot antigo", async () => {
+    const muitos = Array.from({ length: 103 }, (_, indice) =>
+      ativoSintetico(`FPSO Exemplo ${indice}`));
+    const primeira = await importar(baseSintetica(muitos));
+    expect(primeira.confirmacao.status).toBe(200);
+    const segunda = await importar(baseSintetica(muitos));
+    expect(segunda.confirmacao.status).toBe(200);
+    const linhas = banco().prepare(
+      `SELECT id, snapshot_antes_json, snapshot_depois_json
+       FROM offshore_importacoes WHERE estado = 'concluida'`).all() as
+      { id: string; snapshot_antes_json: string | null;
+        snapshot_depois_json: string | null }[];
+    const antiga = linhas.find((linha) =>
+      linha.id === primeira.importacaoId);
+    const atual = linhas.find((linha) =>
+      linha.id === segunda.importacaoId);
+    expect(antiga?.snapshot_antes_json).toBeNull();
+    expect(antiga?.snapshot_depois_json).toBeNull();
+    expect(atual?.snapshot_depois_json).toContain("FPSO Exemplo 102");
+    // Snapshot preserva colunas nulas (json_patch apagaria).
+    expect(atual?.snapshot_depois_json).toContain('"mesclado_em_id":null');
+  });
+
+  it("parte e confirmação durante confirmando são recusadas", async () => {
+    const inicio = await pedir("/api/inteligencia-offshore/importar/iniciar", {
+      metodo: "POST", token: admin(),
+      corpo: { arquivoNome: "exemplo.xlsx", totalPartes: 1 },
+    });
+    const importacaoId = (inicio.corpo as unknown as {
+      importacaoId: string }).importacaoId;
+    await pedir("/api/inteligencia-offshore/importar/partes", {
+      metodo: "POST", token: admin(),
+      corpo: { importacaoId, numero: 0, bloco: baseSintetica() },
+    });
+    banco().exec(
+      `UPDATE offshore_importacoes SET estado = 'confirmando'
+       WHERE id = '${importacaoId}'`);
+    const parte = await pedir(
+      "/api/inteligencia-offshore/importar/partes", {
+        metodo: "POST", token: admin(),
+        corpo: { importacaoId, numero: 0,
+          bloco: baseSintetica([ativoSintetico("FPSO Trocado")]) },
+      });
+    expect(parte.status).toBe(409);
+    const confirmar = await pedir(
+      "/api/inteligencia-offshore/importar/confirmar", {
+        metodo: "POST", token: admin(),
+        corpo: { importacaoId, confirmado: true, conferenciaHash: "x" },
+      });
+    expect(confirmar.status).toBe(409);
+  });
+
+  it("dois aliases do mesmo principal encadeiam na importação", async () => {
+    await importar(baseSintetica([ativoSintetico("FPSO Principal")]));
+    const principalId = dados((await listar()).corpo).ativos[0].id;
+    for (const [sufixo, nome] of [["a", "Alias Um"], ["b", "Alias Dois"]]) {
+      banco().exec(
+        `INSERT INTO offshore_ativos
+           (id, chave, tipo_registro, nome, nome_norm, pais, campo,
+            operadora, operadora_norm, tipo, tipo_norm, status,
+            status_grupo, ativo, mesclado_em_id, criado_em, atualizado_em)
+         VALUES ('alias-${sufixo}', 'nome:brasil|${nome.toLowerCase()}',
+           'ativo', '${nome}', '${nome.toLowerCase()}', 'Brasil',
+           'Campo Exemplo', 'Operadora Exemplo', 'operadora exemplo',
+           'FPSO', 'FPSO', 'Em operação', 'Em operação', 0,
+           '${principalId}', '2027-01-02T00:00:00.000Z',
+           '2027-01-02T00:00:00.000Z')`);
+    }
+    const base = baseSintetica([
+      ativoSintetico("Alias Um", { campo: "Campo A" }),
+      ativoSintetico("Alias Dois", { campo: "Campo B" }),
+    ]);
+    const resultado = await importar(base, {
+      decisoesConflito: {
+        [base.ativos[0].chave]: "usar-planilha",
+        [base.ativos[1].chave]: "usar-planilha",
+      },
+    });
+    expect(resultado.confirmacao.status).toBe(200);
+    const principal = banco().prepare(
+      "SELECT campo FROM offshore_ativos WHERE id = ?").get(principalId) as
+      { campo: string };
+    expect(principal.campo).toBe("Campo B");
+    const historico = banco().prepare(
+      `SELECT COUNT(*) AS total FROM offshore_historico
+       WHERE entidade_id = ? AND depois LIKE '%via registro mesclado%'`)
+      .get(principalId) as { total: number };
+    expect(historico.total).toBe(2);
+  });
+
+  it("principal inativo de mesclado é conflito acionável", async () => {
+    await importar(baseSintetica([ativoSintetico("FPSO Principal")]));
+    const principalId = dados((await listar()).corpo).ativos[0].id;
+    banco().exec(
+      `INSERT INTO offshore_ativos
+         (id, chave, tipo_registro, nome, nome_norm, pais, campo,
+          operadora, operadora_norm, tipo, tipo_norm, status,
+          status_grupo, ativo, mesclado_em_id, criado_em, atualizado_em)
+       VALUES ('alias-x', 'nome:brasil|alias um', 'ativo', 'Alias Um',
+         'alias um', 'Brasil', 'Campo Exemplo', 'Operadora Exemplo',
+         'operadora exemplo', 'FPSO', 'FPSO', 'Em operação',
+         'Em operação', 0, '${principalId}',
+         '2027-01-02T00:00:00.000Z', '2027-01-02T00:00:00.000Z');
+       UPDATE offshore_ativos SET ativo = 0 WHERE id = '${principalId}'`);
+    const base = baseSintetica([
+      ativoSintetico("Alias Um", { campo: "Campo Novo" })]);
+    const manter = await importar(base, {
+      decisoesConflito: { [base.ativos[0].chave]: "manter-hub" },
+    });
+    expect(manter.confirmacao.status).toBe(200);
+    let principal = banco().prepare(
+      "SELECT ativo, campo FROM offshore_ativos WHERE id = ?")
+      .get(principalId) as { ativo: number; campo: string };
+    expect(principal.ativo).toBe(0);
+    expect(principal.campo).toBe("Campo Exemplo");
+    const usar = await importar(base, {
+      decisoesConflito: { [base.ativos[0].chave]: "usar-planilha" },
+    });
+    expect(usar.confirmacao.status).toBe(200);
+    principal = banco().prepare(
+      "SELECT ativo, campo FROM offshore_ativos WHERE id = ?")
+      .get(principalId) as { ativo: number; campo: string };
+    expect(principal.ativo).toBe(1);
+    expect(principal.campo).toBe("Campo Novo");
+  });
+
+  it("empate de reconciliação não herda e manter-Hub não cria", async () => {
+    await importar(baseSintetica(gemeosFenix()));
+    const base = baseSintetica([
+      ativoSintetico("Fénix Exemplo", { operadora: "Terceira Operadora" })]);
+    const resultado = await importar(base, {
+      decisoesConflito: { [base.ativos[0].chave]: "manter-hub" },
+    });
+    expect(resultado.confirmacao.status).toBe(200);
+    const total = banco().prepare(
+      "SELECT COUNT(*) AS total FROM offshore_ativos").get() as
+      { total: number };
+    expect(total.total).toBe(2);
+    expect(dados((await listar()).corpo).resumo.ativosIndividuais).toBe(2);
+  });
+
+  it("sigla e país corrigidos reconciliam com o mesmo registro", async () => {
+    await importar(baseSintetica([
+      ativoSintetico("FPSO Exemplo Um", { sigla: "ABC1" })]));
+    const idAntes = dados((await listar()).corpo).ativos[0].id;
+    const corrigida = baseSintetica([
+      ativoSintetico("FPSO Exemplo Um", { sigla: "XYZ9" })]);
+    corrigida.ativos[0] = { ...corrigida.ativos[0],
+      chave: "sigla:brasil|xyz9" };
+    expect((await importar(corrigida)).confirmacao.status).toBe(200);
+    expect(dados((await listar()).corpo).ativos[0].id).toBe(idAntes);
+    const outroPais = baseSintetica([
+      { ...ativoSintetico("FPSO Exemplo Um", { sigla: "XYZ9" }),
+        pais: "Argentina", chave: "sigla:argentina|xyz9" }]);
+    expect((await importar(outroPais)).confirmacao.status).toBe(200);
+    const lista = dados((await listar()).corpo);
+    expect(lista.ativos).toHaveLength(1);
+    expect(lista.ativos[0].id).toBe(idAntes);
+  });
+
+  it("colisão de edição enfileira, rejeitado reabre e reativar reavalia", async () => {
+    await importar(baseSintetica([
+      ativoSintetico("FPSO Um"), ativoSintetico("FPSO Dois")]));
+    const ativos = dados((await listar()).corpo).ativos;
+    const colisao = await pedir(
+      `/api/inteligencia-offshore/ativos/${ativos[1].id}`, {
+        metodo: "PATCH", token: admin(), corpo: { nome: "FPSO Um" },
+      });
+    expect(colisao.status).toBe(409);
+    expect(dados((await listar()).corpo).resumo.duplicadosPendentes)
+      .toBe(1);
+    const duplicadoId = dados((await listar()).corpo).duplicados[0].id;
+    await pedir(
+      `/api/inteligencia-offshore/duplicados/${duplicadoId}/rejeitar`, {
+        metodo: "POST", token: admin(),
+        corpo: { justificativa: "São unidades distintas" },
+      });
+    expect(dados((await listar()).corpo).resumo.duplicadosPendentes)
+      .toBe(0);
+    // Identidade muda (sigla dos dois): par rejeitado reabre.
+    await pedir(`/api/inteligencia-offshore/ativos/${ativos[0].id}`, {
+      metodo: "PATCH", token: admin(), corpo: { sigla: "ABC-1" },
+    });
+    await pedir(`/api/inteligencia-offshore/ativos/${ativos[1].id}`, {
+      metodo: "PATCH", token: admin(), corpo: { sigla: "ABC1" },
+    });
+    expect(dados((await listar()).corpo).resumo.duplicadosPendentes)
+      .toBe(1);
+  });
+
+  it("agregado forçado em manual e edição; fonte indivisível", async () => {
+    const manual = await pedir("/api/inteligencia-offshore/ativos", {
+      metodo: "POST", token: admin(),
+      corpo: { nome: "Conjunto de FPSOs Exemplo", pais: "Brasil",
+        tipo: "FPSO", tipoRegistro: "ativo" },
+    });
+    expect(manual.status).toBe(200);
+    const manualId = (manual.corpo as unknown as { id: string }).id;
+    const linhaManual = banco().prepare(
+      "SELECT tipo_registro FROM offshore_ativos WHERE id = ?")
+      .get(manualId) as { tipo_registro: string };
+    expect(linhaManual.tipo_registro).toBe("agregado");
+
+    const gemeos = gemeosFenix();
+    gemeos[1] = { ...gemeos[1], fonteNome: "Fonte Secundária",
+      fonteUrl: "https://exemplo.test/fonte" };
+    await importar(baseSintetica(gemeos));
+    const duplicadoId = dados((await listar()).corpo).duplicados[0].id;
+    const divergente = await pedir(
+      `/api/inteligencia-offshore/duplicados/${duplicadoId}/mesclar`, {
+        metodo: "POST", token: admin(),
+        corpo: { justificativa: "Mesma unidade",
+          campos: { fonte_nome: "principal", fonte_url: "secundario" } },
+      });
+    expect(divergente.status).toBe(400);
+    const mesclado = await pedir(
+      `/api/inteligencia-offshore/duplicados/${duplicadoId}/mesclar`, {
+        metodo: "POST", token: admin(),
+        corpo: { justificativa: "Mesma unidade",
+          campos: { fonte_url: "secundario" } },
+      });
+    expect(mesclado.status).toBe(200);
+    const principal = banco().prepare(
+      `SELECT fonte_nome, fonte_url FROM offshore_ativos
+       WHERE mesclado_em_id IS NULL AND nome LIKE 'Fénix%'`).get() as
+      { fonte_nome: string; fonte_url: string };
+    expect(principal.fonte_nome).toBe("Fonte Secundária");
+    expect(principal.fonte_url).toBe("https://exemplo.test/fonte");
+  });
+
+  it("trava de remoção desconta protegido manter-Hub", async () => {
+    const cinco = ["Um", "Dois", "Três", "Quatro", "Cinco"]
+      .map((sufixo) => ativoSintetico(`FPSO Exemplo ${sufixo}`));
+    await importar(baseSintetica(cinco));
+    const protegido = dados((await listar()).corpo).ativos
+      .find((ativo) => ativo.nome === "FPSO Exemplo Quatro");
+    if (!protegido) throw new Error("protegido deveria existir");
+    await pedir(`/api/inteligencia-offshore/ativos/${protegido.id}`, {
+      metodo: "PATCH", token: admin(), corpo: { ativo: false },
+    });
+    await pedir(`/api/inteligencia-offshore/ativos/${protegido.id}`, {
+      metodo: "PATCH", token: admin(), corpo: { ativo: true },
+    });
+    const resultado = await importar(baseSintetica(cinco.slice(0, 3)), {
+      decisoesConflito: {
+        [cinco[3].chave]: "manter-hub",
+      },
+    });
+    expect(resultado.confirmacao.status).toBe(200);
+    expect(dados((await listar()).corpo).resumo.ativosIndividuais).toBe(4);
+  });
+
+  it("backup: derivado inválido, cobertura canônica e autores offshore", async () => {
+    await importar(baseSintetica());
+    const pedirAdmin = (caminho: string, metodo = "GET",
+      corpo?: Record<string, unknown>) =>
+      pedir(caminho, { metodo, token: admin(), corpo });
+    const exportado = await exportarBackupCompartilhado(pedirAdmin as never);
+    if (!exportado.ok) throw new Error(exportado.aviso);
+    const adminId = (banco().prepare(
+      "SELECT id FROM pessoas WHERE email = 'admin@exemplo.test'")
+      .get() as { id: string }).id;
+    expect(exportado.arquivo.dados.autores.map((autor) => autor.id))
+      .toContain(adminId);
+    const adulterado = JSON.parse(JSON.stringify(exportado.arquivo)) as
+      typeof exportado.arquivo;
+    const itens = adulterado.dados.inteligenciaOffshore;
+    const cobertura = itens.find((i) => i.tabela === "offshore_cobertura");
+    const ativoItem = itens.find((i) => i.tabela === "offshore_ativos");
+    if (!cobertura || !ativoItem) throw new Error("itens deveriam existir");
+    const coberturaBr = JSON.parse(JSON.stringify(cobertura)) as
+      Record<string, unknown>;
+    (coberturaBr.registro as Record<string, unknown>).id =
+      "00000000-0000-4000-8000-000000000101";
+    (coberturaBr.registro as Record<string, unknown>).pais = "BR";
+    coberturaBr.id =
+      `offshore_cobertura:${(coberturaBr.registro as Record<string, unknown>).id}`;
+    itens.push(coberturaBr as never);
+    const derivado = JSON.parse(JSON.stringify(ativoItem)) as
+      Record<string, unknown>;
+    (derivado.registro as Record<string, unknown>).id =
+      "00000000-0000-4000-8000-000000000102";
+    (derivado.registro as Record<string, unknown>).chave =
+      "nome:brasil|derivado errado";
+    (derivado.registro as Record<string, unknown>).nome_norm = "errado";
+    derivado.id =
+      `offshore_ativos:${(derivado.registro as Record<string, unknown>).id}`;
+    itens.push(derivado as never);
+    const conferencia = await prepararRestauracao(
+      adulterado, () => {}, pedirAdmin as never);
+    if (!("restauracaoId" in conferencia)) throw new Error(conferencia.aviso);
+    const totais = conferencia.conferencia.totais.inteligenciaOffshore;
+    expect(totais.diferentes).toBe(1);
+    expect(totais.invalidos).toBe(1);
+    expect(totais.novos).toBe(0);
+  });
 });

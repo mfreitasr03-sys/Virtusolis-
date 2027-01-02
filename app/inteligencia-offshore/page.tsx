@@ -44,8 +44,8 @@ interface Projeto {
 interface Duplicado {
   id: string; entidadeTipo: string; motivo: string; estado: string;
   justificativa: string;
-  principal: Record<string, string | boolean | null> | null;
-  secundario: Record<string, string | boolean | null> | null;
+  principal: Record<string, unknown> | null;
+  secundario: Record<string, unknown> | null;
 }
 interface Dados {
   nivel: string;
@@ -112,6 +112,17 @@ function urlSegura(url: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Rótulo concreto do registro: nome + país + sigla, nunca só o lado. */
+function rotuloRegistro(
+  registro: Record<string, unknown> | null,
+): string {
+  if (!registro) return "Registro ausente";
+  const partes = [String(registro.nome ?? "Sem nome"),
+    String(registro.pais ?? "")].filter(Boolean);
+  if (registro.sigla) partes.push(`sigla ${String(registro.sigla)}`);
+  return partes.join(" · ");
 }
 
 function Distribuicao({ titulo, itens }: {
@@ -943,21 +954,43 @@ export default function InteligenciaOffshore() {
               String(duplicado.principal?.id ?? "");
             const trocouPrincipal = principalIdEscolhido !==
               String(duplicado.principal?.id ?? "");
+            const ladoPrincipalEscolhido = trocouPrincipal
+              ? "secundario" : "principal";
             return (
               <article className="card" key={duplicado.id}>
-                <h3>{String(duplicado.principal?.nome ?? "Duplicado")}{" "}
+                <h3>{rotuloRegistro(duplicado.principal)} ×{" "}
+                  {rotuloRegistro(duplicado.secundario)}{" "}
                   <span className="badge">{duplicado.estado}</span></h3>
                 <p className="muted">{duplicado.motivo}</p>
                 <div className="grid">
-                  {(["principal", "secundario"] as const).map((lado) => (
+                  {(["principal", "secundario"] as const).map((lado) => {
+                    const registro = duplicado[lado];
+                    const resumo = (registro?.confiancaResumo ?? {}) as
+                      Record<string, number>;
+                    return (
                     <section key={lado}>
-                      <h4>{lado === "principal" ? "Principal" : "Secundário"}</h4>
+                      <h4>{lado === "principal" ? "Principal" : "Secundário"}
+                        {": "}{rotuloRegistro(registro)}</h4>
+                      <p>
+                        <span className="badge">
+                          {registro?.ativo ? "Ativo" : "Inativo"}</span>{" "}
+                        {registro?.mescladoEmId
+                          ? <span className="badge">Mesclado</span> : null}{" "}
+                        {registro?.manual
+                          ? <span className="badge">Manual</span> : null}{" "}
+                        <span className="muted">
+                          Confiança: {resumo.confirmado ?? 0} confirmado(s),
+                          {" "}{resumo.parcial ?? 0} parcial(is),
+                          {" "}{resumo.naoVerificado ?? 0} não verificado(s)
+                        </span>
+                      </p>
                       {campos.map((campo) => (
                         <Campo key={campo} rotulo={campo}
-                          valor={String(duplicado[lado]?.[campo] ?? "")} />
+                          valor={String(registro?.[campo] ?? "")} />
                       ))}
                     </section>
-                  ))}
+                    );
+                  })}
                 </div>
                 {duplicado.estado === "pendente" &&
                   dados.permissoes.mesclar && (
@@ -966,26 +999,36 @@ export default function InteligenciaOffshore() {
                     <label>Registro principal após a mesclagem
                       <select
                         value={principalIdEscolhido}
-                        onChange={(e) => setPrincipalDup({
-                          ...principalDup,
-                          [duplicado.id]: e.target.value,
-                        })}>
+                        onChange={(e) => {
+                          setPrincipalDup({
+                            ...principalDup,
+                            [duplicado.id]: e.target.value,
+                          });
+                          // Defaults dos campos seguem o principal
+                          // escolhido: trocar limpa as escolhas.
+                          setCamposDup({
+                            ...camposDup, [duplicado.id]: {},
+                          });
+                        }}>
                         <option value={String(duplicado.principal?.id ?? "")}>
-                          Principal atual:{" "}
-                          {String(duplicado.principal?.nome ?? "")}
+                          {rotuloRegistro(duplicado.principal)}
+                          {duplicado.principal?.ativo ? "" : " (inativo)"}
+                          {duplicado.principal?.manual ? " (manual)" : ""}
                         </option>
                         <option value={String(duplicado.secundario?.id ?? "")}>
-                          Secundário atual:{" "}
-                          {String(duplicado.secundario?.nome ?? "")}
+                          {rotuloRegistro(duplicado.secundario)}
+                          {duplicado.secundario?.ativo ? "" : " (inativo)"}
+                          {duplicado.secundario?.manual ? " (manual)" : ""}
                         </option>
                       </select>
                     </label>
                     {campos.filter((campo) =>
                       String(duplicado.principal?.[campo] ?? "") !==
                       String(duplicado.secundario?.[campo] ?? "")).map((campo) => (
-                      <label key={campo}>Manter {campo} do
+                      <label key={campo}>Manter {campo} de
                         <select
-                          value={camposDup[duplicado.id]?.[campo] ?? "principal"}
+                          value={camposDup[duplicado.id]?.[campo] ??
+                            ladoPrincipalEscolhido}
                           onChange={(e) => setCamposDup({
                             ...camposDup,
                             [duplicado.id]: {
@@ -993,8 +1036,12 @@ export default function InteligenciaOffshore() {
                               [campo]: e.target.value,
                             },
                           })}>
-                          <option value="principal">Principal</option>
-                          <option value="secundario">Secundário</option>
+                          <option value="principal">
+                            {rotuloRegistro(duplicado.principal)}
+                          </option>
+                          <option value="secundario">
+                            {rotuloRegistro(duplicado.secundario)}
+                          </option>
                         </select>
                       </label>
                     ))}

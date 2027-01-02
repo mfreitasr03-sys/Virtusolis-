@@ -10,7 +10,7 @@ CREATE TABLE offshore_importacoes (
   arquivo_nome TEXT NOT NULL DEFAULT '',
   data_referencia TEXT,
   estado TEXT NOT NULL DEFAULT 'preparando'
-    CHECK (estado IN ('preparando', 'concluida', 'revertida', 'cancelada')),
+    CHECK (estado IN ('preparando', 'confirmando', 'concluida', 'revertida', 'cancelada')),
   iniciado_por TEXT,
   iniciado_em TEXT NOT NULL,
   concluido_em TEXT,

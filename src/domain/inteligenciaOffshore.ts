@@ -150,16 +150,65 @@ export function normalizarOffshore(valor: string): string {
   return foldText(valor).replace(/\s+/g, " ").trim();
 }
 
+const PAISES_CANONICOS: Record<string, string> = {
+  brasil: "brasil", brazil: "brasil", br: "brasil",
+  argentina: "argentina", ar: "argentina",
+  peru: "peru", pe: "peru",
+  equador: "equador", ecuador: "equador", ec: "equador",
+  colombia: "colombia", co: "colombia",
+  guiana: "guiana", guyana: "guiana", gy: "guiana",
+  suriname: "suriname", sr: "suriname",
+  venezuela: "venezuela", ve: "venezuela",
+  mexico: "mexico", mx: "mexico",
+  "estados unidos": "estados unidos", usa: "estados unidos",
+  eua: "estados unidos", us: "estados unidos",
+  noruega: "noruega", norway: "noruega", no: "noruega",
+  "reino unido": "reino unido", uk: "reino unido",
+  angola: "angola", ao: "angola", nigeria: "nigeria", ng: "nigeria",
+};
+
+/** País comparável entre grafias (BR/Brazil/Brasil): só p/ detecção. */
+export function paisCanonicoOffshore(pais: string): string {
+  const norm = normalizarOffshore(pais);
+  return PAISES_CANONICOS[norm] ?? norm;
+}
+
+/**
+ * Identidade comparável sem pontuação (P-74 = P74, ABC-1 = ABC1):
+ * serve para detectar candidato a duplicado/reconciliação, nunca
+ * para fundir registros sozinho nem trocar a chave gravada.
+ */
+export function identidadeCanonicaOffshore(valor: string): string {
+  return normalizarOffshore(valor).replace(/[^a-z0-9]/g, "");
+}
+
 const INICIOS_PLACEHOLDER = [
   "a confirmar", "a levantar", "a verificar", "a identificar", "a definir",
+  "a apurar", "por confirmar", "por verificar", "por levantar",
   "a ser confirmado", "a ser confirmada", "a ser validado",
   "a ser validada", "nao confirmado", "nao confirmada",
   "nao validado", "nao validada",
   "nao verificado", "nao verificada", "nao informado", "nao informada",
+  "nao consta", "nao identificado", "nao identificada",
+  "nao disponivel", "nao ha informacao", "nao localizado",
+  "nao localizada", "nao encontrado", "nao encontrada",
+  "nao registrado", "nao registrada", "nao foi possivel",
+  "sem informacao", "sem dados", "sem confirmacao", "sem registro",
+  "em verificacao", "em levantamento", "em apuracao",
+  "aguardando confirmacao", "aguardando verificacao",
+  "incerto", "incerta", "desconhecido", "desconhecida",
+  "indefinido", "indefinida", "pendente",
   "nao inferir", "consultar ", "ver ficha",
   "confirmar ", "validar ", "mapear ", "identificar ",
-  "sem informacao", "sem dados", "desconhecido", "desconhecida",
-  "indefinido", "indefinida", "pendente",
+];
+const TRECHOS_PLACEHOLDER = [
+  "a confirmar", "a ser confirmad", "a ser validad", "nao confirmad",
+  "nao validad", "nao verificad", "nao informad", "sem informacao",
+  "sem dados", "sem confirmacao", "indefinid", "nao consta",
+  "nao identificad", "nao disponivel", "nao ha informacao",
+  "nao localizad", "nao encontrad", "nao registrad",
+  "em verificacao", "em levantamento", "por confirmar",
+  "aguardando confirmacao", "aguardando verificacao",
 ];
 const PLACEHOLDERS_EXATOS = new Set([
   "—", "-", "–", "n/a", "na", "tbd", "?", "??", "nao avaliada",
@@ -167,24 +216,38 @@ const PLACEHOLDERS_EXATOS = new Set([
   "pendente", "nao informado", "nao informada", "nao verificado",
   "nao verificada", "nao confirmado", "nao confirmada", "nao validado",
   "nao validada", "sem dados", "indefinido", "indefinida",
+  "nao consta", "nao identificado", "nao identificada", "nao disponivel",
+  "nao ha informacao", "sem confirmacao", "em verificacao",
+  "em levantamento", "por confirmar", "incerto", "incerta",
+  "nao localizado", "nao localizada", "nao encontrado", "nao encontrada",
 ]);
 
-/** Placeholder da planilha é pendência, nunca fato confirmado. */
-export function ehPlaceholder(valor: string): boolean {
+/**
+ * Placeholder da planilha é pendência, nunca fato confirmado. No
+ * contexto de ação/justificativa, verbo de ação com destinatário
+ * ("Confirmar com a operadora se há helideck") é plano registrado,
+ * não placeholder; a incerteza declarada continua placeholder.
+ */
+export function ehPlaceholder(
+  valor: string, contexto?: "acao",
+): boolean {
   const norm = normalizarOffshore(valor);
   if (norm === "") return false;
   if (PLACEHOLDERS_EXATOS.has(norm)) return true;
+  const incerteza = TRECHOS_PLACEHOLDER.some((trecho) =>
+    norm.includes(trecho)) || /\bincert[oa]s?\b/.test(norm);
+  if (contexto === "acao" && !incerteza &&
+      /^(confirmar|validar|mapear|identificar|consultar|levantar|verificar|apurar)\b/
+        .test(norm)) {
+    return false;
+  }
   return INICIOS_PLACEHOLDER.some((inicio) => norm.startsWith(inicio)) ||
-    norm.includes("a confirmar") || norm.includes("a ser confirmad") ||
-    norm.includes("a ser validad") || norm.includes("nao confirmad") ||
-    norm.includes("nao validad") || norm.includes("nao verificad") ||
-    norm.includes("nao informad") || norm.includes("sem informacao") ||
-    norm.includes("sem dados") || norm.includes("indefinid");
+    incerteza;
 }
 
 /** Vazio ou placeholder: nos dois casos não há fato registrado. */
-export function ehAusente(valor: string): boolean {
-  return !valor.trim() || ehPlaceholder(valor);
+export function ehAusente(valor: string, contexto?: "acao"): boolean {
+  return !valor.trim() || ehPlaceholder(valor, contexto);
 }
 
 /** Campos do ativo que ainda são placeholder (pendência visível). */
@@ -204,9 +267,15 @@ export function placeholdersDoAtivo(ativo: AtivoPlanilha): string[] {
 
 export function ehAgregado(nome: string, tipo: string): boolean {
   const textoNorm = normalizarOffshore(`${nome} ${tipo}`);
-  return textoNorm.includes("conjunto de plataformas") ||
+  return /\bconjunto\b/.test(textoNorm) ||
+    /\bgrupo\b/.test(textoNorm) ||
+    /\bcomplexo\b/.test(textoNorm) ||
     textoNorm.includes("agregado") ||
-    /mais de \d+ plataformas/.test(textoNorm) ||
+    /\b(mais de )?\d+\s+(plataformas|fpsos|unidades|instalacoes)\b/
+      .test(textoNorm) ||
+    /\b(varias|multiplas|diversas)\s+(plataformas|fpsos|unidades)\b/
+      .test(textoNorm) ||
+    /\b(lote|frota) de\b/.test(textoNorm) ||
     textoNorm.includes("cadastro nominal pendente");
 }
 
@@ -226,35 +295,70 @@ export function tipoNormalizado(tipo: string): string {
 
 export function statusGrupo(status: string): string {
   const norm = normalizarOffshore(status);
-  // Negação antes do termo positivo: "não em operação" não é operação,
-  // e "não inativo"/"não desativado" não é fora de operação.
-  const negacaoInativo =
-    /\b(nao|nunca)\b[^()]*\b(inativ\w*|desativad\w*|paralisad\w*|descomissionad\w*)\b/
-      .test(norm);
-  if (!negacaoInativo &&
-      (/\b(nao|sem|fora de|nunca)\b[^()]*\b(operacao|producao|operacional|ativo)\b/
+  if (!norm || ehAusente(status)) {
+    // Placeholder puro é ausência; placeholder com termo de estado
+    // ("em operação, a confirmar") é incerteza, não fato nem ausência.
+    return /operacao|producao|construcao|sancionad|comissionamento/
+      .test(norm) ? "A confirmar" : "Não informado";
+  }
+  // Incerteza declarada em qualquer ponto derruba o fato.
+  if (/\b(possivelmente|provavelmente|aparentemente|supostamente|incert[oa]s?)\b/
         .test(norm) ||
-        norm.includes("inativ") || norm.includes("desativad") ||
-        norm.includes("paralisad") || norm.includes("descomissionad") ||
-        norm.includes("fora de operacao"))) {
-    return "Fora de operação";
+      norm.includes("a confirmar") || norm.includes("nao confirmad") ||
+      norm.includes("sem confirmacao") || norm.includes("em verificacao") ||
+      norm.includes("em levantamento") || norm.includes("por confirmar") ||
+      norm.includes("nao verificad") || norm.includes("atividade reportada")) {
+    return "A confirmar";
   }
-  if (/\b(nao|sem|ainda nao)\b[^()]*\b(sancionad\w*|fid|construcao)\b/
-      .test(norm) ||
-      norm.includes("pre-construcao") || norm.includes("pre construcao")) {
-    return "Projeto";
+  // Negação vale só na cláusula dela: "não em operação; em
+  // construção" é construção, "em operação, não em produção" opera.
+  const clausulas = norm.split(/[;.,]|\bmas\b|\bporem\b|\bcontudo\b/)
+    .map((parte) => parte.trim()).filter(Boolean);
+  const grupos: string[] = [];
+  for (const clausula of clausulas) {
+    const negacao = /\b(nao|nunca|sem|fora de|ainda nao)\b/.test(clausula);
+    const negacaoInativo =
+      /\b(nao|nunca)\b[^()]*\b(inativ\w*|desativad\w*|paralisad\w*|descomissionad\w*)\b/
+        .test(clausula);
+    if (/comissionamento|comissionando/.test(clausula) && !negacao) {
+      grupos.push("Comissionamento");
+    } else if (/pre[- ]?producao|pre[- ]?operacional|testes? de producao/
+        .test(clausula) && !negacao) {
+      grupos.push("Pré-produção");
+    } else if (!negacaoInativo &&
+        ((/\b(nao|sem|fora de|nunca)\b[^()]*\b(operacao|producao|operacional|ativo)\b/
+          .test(clausula)) ||
+          clausula.includes("inativ") || clausula.includes("desativad") ||
+          clausula.includes("paralisad") ||
+          clausula.includes("descomissionad") ||
+          clausula.includes("fora de operacao"))) {
+      grupos.push("Fora de operação");
+    } else if (/\b(nao|sem|ainda nao)\b[^()]*\b(sancionad\w*|fid|construcao)\b/
+          .test(clausula) ||
+        clausula.includes("pre-construcao") ||
+        clausula.includes("pre construcao")) {
+      grupos.push("Projeto");
+    } else if (clausula.includes("em operacao") && !negacao) {
+      grupos.push("Em operação");
+    } else if (clausula.includes("construcao") && !negacao) {
+      grupos.push("Em construção");
+    } else if ((clausula.includes("sancionad") ||
+        /\bfid\b/.test(clausula)) && !negacao) {
+      grupos.push("Projeto sancionado");
+    } else if (clausula.includes("producao") && !negacao) {
+      grupos.push("Em produção");
+    } else if (clausula.includes("projeto") ||
+        clausula.includes("desenvolvimento")) {
+      grupos.push("Projeto");
+    }
   }
-  if (norm.includes("em operacao")) return "Em operação";
-  if (norm.includes("construcao")) return "Em construção";
-  if (norm.includes("sancionad") || norm.includes("fid")) {
-    return "Projeto sancionado";
+  // Estado específico e atual vence negação genérica de outra cláusula.
+  for (const grupo of ["Comissionamento", "Pré-produção", "Em construção",
+    "Em operação", "Em produção", "Projeto sancionado", "Projeto",
+    "Fora de operação"]) {
+    if (grupos.includes(grupo)) return grupo;
   }
-  if (norm.includes("producao")) return "Em produção";
-  if (norm.includes("atividade reportada")) return "A confirmar";
-  if (norm.includes("projeto") || norm.includes("desenvolvimento")) {
-    return "Projeto";
-  }
-  return ehAusente(status) ? "Não informado" : status.split("(")[0].trim();
+  return status.split("(")[0].trim();
 }
 
 const HOSTS_OFICIAIS = [
@@ -301,7 +405,10 @@ interface ConfiancaCampo {
  * evidência própria (O&M, proprietário, helideck, Frictape) fica no
  * máximo Parcialmente confirmado. Prioridade sugerida é sugestão.
  */
-export function confiancasDoAtivo(ativo: AtivoPlanilha): ConfiancaCampo[] {
+export function confiancasDoAtivo(
+  ativo: AtivoPlanilha,
+  opcoes: { camposSemFontePropria?: string[] } = {},
+): ConfiancaCampo[] {
   const tipo = tipoFonte(ativo.fonteNome, ativo.fonteUrl);
   const base = {
     fonteNome: ativo.fonteNome,
@@ -311,63 +418,142 @@ export function confiancasDoAtivo(ativo: AtivoPlanilha): ConfiancaCampo[] {
   // Nome de fonte sem URL não eleva: sem endereço conferível, a
   // presença fica Não verificado mesmo com "ANP" digitado na célula.
   const temUrl = urlFonteValida(ativo.fonteUrl) &&
-    Boolean(ativo.fonteUrl.trim()) && !ehAusente(ativo.fonteNome) &&
+    Boolean((ativo.fonteUrl ?? "").trim()) &&
+    !ehAusente(ativo.fonteNome ?? "") &&
     !ehPlaceholder(ativo.fonteUrl);
+  // Fonte oficial confirma presença (nome) e status; campo, operadora,
+  // tipo, sigla e todo o resto exigem evidência própria e ficam no
+  // máximo Parcialmente confirmado com a fonte da linha.
   const nivelPresenca: NivelConfianca = tipo === "oficial" && temUrl
     ? "Confirmado"
     : temUrl
       ? "Parcialmente confirmado"
       : "Não verificado";
-  // Complemento (O&M, proprietário, helideck, Frictape) não ganha
-  // evidência da lista oficial de presença: preenchido, no máximo
-  // Parcialmente confirmado, e só com fonte endereçável.
-  const doComplemento = (valor: string): NivelConfianca =>
-    ehAusente(valor) || !temUrl
+  const doComplemento = (valor: string, contexto?: "acao"): NivelConfianca =>
+    ehAusente(valor ?? "", contexto) || !temUrl
       ? "Não verificado"
       : "Parcialmente confirmado";
   const doValor = (valor: string): NivelConfianca =>
-    ehAusente(valor) ? "Não verificado" : nivelPresenca;
-  // A confiança declarada na planilha é teto, nunca piso: "baixa" ou
-  // "não verificado" derruba tudo; "alta" não confirma complemento.
+    ehAusente(valor ?? "") ? "Não verificado" : nivelPresenca;
+  // A confiança declarada na planilha é teto, nunca piso.
   const declarada = normalizarOffshore(ativo.confiancaRegistro ?? "");
-  const teto: NivelConfianca = ehPlaceholder(ativo.confiancaRegistro ?? "") ||
-      declarada.includes("nao verificad") || declarada.includes("nao confirmad") ||
-      declarada.includes("nao validad") || declarada.includes("baixa") ||
-      declarada.includes("baixo") || declarada.includes("sem verificacao")
-    ? "Não verificado"
-    : declarada.includes("parcial") || declarada.includes("media") ||
-        declarada.includes("medio")
+  const teto: NivelConfianca =
+    declarada.includes("parcial") || declarada.includes("media") ||
+        declarada.includes("medio") || declarada.includes("preliminar") ||
+        declarada.includes("nao totalmente")
       ? "Parcialmente confirmado"
-      : "Confirmado";
+      : ehPlaceholder(ativo.confiancaRegistro ?? "") ||
+          declarada.includes("nao verificad") ||
+          declarada.includes("nao confirmad") ||
+          declarada.includes("nao validad") || declarada.includes("baixa") ||
+          declarada.includes("baixo") || declarada.includes("fraca") ||
+          declarada.includes("fraco") || declarada.includes("incerta") ||
+          declarada.includes("incerto") ||
+          declarada.includes("sem verificacao")
+        ? "Não verificado"
+        : "Confirmado";
   const ordem: Record<NivelConfianca, number> = {
     "Não verificado": 0, "Parcialmente confirmado": 1, "Confirmado": 2,
   };
-  const limitar = (nivel: NivelConfianca): NivelConfianca =>
-    ordem[nivel] <= ordem[teto] ? nivel : teto;
+  const semFonte = new Set(opcoes.camposSemFontePropria ?? []);
+  const limitar = (campo: string, nivel: NivelConfianca): NivelConfianca => {
+    // Campo copiado/mantido sem a fonte dele não herda o nível da
+    // fonte do outro registro: rebaixa para no máximo parcial.
+    const rebaixado = semFonte.has(campo) && nivel === "Confirmado"
+      ? "Parcialmente confirmado" as NivelConfianca
+      : nivel;
+    return ordem[rebaixado] <= ordem[teto] ? rebaixado : teto;
+  };
+  const comp = (valor: string) => doComplemento(valor);
+  // Todo campo exibido tem linha de confiança: campo sem linha não
+  // pode aparecer como fato selado por omissão.
   const campos: [string, NivelConfianca, string][] = [
     ["nome", doValor(ativo.nome), "Presença na fonte da linha."],
-    ["pais", doValor(ativo.pais), ""],
-    ["campo", doValor(ativo.campo), ""],
-    ["operadora", doValor(ativo.operadora),
-      "Operador do campo; não confundir com O&M da unidade."],
-    ["tipo", doValor(ativo.tipo), ""],
     ["status", doValor(ativo.status), ativo.status],
-    ["sigla", doValor(ativo.sigla), ""],
-    ["om", doComplemento(ativo.om), "Exige contrato vigente da unidade."],
-    ["proprietario", doComplemento(ativo.proprietario),
+    ["pais", comp(ativo.pais), ""],
+    ["campo", comp(ativo.campo), ""],
+    ["operadora", comp(ativo.operadora),
+      "Operador do campo; não confundir com O&M da unidade."],
+    ["tipo", comp(ativo.tipo), ""],
+    ["sigla", comp(ativo.sigla), ""],
+    ["bacia", comp(ativo.bacia), ""],
+    ["anoInicio", ativo.anoInicio == null
+      ? "Não verificado" : doComplemento(String(ativo.anoInicio)), ""],
+    ["anosOperacao", ativo.anosOperacao == null
+      ? "Não verificado" : doComplemento(String(ativo.anosOperacao)), ""],
+    ["om", comp(ativo.om), "Exige contrato vigente da unidade."],
+    ["proprietario", comp(ativo.proprietario),
       "Exige evidência própria de propriedade/locação."],
-    ["helideck", doComplemento(ativo.helideck),
-      "Sem evidência própria; não presumir helideck."],
-    ["frictapeInstalada", doComplemento(ativo.frictapeInstalada),
+    ["capacidadeNominal", comp(ativo.capacidadeNominal), ""],
+    ["capacidadePetroleo", comp(ativo.capacidadePetroleo), ""],
+    ["capacidadeGas", comp(ativo.capacidadeGas), ""],
+    ["laminaAgua", comp(ativo.laminaAgua), ""],
+    ["latitude", comp(ativo.latitude), ""],
+    ["longitude", comp(ativo.longitude), ""],
+    ["escoamento", comp(ativo.escoamento), ""],
+    ["construtorEpc", comp(ativo.construtorEpc), ""],
+    ["compradorCanal", comp(ativo.compradorCanal), ""],
+    ["compradorTecnico", comp(ativo.compradorTecnico), ""],
+    ["compradorContratual", comp(ativo.compradorContratual), ""],
+    ["responsavelIntegridade", comp(ativo.responsavelIntegridade), ""],
+    ["frictapeInstalada", comp(ativo.frictapeInstalada),
       "Nenhuma instalação presumida sem evidência de fornecimento."],
-    ["prioridadeSugerida",
-      ehAusente(ativo.prioridadeSugerida) || !temUrl
-        ? "Não verificado"
-        : "Parcialmente confirmado",
+    ["frictapeProduto", comp(ativo.frictapeProduto), ""],
+    ["frictapeAno", comp(ativo.frictapeAno), ""],
+    ["helideck", comp(ativo.helideck),
+      "Sem evidência própria; não presumir helideck."],
+    ["helideckRede", comp(ativo.helideckRede), ""],
+    ["vidaEstimadaAte", comp(ativo.vidaEstimadaAte), ""],
+    ["descomissionamento", comp(ativo.descomissionamento), ""],
+    ["fonteNome", ehAusente(ativo.fonteNome) || !temUrl
+      ? "Não verificado" : "Parcialmente confirmado", ""],
+    ["confiancaRegistro", comp(ativo.confiancaRegistro), ""],
+    ["ultimaValidacao", comp(ativo.ultimaValidacao), ""],
+    ["prioridadeSugerida", comp(ativo.prioridadeSugerida),
       "Sugestão da planilha; a prioridade manual é da equipe."],
+    ["justificativaSugerida",
+      doComplemento(ativo.justificativaSugerida, "acao"),
+      "Sugestão da planilha; a prioridade manual é da equipe."],
+    ["proximaAcaoSugerida",
+      doComplemento(ativo.proximaAcaoSugerida, "acao"),
+      "Sugestão da planilha; a próxima ação manual é da equipe."],
   ];
   return campos.map(([campo, nivel, observacao]) => ({
-    campo, nivel: limitar(nivel), observacao, ...base,
+    campo, nivel: limitar(campo, nivel), observacao, ...base,
+  }));
+}
+
+/** Confiança dos campos exibidos do projeto (mesma regra do ativo). */
+export function confiancasDoProjeto(projeto: {
+  nome: string; pais: string; tipo: string; campo: string;
+  operadora: string; epc: string; status: string; primeiroOleo: string;
+  acaoSugerida: string; fonteNome: string; fonteUrl: string;
+}): ConfiancaCampo[] {
+  const tipo = tipoFonte(projeto.fonteNome, projeto.fonteUrl);
+  const temUrl = urlFonteValida(projeto.fonteUrl) &&
+    Boolean((projeto.fonteUrl ?? "").trim()) &&
+    !ehAusente(projeto.fonteNome ?? "") &&
+    !ehPlaceholder(projeto.fonteUrl ?? "");
+  const presenca: NivelConfianca = tipo === "oficial" && temUrl
+    ? "Confirmado"
+    : temUrl ? "Parcialmente confirmado" : "Não verificado";
+  const comp = (valor: string, contexto?: "acao"): NivelConfianca =>
+    ehAusente(valor ?? "", contexto) || !temUrl
+      ? "Não verificado" : "Parcialmente confirmado";
+  const base = { fonteNome: projeto.fonteNome, fonteUrl: projeto.fonteUrl,
+    dataValidacao: "" };
+  const campos: [string, NivelConfianca][] = [
+    ["nome", ehAusente(projeto.nome) ? "Não verificado" : presenca],
+    ["status", ehAusente(projeto.status) ? "Não verificado" : presenca],
+    ["pais", comp(projeto.pais)], ["tipo", comp(projeto.tipo)],
+    ["campo", comp(projeto.campo)], ["operadora", comp(projeto.operadora)],
+    ["epc", comp(projeto.epc)], ["primeiroOleo", comp(projeto.primeiroOleo)],
+    ["acaoSugerida", comp(projeto.acaoSugerida, "acao")],
+    ["fonteNome", ehAusente(projeto.fonteNome) || !temUrl
+      ? "Não verificado" : "Parcialmente confirmado"],
+  ];
+  return campos.map(([campo, nivel]) => ({
+    campo, nivel, observacao: "", ...base,
   }));
 }
 
@@ -446,16 +632,27 @@ function sufixoDistincao(partes: string[]): string {
   return hash.toString(16).padStart(8, "0");
 }
 
-interface IdentidadeAtivoChave {
+type IdentidadeAtivoChave = {
   sigla: string; pais: string; nome: string; operadora: string;
   tipo: string; campo: string; status: string;
+} & Record<string, unknown>;
+
+/** Conteúdo completo (sem chave/dadosOriginais) em ordem estável. */
+function conteudoCompleto(item: Record<string, unknown>): string {
+  return JSON.stringify(Object.keys(item)
+    .filter((campo) => campo !== "chave" && campo !== "dadosOriginais")
+    .sort()
+    .map((campo) => [campo, item[campo] ?? null]));
 }
 
 /**
  * Chaves que a conversão atribui à base inteira, na ordem das linhas:
- * grupo com a mesma chave base recebe sufixo pelo conteúdo que o
- * distingue. O servidor recomputa isto na validação — sufixo trocado
- * ou inventado pelo cliente não casa registro com classificação alheia.
+ * grupo com a mesma chave base recebe sufixo pelo conteúdo completo
+ * que o distingue (não só operadora/tipo/campo: corrigir qualquer
+ * outro campo não troca a identidade entre os gêmeos). Linhas de
+ * conteúdo idêntico recebem contador de ocorrência; o conjunto de
+ * chaves é o mesmo em qualquer ordem. O servidor recomputa isto na
+ * validação — sufixo trocado ou inventado não casa com alheio.
  */
 export function chavesEsperadasAtivos(
   itens: IdentidadeAtivoChave[],
@@ -465,54 +662,36 @@ export function chavesEsperadasAtivos(
     const baseChave = chaveAtivo(item);
     contagem.set(baseChave, (contagem.get(baseChave) ?? 0) + 1);
   }
-  const vistas = new Set<string>();
+  const ocorrencias = new Map<string, number>();
   return itens.map((item) => {
     const baseChave = chaveAtivo(item);
-    let chave = baseChave;
-    if ((contagem.get(baseChave) ?? 0) > 1 || vistas.has(chave)) {
-      chave = `${baseChave}#${sufixoDistincao([
-        item.operadora, item.tipo, item.campo, item.sigla, item.status,
-      ])}`;
-      let extra = 2;
-      while (vistas.has(chave)) {
-        chave = `${baseChave}#${sufixoDistincao([
-          item.operadora, item.tipo, item.campo,
-        ])}-${extra}`;
-        extra += 1;
-      }
-    }
-    vistas.add(chave);
-    return chave;
+    if ((contagem.get(baseChave) ?? 0) <= 1) return baseChave;
+    const comSufixo = `${baseChave}#${sufixoDistincao(
+      [conteudoCompleto(item)])}`;
+    const ocorrencia = (ocorrencias.get(comSufixo) ?? 0) + 1;
+    ocorrencias.set(comSufixo, ocorrencia);
+    return ocorrencia === 1 ? comSufixo : `${comSufixo}-${ocorrencia}`;
   });
 }
 
 function chavesEsperadasProjetos(
-  itens: { pais: string; nome: string; operadora: string; campo: string;
-    tipo: string; status: string }[],
+  itens: ({ pais: string; nome: string; operadora: string; campo: string;
+    tipo: string; status: string } & Record<string, unknown>)[],
 ): string[] {
   const contagem = new Map<string, number>();
   for (const item of itens) {
     const baseChave = chaveProjeto(item);
     contagem.set(baseChave, (contagem.get(baseChave) ?? 0) + 1);
   }
-  const vistas = new Set<string>();
+  const ocorrencias = new Map<string, number>();
   return itens.map((item) => {
     const baseChave = chaveProjeto(item);
-    let chave = baseChave;
-    if ((contagem.get(baseChave) ?? 0) > 1 || vistas.has(chave)) {
-      chave = `${baseChave}#${sufixoDistincao([
-        item.operadora, item.campo, item.tipo, item.status,
-      ])}`;
-      let extra = 2;
-      while (vistas.has(chave)) {
-        chave = `${baseChave}#${sufixoDistincao([
-          item.operadora, item.campo,
-        ])}-${extra}`;
-        extra += 1;
-      }
-    }
-    vistas.add(chave);
-    return chave;
+    if ((contagem.get(baseChave) ?? 0) <= 1) return baseChave;
+    const comSufixo = `${baseChave}#${sufixoDistincao(
+      [conteudoCompleto(item)])}`;
+    const ocorrencia = (ocorrencias.get(comSufixo) ?? 0) + 1;
+    ocorrencias.set(comSufixo, ocorrencia);
+    return ocorrencia === 1 ? comSufixo : `${comSufixo}-${ocorrencia}`;
   });
 }
 
@@ -548,127 +727,125 @@ export function converterPlanilhaOffshore(
   // Grupo duplicado inteiro recebe sufixo (chavesEsperadasAtivos):
   // se só o segundo recebesse, reordenar a planilha trocaria quem
   // fica com a chave base (e com a classificação manual dela).
-  const chavesAtivos = chavesEsperadasAtivos(ativosBrutos.map((r) => ({
-    sigla: r["Sigla ANP / ID regulatório"], pais: r["País"],
-    nome: r["Unidade / nome comercial"],
-    operadora: r["Operador do campo / ativo"], tipo: r["Tipo de unidade"],
-    campo: r["Campo / desenvolvimento"], status: r["Status em 01/01/2027"],
-  })));
-  const ativos: AtivoPlanilha[] = ativosBrutos.map((r, indice) => {
-    const nome = r["Unidade / nome comercial"];
-    if (ehAusente(nome) || ehAusente(r["País"])) {
-      problemas.push(
-        `Ativos, linha ${indice + 2}: país e nome reais são obrigatórios ` +
-        "(placeholder não é nome nem país).");
-    }
-    // Ano inválido é erro de conferência, nunca ausência silenciosa:
-    // placeholder vira null, texto fora da faixa/formato bloqueia.
-    const anoInicioBruto = r["Início da operação (ano)"];
-    const anoInicio = inteiro(anoInicioBruto);
-    if (!ehAusente(anoInicioBruto) &&
-        (anoInicio === null || anoInicio < 1900 || anoInicio > 2200)) {
-      problemas.push(
-        `Ativos, linha ${indice + 2}: ano de início inválido ` +
-        `("${anoInicioBruto}"); use ano entre 1900 e 2200 ou placeholder.`);
-    }
-    const anosBruto = r["Anos em operação (estimativa)"];
-    const anosOperacao = inteiro(anosBruto);
-    if (!ehAusente(anosBruto) &&
-        (anosOperacao === null || anosOperacao < 0 || anosOperacao > 200)) {
-      problemas.push(
-        `Ativos, linha ${indice + 2}: anos de operação inválidos ` +
-        `("${anosBruto}"); use inteiro entre 0 e 200 ou placeholder.`);
-    }
-    for (const [rotulo, valor] of [
-      ["ano de instalação Frictape", r["Ano de instalação Frictape"]],
-      ["vida operacional estimada até",
-        r["Vida operacional estimada até (ano)"]],
-    ] as const) {
-      if (!anoTextualValido(valor)) {
+  const ativosSemChave: Omit<AtivoPlanilha, "chave">[] =
+    ativosBrutos.map((r, indice) => {
+      const nome = r["Unidade / nome comercial"];
+      if (ehAusente(nome) || ehAusente(r["País"])) {
         problemas.push(
-          `Ativos, linha ${indice + 2}: ${rotulo} inválido ("${valor}"); ` +
-          "use ano de 4 dígitos entre 1900 e 2200 ou placeholder.");
+          `Ativos, linha ${indice + 2}: país e nome reais são obrigatórios ` +
+          "(placeholder não é nome nem país).");
       }
-    }
-    const chave = chavesAtivos[indice];
-    if (!urlFonteValida(r["URL fonte"])) {
-      problemas.push(
-        `Ativos, linha ${indice + 2}: URL da fonte deve ser http(s).`);
-    }
-    const omPlanilha = r["Operador O&M da unidade"] ||
-      r["Operador O&M / proprietário da unidade"];
-    return {
-      chave,
-      tipoRegistro: ehAgregado(nome, r["Tipo de unidade"]) ? "agregado" : "ativo",
-      nome,
-      pais: r["País"],
-      campo: r["Campo / desenvolvimento"],
-      operadora: r["Operador do campo / ativo"],
-      om: omPlanilha,
-      proprietario: r["Proprietário / lessor da unidade"],
-      tipo: r["Tipo de unidade"],
-      status: r["Status em 01/01/2027"],
-      bacia: r["Bacia / região"],
-      anoInicio,
-      anosOperacao,
-      sigla: r["Sigla ANP / ID regulatório"],
-      capacidadeNominal: r["Capacidade nominal (bpd)"],
-      capacidadePetroleo: r["Capacidade petróleo (bpd)"],
-      capacidadeGas: r["Capacidade gás (mil m³/d)"],
-      laminaAgua: r["Lâmina d'água (m)"],
-      latitude: r["Latitude"],
-      longitude: r["Longitude"],
-      escoamento: r["Sistema de escoamento"],
-      construtorEpc: r["EPC / estaleiro / integrador"] || r["Construtor / EPC"],
-      compradorCanal: r["Comprador / canal de fornecimento"],
-      compradorTecnico: r["Comprador técnico provável"],
-      compradorContratual: r["Comprador contratual provável"],
-      responsavelIntegridade: r["Responsável por integridade / manutenção"],
-      frictapeInstalada: r["Frictape instalada?"],
-      frictapeProduto: r["Produto Frictape"],
-      frictapeAno: r["Ano de instalação Frictape"],
-      helideck: r["Helideck?"],
-      helideckRede: r["Tipo / fabricante de rede no helideck"],
-      vidaEstimadaAte: r["Vida operacional estimada até (ano)"],
-      descomissionamento: r["Status de descomissionamento / extensão"],
-      fonteNome: r["Fonte principal"],
-      fonteUrl: r["URL fonte"],
-      confiancaRegistro: r["Confiança do registro"],
-      ultimaValidacao: r["Data da última validação"],
-      prioridadeSugerida: r["Prioridade comercial sugerida"],
-      justificativaSugerida: r["Justificativa da prioridade"],
-      proximaAcaoSugerida: r["Próxima ação comercial"],
-      dadosOriginais: r,
-    };
-  });
+      // Ano inválido é erro de conferência, nunca ausência silenciosa:
+      // placeholder vira null, texto fora da faixa/formato bloqueia.
+      const anoInicioBruto = r["Início da operação (ano)"];
+      const anoInicio = inteiro(anoInicioBruto);
+      if (!ehAusente(anoInicioBruto) &&
+          (anoInicio === null || anoInicio < 1900 || anoInicio > 2200)) {
+        problemas.push(
+          `Ativos, linha ${indice + 2}: ano de início inválido ` +
+          `("${anoInicioBruto}"); use ano entre 1900 e 2200 ou placeholder.`);
+      }
+      const anosBruto = r["Anos em operação (estimativa)"];
+      const anosOperacao = inteiro(anosBruto);
+      if (!ehAusente(anosBruto) &&
+          (anosOperacao === null || anosOperacao < 0 || anosOperacao > 200)) {
+        problemas.push(
+          `Ativos, linha ${indice + 2}: anos de operação inválidos ` +
+          `("${anosBruto}"); use inteiro entre 0 e 200 ou placeholder.`);
+      }
+      for (const [rotulo, valor] of [
+        ["ano de instalação Frictape", r["Ano de instalação Frictape"]],
+        ["vida operacional estimada até",
+          r["Vida operacional estimada até (ano)"]],
+      ] as const) {
+        if (!anoTextualValido(valor)) {
+          problemas.push(
+            `Ativos, linha ${indice + 2}: ${rotulo} inválido ("${valor}"); ` +
+            "use ano de 4 dígitos entre 1900 e 2200 ou placeholder.");
+        }
+      }
+      if (!urlFonteValida(r["URL fonte"])) {
+        problemas.push(
+          `Ativos, linha ${indice + 2}: URL da fonte deve ser http(s).`);
+      }
+      const omPlanilha = r["Operador O&M da unidade"] ||
+        r["Operador O&M / proprietário da unidade"];
+      return {
+        tipoRegistro: ehAgregado(nome, r["Tipo de unidade"]) ? "agregado" : "ativo",
+        nome,
+        pais: r["País"],
+        campo: r["Campo / desenvolvimento"],
+        operadora: r["Operador do campo / ativo"],
+        om: omPlanilha,
+        proprietario: r["Proprietário / lessor da unidade"],
+        tipo: r["Tipo de unidade"],
+        status: r["Status em 01/01/2027"],
+        bacia: r["Bacia / região"],
+        anoInicio,
+        anosOperacao,
+        sigla: r["Sigla ANP / ID regulatório"],
+        capacidadeNominal: r["Capacidade nominal (bpd)"],
+        capacidadePetroleo: r["Capacidade petróleo (bpd)"],
+        capacidadeGas: r["Capacidade gás (mil m³/d)"],
+        laminaAgua: r["Lâmina d'água (m)"],
+        latitude: r["Latitude"],
+        longitude: r["Longitude"],
+        escoamento: r["Sistema de escoamento"],
+        construtorEpc: r["EPC / estaleiro / integrador"] || r["Construtor / EPC"],
+        compradorCanal: r["Comprador / canal de fornecimento"],
+        compradorTecnico: r["Comprador técnico provável"],
+        compradorContratual: r["Comprador contratual provável"],
+        responsavelIntegridade: r["Responsável por integridade / manutenção"],
+        frictapeInstalada: r["Frictape instalada?"],
+        frictapeProduto: r["Produto Frictape"],
+        frictapeAno: r["Ano de instalação Frictape"],
+        helideck: r["Helideck?"],
+        helideckRede: r["Tipo / fabricante de rede no helideck"],
+        vidaEstimadaAte: r["Vida operacional estimada até (ano)"],
+        descomissionamento: r["Status de descomissionamento / extensão"],
+        fonteNome: r["Fonte principal"],
+        fonteUrl: r["URL fonte"],
+        confiancaRegistro: r["Confiança do registro"],
+        ultimaValidacao: r["Data da última validação"],
+        prioridadeSugerida: r["Prioridade comercial sugerida"],
+        justificativaSugerida: r["Justificativa da prioridade"],
+        proximaAcaoSugerida: r["Próxima ação comercial"],
+        dadosOriginais: r,
+      };
+    });
 
-  const chavesProjetos = chavesEsperadasProjetos(projetosBrutos.map((r) => ({
-    pais: r["País"], nome: r["Projeto / unidade"],
-    operadora: r["Operador"], campo: r["Campo / bloco"],
-    tipo: r["Tipo"], status: r["Status"],
-  })));
-  const projetos: ProjetoPlanilha[] = projetosBrutos.map((r, indice) => {
-    if (ehAusente(r["Projeto / unidade"]) || ehAusente(r["País"])) {
-      problemas.push(
-        `Projetos, linha ${indice + 2}: país e projeto reais são ` +
-        "obrigatórios (placeholder não é nome nem país).");
-    }
-    const chave = chavesProjetos[indice];
-    return {
-      chave,
-      nome: r["Projeto / unidade"],
-      pais: r["País"],
-      tipo: r["Tipo"],
-      campo: r["Campo / bloco"],
-      operadora: r["Operador"],
-      epc: r["Construtor / EPC / integrador"],
-      status: r["Status"],
-      primeiroOleo: r["Primeiro óleo / previsão"],
-      acaoSugerida: r["Ação comercial sugerida"],
-      dadosOriginais: r,
-    };
-  });
+  const chavesAtivos = chavesEsperadasAtivos(
+    ativosSemChave as IdentidadeAtivoChave[]);
+  const ativos: AtivoPlanilha[] = ativosSemChave.map((ativo, indice) => ({
+    ...ativo, chave: chavesAtivos[indice],
+  }));
+  const projetosSemChave: Omit<ProjetoPlanilha, "chave">[] =
+    projetosBrutos.map((r, indice) => {
+      if (ehAusente(r["Projeto / unidade"]) || ehAusente(r["País"])) {
+        problemas.push(
+          `Projetos, linha ${indice + 2}: país e projeto reais são ` +
+          "obrigatórios (placeholder não é nome nem país).");
+      }
+      return {
+        nome: r["Projeto / unidade"],
+        pais: r["País"],
+        tipo: r["Tipo"],
+        campo: r["Campo / bloco"],
+        operadora: r["Operador"],
+        epc: r["Construtor / EPC / integrador"],
+        status: r["Status"],
+        primeiroOleo: r["Primeiro óleo / previsão"],
+        acaoSugerida: r["Ação comercial sugerida"],
+        dadosOriginais: r,
+      };
+    });
 
+  const chavesProjetos = chavesEsperadasProjetos(
+    projetosSemChave as ({ pais: string; nome: string; operadora: string;
+      campo: string; tipo: string; status: string } &
+      Record<string, unknown>)[]);
+  const projetos: ProjetoPlanilha[] = projetosSemChave.map(
+    (projeto, indice) => ({ ...projeto, chave: chavesProjetos[indice] }));
   const cobertura: CoberturaPlanilha[] = coberturaBruta.map((r) => ({
     pais: r["País"],
     situacao: r["Situação offshore considerada"],
@@ -684,7 +861,7 @@ export function converterPlanilhaOffshore(
   }
   const paisesCobertura = new Set<string>();
   for (const item of cobertura) {
-    const paisNorm = normalizarOffshore(item.pais);
+    const paisNorm = paisCanonicoOffshore(item.pais);
     if (paisesCobertura.has(paisNorm)) {
       problemas.push(`Cobertura: país repetido (${item.pais}).`);
     }
@@ -733,13 +910,17 @@ export function duplicadosPotenciais(
       const b = itens[j];
       // Sigla placeholder não identifica ninguém, e sigla igual em
       // países diferentes são registros de reguladores diferentes.
+      const mesmoPais = paisCanonicoOffshore(a.pais) ===
+        paisCanonicoOffshore(b.pais);
       const mesmaSigla = Boolean(a.sigla && b.sigla &&
         !ehAusente(a.sigla) && !ehAusente(b.sigla) &&
-        normalizarOffshore(a.sigla) === normalizarOffshore(b.sigla) &&
-        normalizarOffshore(a.pais) === normalizarOffshore(b.pais));
+        identidadeCanonicaOffshore(a.sigla) ===
+          identidadeCanonicaOffshore(b.sigla) &&
+        mesmoPais);
       const mesmoNome = !ehAusente(a.nome) && !ehAusente(b.nome) &&
-        normalizarOffshore(a.nome) === normalizarOffshore(b.nome) &&
-        normalizarOffshore(a.pais) === normalizarOffshore(b.pais);
+        identidadeCanonicaOffshore(a.nome) ===
+          identidadeCanonicaOffshore(b.nome) &&
+        mesmoPais;
       if (mesmaSigla || mesmoNome) {
         pares.push({
           chaveA: a.chave,
@@ -763,7 +944,8 @@ export function validarComercial(
     return "Prioridade deve ser Alta, Média, Baixa ou Não avaliada.";
   }
   if (prioridade !== "Não avaliada" &&
-      (justificativa.trim().length < 3 || ehAusente(justificativa))) {
+      (justificativa.trim().length < 3 ||
+        ehAusente(justificativa, "acao"))) {
     return "Justificativa é obrigatória ao classificar a prioridade.";
   }
   return null;
@@ -839,12 +1021,8 @@ export function validarBaseOffshore(base: unknown): string | null {
       cobertura.some((item) => !ehObjeto(item))) {
     return "Base com elemento inválido (nulo ou não-objeto).";
   }
-  const chavesEsperadas = chavesEsperadasAtivos(ativos.map((ativo) => ({
-    sigla: String(ativo.sigla ?? ""), pais: String(ativo.pais ?? ""),
-    nome: String(ativo.nome ?? ""), operadora: String(ativo.operadora ?? ""),
-    tipo: String(ativo.tipo ?? ""), campo: String(ativo.campo ?? ""),
-    status: String(ativo.status ?? ""),
-  })));
+  const chavesEsperadas = chavesEsperadasAtivos(
+    ativos as IdentidadeAtivoChave[]);
   const chaves = new Set<string>();
   for (const [indice, ativo] of ativos.entries()) {
     if (ativo.tipoRegistro !==
@@ -857,15 +1035,17 @@ export function validarBaseOffshore(base: unknown): string | null {
       return "Ativo inválido na base enviada.";
     }
     const anoInicio = ativo.anoInicio;
-    if (anoInicio !== null && anoInicio !== undefined &&
+    if (anoInicio === undefined ||
+        (anoInicio !== null &&
         (!Number.isInteger(anoInicio) || (anoInicio as number) < 1900 ||
-          (anoInicio as number) > 2200)) {
+          (anoInicio as number) > 2200))) {
       return "Ano de início inválido na base enviada.";
     }
     const anosOperacao = ativo.anosOperacao;
-    if (anosOperacao !== null && anosOperacao !== undefined &&
+    if (anosOperacao === undefined ||
+        (anosOperacao !== null &&
         (!Number.isInteger(anosOperacao) || (anosOperacao as number) < 0 ||
-          (anosOperacao as number) > 200)) {
+          (anosOperacao as number) > 200))) {
       return "Anos de operação inválidos na base enviada.";
     }
     if (!anoTextualValido(ativo.frictapeAno as string) ||
@@ -881,12 +1061,9 @@ export function validarBaseOffshore(base: unknown): string | null {
     chaves.add(ativo.chave as string);
   }
   const chavesProjetoEsperadas = chavesEsperadasProjetos(
-    projetos.map((projeto) => ({
-      pais: String(projeto.pais ?? ""), nome: String(projeto.nome ?? ""),
-      operadora: String(projeto.operadora ?? ""),
-      campo: String(projeto.campo ?? ""), tipo: String(projeto.tipo ?? ""),
-      status: String(projeto.status ?? ""),
-    })));
+    projetos as ({ pais: string; nome: string; operadora: string;
+      campo: string; tipo: string; status: string } &
+      Record<string, unknown>)[]);
   const chavesProjeto = new Set<string>();
   for (const [indice, projeto] of projetos.entries()) {
     if (!dadosOriginaisValidos(projeto.dadosOriginais) ||
@@ -913,7 +1090,7 @@ export function validarBaseOffshore(base: unknown): string | null {
         ehAusente(item.pais as string)) {
       return "Cobertura inválida na base enviada.";
     }
-    const paisNorm = normalizarOffshore(item.pais as string);
+    const paisNorm = paisCanonicoOffshore(item.pais as string);
     if (paisesCobertura.has(paisNorm)) {
       return "País repetido na cobertura da base enviada.";
     }
