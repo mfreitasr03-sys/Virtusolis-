@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { foldText } from "../../src/domain/text";
 
 interface Registro {
@@ -98,6 +98,15 @@ export default function InteligenciaOffshore() {
   const [planilha, setPlanilha] = useState<Planilha | null>(null);
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const detalheRef = useRef<HTMLElement | null>(null);
+
+  // O detalhe fica depois da lista inteira; sem rolar até ele, clicar em
+  // "Ver detalhe" parece não fazer nada com muitos registros importados.
+  useEffect(() => {
+    if (selecionado) {
+      detalheRef.current?.scrollIntoView({ block: "start" });
+    }
+  }, [selecionado]);
 
   const carregar = useCallback(async () => {
     const resposta = await fetch("/api/inteligencia-offshore", { cache: "no-store" });
@@ -325,7 +334,7 @@ export default function InteligenciaOffshore() {
       ))}
 
       {selecionado && (
-        <section className="card card-top-space" aria-label={`Detalhe de ${nomeDe(selecionado)}`}>
+        <section ref={detalheRef} className="card card-top-space" aria-label={`Detalhe de ${nomeDe(selecionado)}`}>
           <h2>{nomeDe(selecionado)}</h2>
           <p className="muted">ID {selecionado.id} · {selecionado.tipo}</p>
           {Object.entries(selecionado.dados)
