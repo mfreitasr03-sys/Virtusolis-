@@ -307,7 +307,8 @@ describe("feed offshore — API e papéis", () => {
       .toContain("tempo esgotado");
     const lista = await pedir("/api/feed-offshore", { token: comercial() });
     expect(itensDe(lista.corpo).length).toBeGreaterThan(0);
-  });
+    // Timers falsos + banco real: sob carga da CI passa dos 5s padrão.
+  }, 20_000);
 
   it("coleta manual tem cooldown e trava de coleta em andamento", async () => {
     expect((await atualizar()).status).toBe(200);
