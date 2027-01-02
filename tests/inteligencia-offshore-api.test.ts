@@ -78,7 +78,9 @@ function ativoSintetico(nome: string, extras: Record<string, string> = {}) {
   };
 }
 
-function baseSintetica(ativos = [ativoSintetico("FPSO Exemplo Um")]): BaseOffshore {
+function baseSintetica(
+  ativos: BaseOffshore["ativos"] = [ativoSintetico("FPSO Exemplo Um")],
+): BaseOffshore {
   return {
     dataReferencia: "01/01/2027",
     metodologia: [{ chave: "Limitação importante", valor: "Base em construção" }],
@@ -1222,6 +1224,7 @@ describe("inteligência offshore — API, papéis e importação", () => {
     const principalId = (lista.ativos as unknown as
       { id: string; chave: string }[])
       .find((a) => a.chave === "sigla:brasil|aaa1")?.id;
+    if (!principalId) throw new Error("principal não encontrado na lista");
     await pedir(
       `/api/inteligencia-offshore/duplicados/${lista.duplicados[0].id}/mesclar`,
       { metodo: "POST", token: admin(),

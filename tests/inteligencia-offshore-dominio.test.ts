@@ -273,7 +273,7 @@ describe("inteligência offshore — auditoria: placeholder, ano e confiança", 
       { "Anos em operação (estimativa)": "3.5" },
       { "Ano de instalação Frictape": "ano passado" },
       { "Vida operacional estimada até (ano)": "2045+" },
-    ]) {
+    ] as Record<string, string>[]) {
       const invalido = converterPlanilhaOffshore(planilha([linhaAtivo({
         "País": "Brasil", "Unidade / nome comercial": "FPSO Ano Ruim",
         "Tipo de unidade": "FPSO", ...valores,
