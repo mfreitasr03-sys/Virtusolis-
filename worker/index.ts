@@ -61,6 +61,7 @@ import {
 import {
   criarAtenderInteligencia, type NivelInteligencia,
 } from "./inteligenciaOffshore";
+import { ehAusente } from "../src/domain/inteligenciaOffshore";
 
 interface D1Result {
   meta: { changes: number; rows_written?: number };
@@ -3663,11 +3664,14 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
     }
     if ((tabela === "offshore_ativos" || tabela === "offshore_projetos") &&
         (!textoValido(linha.chave, 500, true) ||
-          !textoValido(linha.nome, 500, true))) {
+          !textoValido(linha.nome, 500, true) ||
+          ehAusente(linha.nome as string) ||
+          ehAusente(String(linha.pais ?? "")))) {
       return invalido;
     }
     if (tabela === "offshore_cobertura" &&
-        !textoValido(linha.pais, 200, true)) return invalido;
+        (!textoValido(linha.pais, 200, true) ||
+          ehAusente(linha.pais as string))) return invalido;
     if (tabela === "offshore_fontes" &&
         !textoValido(linha.nome, 500, true)) return invalido;
     if (tabela === "offshore_duplicados" &&
@@ -4150,6 +4154,181 @@ async function itensOffshoreArquivo(env: Env) {
   return itens;
 }
 
+
+interface ClassificacaoOffshoreBackup {
+  novos: number;
+  iguais: number;
+  diferentes: number;
+  invalidos: number;
+  /** Itens que realmente entram (novos), na ordem do arquivo. */
+  entram: Record<string, unknown>[];
+}
+
+/**
+ * Classifica os itens offshore do arquivo contra o banco. Referência
+ * só vale para id que já está no banco ou que realmente entra pelo
+ * arquivo: item inválido, repetido, diferente (id existente com outro
+ * conteúdo ou chave única ocupada) não sustenta referência de ninguém.
+ * Órfão é inválido e bloqueia a restauração inteira, em cascata até
+ * estabilizar (quem referencia órfão também é órfão).
+ */
+function classificarOffshoreBackup(
+  itens: Record<string, unknown>[],
+  existentesPorTabela: Map<string, Map<string, Record<string, unknown>>>,
+): ClassificacaoOffshoreBackup {
+  const chaveUnica = (tabela: string, linha: Record<string, unknown>) => {
+    if (tabela === "offshore_ativos" || tabela === "offshore_projetos") {
+      return `chave:${String(linha.chave ?? "")}`;
+    }
+    if (tabela === "offshore_cobertura") {
+      return `pais:${String(linha.pais ?? "")}`;
+    }
+    if (tabela === "offshore_fontes") {
+      return `fonte:${String(linha.nome ?? "")}|${String(linha.url ?? "")}`;
+    }
+    if (tabela === "offshore_campo_confianca") {
+      return `conf:${String(linha.entidade_tipo ?? "")}|` +
+        `${String(linha.entidade_id ?? "")}|${String(linha.campo ?? "")}`;
+    }
+    if (tabela === "offshore_duplicados") {
+      return `dup:${String(linha.entidade_tipo ?? "")}|` +
+        `${String(linha.principal_id ?? "")}|` +
+        `${String(linha.secundario_id ?? "")}`;
+    }
+    return null;
+  };
+  const unicasExistentes = new Map<string, Set<string>>();
+  for (const tabela of ORDEM_OFFSHORE_BACKUP) {
+    const conjunto = new Set<string>();
+    for (const linha of existentesPorTabela.get(tabela)?.values() ?? []) {
+      const chave = chaveUnica(tabela, linha);
+      if (chave) conjunto.add(chave);
+    }
+    unicasExistentes.set(tabela, conjunto);
+  }
+  type Estado = "invalido" | "igual" | "diferente" | "candidato";
+  const estados: Estado[] = itens.map(() => "invalido");
+  const vistos = new Set<string>();
+  const unicasArquivo = new Map<string, Set<string>>();
+  itens.forEach((item, indice) => {
+    const id = String(item.id ?? "");
+    if (item._invalido === 1 || vistos.has(id)) return;
+    vistos.add(id);
+    const tabela = String(item.tabela ?? "");
+    if (!ORDEM_OFFSHORE_BACKUP.includes(tabela)) return;
+    const registro = (item.registro ?? {}) as Record<string, unknown>;
+    const unica = chaveUnica(tabela, registro);
+    const unicasVistas = unicasArquivo.get(tabela) ?? new Set<string>();
+    if (unica && unicasVistas.has(unica)) return;
+    if (unica) unicasVistas.add(unica);
+    unicasArquivo.set(tabela, unicasVistas);
+    const existente = existentesPorTabela.get(tabela)
+      ?.get(String(registro.id ?? ""));
+    if (existente) {
+      const colunas = TABELAS_OFFSHORE_BACKUP[tabela] ?? [];
+      const igual = colunas.every((coluna) =>
+        (existente[coluna] ?? null) === (registro[coluna] ?? null));
+      estados[indice] = igual ? "igual" : "diferente";
+    } else if (unica && unicasExistentes.get(tabela)?.has(unica)) {
+      estados[indice] = "diferente";
+    } else {
+      estados[indice] = "candidato";
+    }
+  });
+  const referenciasDe = (
+    tabela: string, linha: Record<string, unknown>,
+  ): [string, unknown][] => {
+    const refs: [string, unknown][] = [];
+    const alvoEntidade = (tipo: unknown) =>
+      tipo === "projeto" ? "offshore_projetos"
+        : tipo === "importacao" ? "offshore_importacoes"
+          : tipo === "cobertura" ? "offshore_cobertura"
+            : "offshore_ativos";
+    if (tabela === "offshore_campo_confianca") {
+      refs.push([alvoEntidade(linha.entidade_tipo), linha.entidade_id]);
+      if (linha.fonte_id !== null && linha.fonte_id !== undefined) {
+        refs.push(["offshore_fontes", linha.fonte_id]);
+      }
+    }
+    if (tabela === "offshore_duplicados") {
+      const alvo = alvoEntidade(linha.entidade_tipo);
+      refs.push([alvo, linha.principal_id], [alvo, linha.secundario_id]);
+    }
+    if (tabela === "offshore_ativos" || tabela === "offshore_projetos") {
+      if (linha.mesclado_em_id !== null &&
+          linha.mesclado_em_id !== undefined) {
+        refs.push([tabela, linha.mesclado_em_id]);
+      }
+    }
+    if (tabela === "offshore_ativos" || tabela === "offshore_projetos" ||
+        tabela === "offshore_cobertura") {
+      if (linha.ultima_importacao_id !== null &&
+          linha.ultima_importacao_id !== undefined) {
+        refs.push(["offshore_importacoes", linha.ultima_importacao_id]);
+      }
+    }
+    if (tabela === "offshore_historico") {
+      refs.push([alvoEntidade(linha.entidade_tipo), linha.entidade_id]);
+      if (linha.importacao_id !== null &&
+          linha.importacao_id !== undefined) {
+        refs.push(["offshore_importacoes", linha.importacao_id]);
+      }
+    }
+    return refs;
+  };
+  // Ponto fixo: candidato cuja referência não está no banco nem entre
+  // os candidatos que entram vira inválido, e isso pode orfanar outro.
+  let mudou = true;
+  while (mudou) {
+    mudou = false;
+    const idsQueEntram = new Map<string, Set<string>>();
+    itens.forEach((item, indice) => {
+      if (estados[indice] !== "candidato") return;
+      const tabela = String(item.tabela ?? "");
+      const registro = (item.registro ?? {}) as Record<string, unknown>;
+      const conjunto = idsQueEntram.get(tabela) ?? new Set<string>();
+      conjunto.add(String(registro.id ?? ""));
+      idsQueEntram.set(tabela, conjunto);
+    });
+    const existeRef = (tabela: string, id: unknown) =>
+      typeof id === "string" && id !== "" &&
+      (existentesPorTabela.get(tabela)?.has(id) === true ||
+        (idsQueEntram.get(tabela)?.has(id) ?? false));
+    itens.forEach((item, indice) => {
+      if (estados[indice] !== "candidato") return;
+      const tabela = String(item.tabela ?? "");
+      const registro = (item.registro ?? {}) as Record<string, unknown>;
+      if (referenciasDe(tabela, registro)
+        .some(([alvo, id]) => !existeRef(alvo, id))) {
+        estados[indice] = "invalido";
+        mudou = true;
+      }
+    });
+  }
+  const contar = (estado: Estado) =>
+    estados.filter((item) => item === estado).length;
+  return {
+    novos: contar("candidato"),
+    iguais: contar("igual"),
+    diferentes: contar("diferente"),
+    invalidos: contar("invalido"),
+    entram: itens.filter((_, indice) => estados[indice] === "candidato"),
+  };
+}
+
+async function existentesOffshoreBackup(env: Env) {
+  const existentesPorTabela = new Map<
+    string, Map<string, Record<string, unknown>>>();
+  for (const tabela of ORDEM_OFFSHORE_BACKUP) {
+    const { results } = await env.DB.prepare(
+      `SELECT * FROM ${tabela}`,
+    ).bind().all<Record<string, unknown>>();
+    existentesPorTabela.set(tabela,
+      new Map(results.map((r) => [String(r.id), r])));
+  }
+  return existentesPorTabela;
+}
+
 async function conferirRestauracao(
   request: Request,
   env: Env,
@@ -4298,133 +4477,13 @@ async function conferirRestauracao(
   };
   {
     const itens = await itensOffshoreArquivo(env);
-    const existentesPorTabela = new Map<
-      string, Map<string, Record<string, unknown>>>();
-    for (const tabela of ORDEM_OFFSHORE_BACKUP) {
-      const { results } = await env.DB.prepare(
-        `SELECT * FROM ${tabela}`,
-      ).bind().all<Record<string, unknown>>();
-      existentesPorTabela.set(tabela,
-        new Map(results.map((r) => [String(r.id), r])));
-    }
-    // Chaves únicas além do id: conflito com o banco é "diferente"
-    // (não entra, sem sobrescrever); repetida dentro do arquivo é
-    // inválida. Sem isso a conferência contava novo que o INSERT OR
-    // IGNORE descartava em silêncio.
-    const chaveUnica = (tabela: string, linha: Record<string, unknown>) => {
-      if (tabela === "offshore_ativos" || tabela === "offshore_projetos") {
-        return `chave:${String(linha.chave ?? "")}`;
-      }
-      if (tabela === "offshore_cobertura") {
-        return `pais:${String(linha.pais ?? "")}`;
-      }
-      if (tabela === "offshore_fontes") {
-        return `fonte:${String(linha.nome ?? "")}|${String(linha.url ?? "")}`;
-      }
-      if (tabela === "offshore_campo_confianca") {
-        return `conf:${String(linha.entidade_tipo ?? "")}|` +
-          `${String(linha.entidade_id ?? "")}|${String(linha.campo ?? "")}`;
-      }
-      if (tabela === "offshore_duplicados") {
-        return `dup:${String(linha.entidade_tipo ?? "")}|` +
-          `${String(linha.principal_id ?? "")}|` +
-          `${String(linha.secundario_id ?? "")}`;
-      }
-      return null;
-    };
-    const unicasExistentes = new Map<string, Set<string>>();
-    for (const tabela of ORDEM_OFFSHORE_BACKUP) {
-      const conjunto = new Set<string>();
-      for (const linha of existentesPorTabela.get(tabela)?.values() ?? []) {
-        const chave = chaveUnica(tabela, linha);
-        if (chave) conjunto.add(chave);
-      }
-      unicasExistentes.set(tabela, conjunto);
-    }
-    const idsArquivo = new Map<string, Set<string>>();
-    for (const item of itens) {
-      if (item._invalido === 1) continue;
-      const tabela = String(item.tabela ?? "");
-      const registro = (item.registro ?? {}) as Record<string, unknown>;
-      const conjunto = idsArquivo.get(tabela) ?? new Set<string>();
-      conjunto.add(String(registro.id ?? ""));
-      idsArquivo.set(tabela, conjunto);
-    }
-    const existeRef = (tabela: string, id: unknown) =>
-      typeof id === "string" && id !== "" &&
-      (existentesPorTabela.get(tabela)?.has(id) ||
-        (idsArquivo.get(tabela)?.has(id) ?? false));
-    const referenciaOrfa = (tabela: string,
-      linha: Record<string, unknown>): boolean => {
-      if (tabela === "offshore_campo_confianca") {
-        const alvo = linha.entidade_tipo === "projeto"
-          ? "offshore_projetos" : "offshore_ativos";
-        return !existeRef(alvo, linha.entidade_id);
-      }
-      if (tabela === "offshore_duplicados") {
-        const alvo = linha.entidade_tipo === "projeto"
-          ? "offshore_projetos" : "offshore_ativos";
-        return !existeRef(alvo, linha.principal_id) ||
-          !existeRef(alvo, linha.secundario_id);
-      }
-      if (tabela === "offshore_ativos" || tabela === "offshore_projetos") {
-        if (linha.mesclado_em_id !== null &&
-            !existeRef(tabela, linha.mesclado_em_id)) return true;
-        if (linha.ultima_importacao_id !== null &&
-            !existeRef("offshore_importacoes",
-              linha.ultima_importacao_id)) return true;
-      }
-      if (tabela === "offshore_historico" &&
-          (linha.entidade_tipo === "ativo" ||
-            linha.entidade_tipo === "projeto")) {
-        const alvo = linha.entidade_tipo === "projeto"
-          ? "offshore_projetos" : "offshore_ativos";
-        return !existeRef(alvo, linha.entidade_id);
-      }
-      return false;
-    };
-    let novos = 0; let iguais = 0; let diferentes = 0;
-    let invalidosOffshore = 0;
-    const vistos = new Set<string>();
-    const unicasArquivo = new Map<string, Set<string>>();
-    for (const item of itens) {
-      const id = String(item.id ?? "");
-      if (item._invalido === 1 || vistos.has(id)) {
-        invalidosOffshore += 1;
-        continue;
-      }
-      vistos.add(id);
-      const tabela = String(item.tabela ?? "");
-      const registro = (item.registro ?? {}) as Record<string, unknown>;
-      const unica = chaveUnica(tabela, registro);
-      const unicasVistas = unicasArquivo.get(tabela) ?? new Set<string>();
-      if (unica && unicasVistas.has(unica)) {
-        invalidosOffshore += 1;
-        continue;
-      }
-      if (unica) unicasVistas.add(unica);
-      unicasArquivo.set(tabela, unicasVistas);
-      if (referenciaOrfa(tabela, registro)) {
-        invalidosOffshore += 1;
-        continue;
-      }
-      const existente = existentesPorTabela.get(tabela)
-        ?.get(String(registro.id ?? ""));
-      if (existente) {
-        const colunas = TABELAS_OFFSHORE_BACKUP[tabela] ?? [];
-        const igual = colunas.every((coluna) =>
-          (existente[coluna] ?? null) === (registro[coluna] ?? null));
-        if (igual) iguais += 1;
-        else diferentes += 1;
-      } else if (unica && unicasExistentes.get(tabela)?.has(unica)) {
-        diferentes += 1;
-      } else {
-        novos += 1;
-      }
-    }
+    const existentesPorTabela = await existentesOffshoreBackup(env);
+    const classificacao = classificarOffshoreBackup(
+      itens, existentesPorTabela);
     totais.inteligenciaOffshore = {
-      total: itens.length, novos, iguais, diferentes,
-      invalidos: invalidosOffshore, regraDiferente: 0,
+      total: itens.length, novos: classificacao.novos,
+      iguais: classificacao.iguais, diferentes: classificacao.diferentes,
+      invalidos: classificacao.invalidos, regraDiferente: 0,
     };
   }
   const autoresLinha = await env.DB.prepare(
@@ -4682,12 +4741,25 @@ async function confirmarRestauracao(
     ${JEI("apagadoPor")}, ${JEI("apagadoEm")}, ?, ?`;
   const comandosOffshore: D1Statement[] = [];
   {
+    // Só entra o que a conferência contou como novo, pela mesma
+    // classificação: órfão, repetido ou diferente não é inserido
+    // em silêncio nem contado como restaurado.
     const itens = await itensOffshoreArquivo(env);
+    const existentesPorTabela = await existentesOffshoreBackup(env);
+    const classificacao = classificarOffshoreBackup(
+      itens, existentesPorTabela);
+    if (classificacao.novos !==
+        conferencia.totais.inteligenciaOffshore.novos ||
+        classificacao.invalidos !==
+          conferencia.totais.inteligenciaOffshore.invalidos) {
+      return erro(
+        "O banco mudou entre a conferência e a confirmação. " +
+        "Nada foi restaurado; confira o arquivo de novo.",
+        409);
+    }
     const porTabela = new Map<string, Record<string, unknown>[]>();
-    for (const item of itens) {
-      if (item._invalido === 1) continue;
+    for (const item of classificacao.entram) {
       const tabela = String(item.tabela ?? "");
-      if (!ORDEM_OFFSHORE_BACKUP.includes(tabela)) continue;
       const lista = porTabela.get(tabela) ?? [];
       lista.push((item.registro ?? {}) as Record<string, unknown>);
       porTabela.set(tabela, lista);

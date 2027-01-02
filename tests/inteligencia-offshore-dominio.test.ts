@@ -231,3 +231,108 @@ describe("inteligência offshore — normalizações", () => {
       ["Confirmado", "Parcialmente confirmado", "Não verificado"]);
   });
 });
+
+describe("inteligência offshore — auditoria: placeholder, ano e confiança", () => {
+  it("vocabulário placeholder ampliado e nome/país placeholder recusados", () => {
+    for (const valor of ["Não informado", "Desconhecido", "Pendente",
+      "Sem informação", "Não verificada", "TBD", "?", "—"]) {
+      expect(ehPlaceholder(valor)).toBe(true);
+    }
+    expect(ehPlaceholder("FPSO Exemplo")).toBe(false);
+    const semNome = converterPlanilhaOffshore(planilha([linhaAtivo({
+      "País": "Brasil", "Unidade / nome comercial": "A confirmar",
+      "Tipo de unidade": "FPSO",
+    })]));
+    expect(semNome.ok).toBe(false);
+    const resultado = converterPlanilhaOffshore(planilha([ATIVO_ANP]));
+    if (!resultado.ok) throw new Error("conversão deveria funcionar");
+    expect(validarBaseOffshore({
+      ...resultado.base,
+      ativos: [{ ...resultado.base.ativos[0], pais: "Não informado" }],
+    })).toContain("Ativo inválido");
+    expect(validarBaseOffshore({
+      ...resultado.base,
+      cobertura: [{ ...resultado.base.cobertura[0], pais: "Pendente" }],
+    })).toContain("Cobertura inválida");
+  });
+
+  it("ano placeholder vira ausência, nunca zero, e decimal não vira inteiro", () => {
+    const resultado = converterPlanilhaOffshore(planilha([linhaAtivo({
+      "País": "Brasil", "Unidade / nome comercial": "FPSO Ano",
+      "Tipo de unidade": "FPSO",
+      "Início da operação (ano)": "A confirmar",
+      "Anos em operação (estimativa)": "Não verificado",
+    }), linhaAtivo({
+      "País": "Brasil", "Unidade / nome comercial": "FPSO Decimal",
+      "Tipo de unidade": "FPSO",
+      "Início da operação (ano)": "2024.5",
+      "Anos em operação (estimativa)": "3.5",
+    })]));
+    if (!resultado.ok) throw new Error("conversão deveria funcionar");
+    expect(resultado.base.ativos[0].anoInicio).toBeNull();
+    expect(resultado.base.ativos[0].anosOperacao).toBeNull();
+    expect(resultado.base.ativos[1].anoInicio).toBeNull();
+    expect(resultado.base.ativos[1].anosOperacao).toBeNull();
+    expect(validarBaseOffshore(resultado.base)).toBeNull();
+  });
+
+  it("sigla placeholder não gera duplicado e sigla é escopada por país", () => {
+    expect(duplicadosPotenciais([
+      { chave: "a", nome: "Um", pais: "Brasil", sigla: "A confirmar" },
+      { chave: "b", nome: "Dois", pais: "Brasil", sigla: "—" },
+      { chave: "c", nome: "Três", pais: "Brasil", sigla: "Não verificado" },
+    ])).toHaveLength(0);
+    expect(duplicadosPotenciais([
+      { chave: "a", nome: "Um", pais: "Brasil", sigla: "ABC1" },
+      { chave: "b", nome: "Dois", pais: "Argentina", sigla: "ABC1" },
+    ])).toHaveLength(0);
+    expect(duplicadosPotenciais([
+      { chave: "a", nome: "Um", pais: "Brasil", sigla: "ABC1" },
+      { chave: "b", nome: "Dois", pais: "Brasil", sigla: "abc1" },
+    ])).toHaveLength(1);
+  });
+
+  it("confiança não superestima complemento, sugestão nem nome de fonte", () => {
+    const resultado = converterPlanilhaOffshore(planilha([linhaAtivo({
+      "País": "Brasil", "Unidade / nome comercial": "FPSO Confiança",
+      "Tipo de unidade": "FPSO", "Status em 01/01/2027": "Em operação",
+      "Operador O&M da unidade": "Empresa O&M",
+      "Proprietário / lessor da unidade": "Empresa Dona",
+      "Helideck?": "Sim", "Frictape instalada?": "Sim",
+      "Fonte principal": "ANP", "URL fonte": "https://www.gov.br/anp/x",
+      "Prioridade comercial sugerida": "A confirmar",
+    })]));
+    if (!resultado.ok) throw new Error("conversão deveria funcionar");
+    const nivel = (ativo: typeof resultado.base.ativos[0], campo: string) =>
+      confiancasDoAtivo(ativo).find((item) => item.campo === campo)?.nivel;
+    const ativo = resultado.base.ativos[0];
+    expect(nivel(ativo, "nome")).toBe("Confirmado");
+    for (const campo of ["om", "proprietario", "helideck",
+      "frictapeInstalada"]) {
+      expect(nivel(ativo, campo)).toBe("Parcialmente confirmado");
+    }
+    expect(nivel(ativo, "prioridadeSugerida")).toBe("Não verificado");
+    // Nome de fonte sem URL não eleva nem a presença.
+    const semUrl = { ...ativo, fonteUrl: "" };
+    expect(nivel(semUrl, "nome")).toBe("Não verificado");
+    expect(nivel(semUrl, "om")).toBe("Não verificado");
+    // Confiança declarada é teto: parcial limita, baixa derruba.
+    const parcial = { ...ativo, confiancaRegistro: "Parcial" };
+    expect(nivel(parcial, "nome")).toBe("Parcialmente confirmado");
+    const baixa = { ...ativo, confiancaRegistro: "Baixa – não verificado" };
+    expect(nivel(baixa, "nome")).toBe("Não verificado");
+    expect(nivel(baixa, "om")).toBe("Não verificado");
+    // "Alta" declarada não confirma complemento sem evidência própria.
+    const alta = { ...ativo, confiancaRegistro: "Alta" };
+    expect(nivel(alta, "helideck")).toBe("Parcialmente confirmado");
+  });
+
+  it("status com negação não vira operação nem construção", () => {
+    expect(statusGrupo("Não em operação")).toBe("Fora de operação");
+    expect(statusGrupo("Fora de operação desde 2024"))
+      .toBe("Fora de operação");
+    expect(statusGrupo("Sem produção")).toBe("Fora de operação");
+    expect(statusGrupo("Não sancionado")).toBe("Projeto");
+    expect(statusGrupo("Em operação")).toBe("Em operação");
+  });
+});

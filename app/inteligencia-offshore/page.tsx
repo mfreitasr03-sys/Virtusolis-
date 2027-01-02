@@ -733,7 +733,7 @@ export default function InteligenciaOffshore() {
             <form className="stack" onSubmit={(evento) => {
               evento.preventDefault();
               void salvar(
-                `/api/inteligencia-offshore/${detalheTipo}/${detalhe.registro.id}`,
+                `/api/inteligencia-offshore/${detalheTipo}/${encodeURIComponent(detalhe.registro.id)}`,
                 formComercial);
             }}>
               <label>Prioridade manual
@@ -780,7 +780,7 @@ export default function InteligenciaOffshore() {
               <form className="stack" onSubmit={(evento) => {
                 evento.preventDefault();
                 void salvar(
-                  `/api/inteligencia-offshore/${detalheTipo}/${detalhe.registro.id}`,
+                  `/api/inteligencia-offshore/${detalheTipo}/${encodeURIComponent(detalhe.registro.id)}`,
                   formEstrutura);
               }}>
                 {Object.entries(formEstrutura).map(([campo, valor]) => (
@@ -797,7 +797,7 @@ export default function InteligenciaOffshore() {
               <div className="row-actions">
                 <button type="button" className="btn" disabled={ocupado}
                   onClick={() => void salvar(
-                    `/api/inteligencia-offshore/${detalheTipo}/${detalhe.registro.id}`,
+                    `/api/inteligencia-offshore/${detalheTipo}/${encodeURIComponent(detalhe.registro.id)}`,
                     { ativo: !detalhe.registro.ativo })}>
                   {detalhe.registro.ativo ? "Inativar" : "Reativar"}
                 </button>
@@ -917,7 +917,7 @@ export default function InteligenciaOffshore() {
                       <button type="button" className="btn primary"
                         disabled={ocupado}
                         onClick={() => void salvar(
-                          `/api/inteligencia-offshore/duplicados/${duplicado.id}/mesclar`,
+                          `/api/inteligencia-offshore/duplicados/${encodeURIComponent(duplicado.id)}/mesclar`,
                           { justificativa: justificativasDup[duplicado.id] ?? "",
                             campos: Object.fromEntries(
                               Object.entries(camposDup[duplicado.id] ?? {})
@@ -932,7 +932,7 @@ export default function InteligenciaOffshore() {
                       </button>
                       <button type="button" className="btn" disabled={ocupado}
                         onClick={() => void salvar(
-                          `/api/inteligencia-offshore/duplicados/${duplicado.id}/rejeitar`,
+                          `/api/inteligencia-offshore/duplicados/${encodeURIComponent(duplicado.id)}/rejeitar`,
                           { justificativa: justificativasDup[duplicado.id] ?? "" },
                           "POST").then(() => carregar())}>
                         Rejeitar (são registros distintos)
@@ -1128,8 +1128,13 @@ export default function InteligenciaOffshore() {
                 <label>
                   <input type="checkbox" checked={confirmoRemocao}
                     onChange={(e) => setConfirmoRemocao(e.target.checked)} />
-                  {" "}Confirmo remover/inativar{" "}
-                  {conferencia.percentualRemocao}% dos ativos ativos
+                  {" "}Confirmo remover/inativar acima de 20% em alguma
+                  categoria (ativos {conferencia.remocoes.ativos.removidos}/
+                  {conferencia.remocoes.ativos.antes}, projetos{" "}
+                  {conferencia.remocoes.projetos.removidos}/
+                  {conferencia.remocoes.projetos.antes}, cobertura{" "}
+                  {conferencia.remocoes.cobertura.removidos}/
+                  {conferencia.remocoes.cobertura.antes})
                 </label>
               )}
               <div className="row-actions">
