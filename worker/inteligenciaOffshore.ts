@@ -70,6 +70,41 @@ function objetoJson(valor: unknown): Record<string, unknown> {
   }
 }
 
+/**
+ * Principal final de um registro: segue a cadeia de mesclados
+ * (A -> B -> C) até o registro que não aponta para outro. Principal
+ * ausente ou ciclo devolve null, para o chamador tratar como conflito
+ * em vez de seguir um ponteiro quebrado.
+ */
+function principalFinal(linhas: Linha[], linha: Linha): Linha | null {
+  const porId = new Map(linhas.map((item) => [txt(item.id), item]));
+  const vistos = new Set<string>();
+  let atual: Linha | undefined = linha;
+  while (atual?.mesclado_em_id) {
+    const id = txt(atual.id);
+    if (vistos.has(id)) return null;
+    vistos.add(id);
+    atual = porId.get(txt(atual.mesclado_em_id));
+  }
+  return atual ?? null;
+}
+
+/**
+ * Assinatura da identidade do par (nome/país/sigla canônicos dos dois
+ * lados, sem depender da ordem): par rejeitado só reabre quando ela
+ * muda, ou seja, quando a identidade de um dos registros mudou.
+ */
+function assinaturaPar(
+  a: { nome: string; pais: string; sigla?: string },
+  b: { nome: string; pais: string; sigla?: string },
+): string {
+  const identidade = (item: { nome: string; pais: string; sigla?: string }) =>
+    [identidadeCanonicaOffshore(item.nome),
+      paisCanonicoOffshore(item.pais),
+      identidadeCanonicaOffshore(item.sigla ?? "")].join("|");
+  return JSON.stringify([identidade(a), identidade(b)].sort());
+}
+
 /** Campo da planilha -> coluna, na ordem de gravação do ativo. */
 const COLUNAS_ATIVO: [keyof AtivoPlanilha, string][] = [
   ["tipoRegistro", "tipo_registro"], ["nome", "nome"], ["pais", "pais"],
