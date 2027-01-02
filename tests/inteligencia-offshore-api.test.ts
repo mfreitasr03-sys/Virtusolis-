@@ -703,7 +703,7 @@ describe("inteligência offshore — API, papéis e importação", () => {
   it("trava de remoção cobre projetos, cobertura e protegido decidido", async () => {
     const base = baseSintetica();
     base.projetos = ["Um", "Dois", "Três", "Quatro", "Cinco"].map((s) => ({
-      chave: `projeto:brasil|projeto ${s.toLowerCase()}`,
+      chave: `projeto:brasil|projeto ${normalizarOffshore(s)}`,
       nome: `Projeto ${s}`, pais: "Brasil", tipo: "FPSO",
       campo: "Campo", operadora: "Operadora", epc: "EPC",
       status: "Em construção", primeiroOleo: "2028",
