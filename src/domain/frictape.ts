@@ -38,12 +38,6 @@ export function produtoDaPergunta(pergunta: string): ProdutoFricTape | "ambiguo"
   return achados[0] ?? null;
 }
 
-export function perguntaSeguranca(pergunta: string): boolean {
-  return /dano|danific|reparo|conserto|aprovad|adequac|seguro para uso|pode usar|liberad|damage|repair|approved for use|suitable/.test(
-    normalizar(pergunta),
-  );
-}
-
 function termosBusca(pergunta: string): string[] {
   const palavras = normalizar(pergunta).match(/[a-z0-9][a-z0-9-]{2,}/g) ?? [];
   const termos = new Set<string>();
@@ -71,9 +65,26 @@ export function cosseno(a: number[], b: number[]): number {
 }
 
 export interface Citacao { documentoId: string; pagina: number }
+
+// Formas equivalentes de um número: vírgula e ponto decimal valem o mesmo
+// ("1,5" = "1.5") e separador de milhar some ("1.000" também é "1000").
+function formasNumero(token: string): string[] {
+  const limpo = token.replace(/%$/, "");
+  const formas = new Set([limpo.replace(",", ".")]);
+  if (/^\d{1,3}([.,]\d{3})+$/.test(limpo)) {
+    formas.add(limpo.replace(/[.,]/g, ""));
+  }
+  return [...formas];
+}
+
+function numerosDoTexto(texto: string): string[][] {
+  const tokens = texto.match(/\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?%?|\d+(?:[.,]\d+)?%?/g) ?? [];
+  return tokens.map(formasNumero);
+}
+
 export function validarRespostaFricTape(
   bruto: unknown,
-  recuperados: Citacao[],
+  recuperados: (Citacao & { texto: string })[],
 ): { resposta: string; citacoes: Citacao[] } | null {
   if (typeof bruto !== "object" || bruto === null) return null;
   const dados = bruto as Record<string, unknown>;
@@ -89,6 +100,16 @@ export function validarRespostaFricTape(
       return null;
     }
     citacoes.push({ documentoId: c.documentoId, pagina: c.pagina });
+  }
+  // Número na resposta só vale se aparece em trecho citado: carga,
+  // dimensão ou prazo fora da documentação vira recusa, nunca estimativa.
+  const citados = recuperados.filter((r) =>
+    citacoes.some((c) => c.documentoId === r.documentoId && c.pagina === r.pagina));
+  const permitidos = new Set(
+    citados.flatMap((r) => numerosDoTexto(r.texto).flat()),
+  );
+  for (const formas of numerosDoTexto(dados.resposta)) {
+    if (!formas.some((f) => permitidos.has(f))) return null;
   }
   return { resposta: dados.resposta.trim(), citacoes };
 }

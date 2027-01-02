@@ -1,36 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { extrairPaginasPdf } from "@/domain/extrairPdf";
 
 interface Documento {
   id: string; produto: string; titulo: string; revisao: string;
   data_doc: string; classificacao: string; fonte: string; ativo: number;
 }
 const PRODUTOS = ["Landing Net", "Perimeter Net", "Circle & H Netlight"];
-
-// Extração mínima de texto do PDF no navegador: infla os streams e lê
-// os textos Tj/TJ em ordem, uma página por stream com texto. PDF só com
-// imagem não extrai e o envio é recusado com aviso, sem gravar nada.
-async function extrairPaginas(arquivo: File) {
-  const bytes = new Uint8Array(await arquivo.arrayBuffer());
-  const bruto = new TextDecoder("latin1").decode(bytes);
-  const paginas: { pagina: number; texto: string }[] = [];
-  const streams = [...bruto.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)];
-  for (const stream of streams) {
-    let conteudo = stream[1];
-    try {
-      const dados = Uint8Array.from(conteudo, (c) => c.charCodeAt(0) & 0xff);
-      const fluxo = new Blob([dados]).stream()
-        .pipeThrough(new DecompressionStream("deflate"));
-      conteudo = await new Response(fluxo).text();
-    } catch { /* stream sem compressão segue como está */ }
-    const textos = [...conteudo.matchAll(/\((?:\\.|[^()\\])*\)\s*(?:Tj|TJ)/g)]
-      .map((m) => m[0].slice(1, m[0].lastIndexOf(")")).replace(/\\([()\\])/g, "$1"));
-    const texto = textos.join(" ").replace(/\s+/g, " ").trim();
-    if (texto.length >= 30) paginas.push({ pagina: paginas.length + 1, texto });
-  }
-  return paginas;
-}
 
 function paraBase64(arquivo: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -89,7 +66,9 @@ export default function EspecialistaFrictapePage() {
     e.preventDefault();
     if (!arquivo) { setAviso("Escolha o PDF."); return; }
     setAviso("Extraindo texto e gravando no D1…");
-    const paginas = await extrairPaginas(arquivo);
+    const paginas = await extrairPaginasPdf(
+      new Uint8Array(await arquivo.arrayBuffer()),
+    ).catch(() => []);
     if (!paginas.length) {
       setAviso("Não consegui extrair texto deste PDF. Nada foi gravado.");
       return;

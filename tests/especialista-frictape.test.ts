@@ -78,7 +78,7 @@ const documento = {
   produto: "Perimeter Net", titulo: "Folheto Perimeter Net", revisao: "não informada",
   dataDoc: "não informada", classificacao: "publico", fonte: "frictape.com",
   pdfBase64: Buffer.from("%PDF-1.4 ficticio").toString("base64"),
-  paginas: [{ pagina: 2, texto: "The Perimeter Net safety net is made of high tenacity rope material for helideck perimeter protection." }],
+  paginas: [{ pagina: 2, texto: "The Perimeter Net safety net is made of high tenacity rope material for helideck perimeter protection, certified for 10 years." }],
 };
 
 describe("especialista frictape", () => {
@@ -125,6 +125,30 @@ describe("especialista frictape", () => {
     expect(r.corpo.resposta).toContain("Folheto Perimeter Net");
     expect(r.corpo.resposta).toContain("revisão não informada");
     expect(r.corpo.resposta).toContain("página 2");
+    // Aviso em toda resposta, mesmo sem palavra de segurança na pergunta.
+    expect(r.corpo.resposta).toContain("confirmação da Frictape");
+  });
+
+  it("número que não aparece no trecho citado vira recusa", async () => {
+    const envio = await ambiente.pedir(
+      "/api/especialista-frictape/documentos", ADMIN, documento);
+    respostaLlm = {
+      resposta: "A rede suporta 500 kg.",
+      citacoes: [{ documentoId: envio.corpo.id, pagina: 2 }],
+    };
+    const inventado = await ambiente.pedir("/api/especialista-frictape/perguntar",
+      ADMIN, { pergunta: "Qual a carga da Perimeter Net?", produto: "" });
+    expect(inventado.corpo.resposta).toContain("Não encontrei isso na documentação");
+    expect(inventado.corpo.resposta).toContain("confirmação da Frictape");
+
+    respostaLlm = {
+      resposta: "A certificação citada é de 10 anos.",
+      citacoes: [{ documentoId: envio.corpo.id, pagina: 2 }],
+    };
+    const comFonte = await ambiente.pedir("/api/especialista-frictape/perguntar",
+      ADMIN, { pergunta: "Por quantos anos a Perimeter Net é certificada?", produto: "" });
+    expect(comFonte.corpo.resposta).toContain("10 anos");
+    expect(comFonte.corpo.resposta).toContain("confirmação da Frictape");
   });
 
   it("recusa sem fonte e registra a pergunta sem resposta", async () => {
