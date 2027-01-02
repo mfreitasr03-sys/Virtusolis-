@@ -36,7 +36,7 @@ function campo(registro: Registro, nomes: string[]): string {
 
 const nomeDe = (r: Registro) =>
   campo(r, ["Unidade / nome comercial", "Projeto / unidade", "Nome"]) || r.id;
-const paisDe = (r: Registro) => campo(r, ["País"]);
+const paisDe = (r: Registro) => campo(r, ["País"]).trim();
 const operadoraDe = (r: Registro) =>
   campo(r, ["Operador do campo / ativo", "Operador", "Operadora"]);
 const tipoUnidadeDe = (r: Registro) => campo(r, ["Tipo de unidade", "Tipo"]);
@@ -89,7 +89,13 @@ export default function InteligenciaOffshore() {
   const [estado, setEstado] = useState("Carregando…");
   const [busca, setBusca] = useState("");
   const [tipo, setTipo] = useState("");
-  const [pais, setPais] = useState("");
+  // Filtro de país vindo da URL (marcadores do mapa do Dashboard):
+  // sobrevive a atualizar a página e ao botão Voltar.
+  const [pais, setPais] = useState(() =>
+    typeof window === "undefined"
+      ? ""
+      : new URLSearchParams(window.location.search).get("pais") ?? "",
+  );
   const [operadora, setOperadora] = useState("");
   const [tipoUnidade, setTipoUnidade] = useState("");
   const [status, setStatus] = useState("");
@@ -102,6 +108,18 @@ export default function InteligenciaOffshore() {
 
   // O detalhe fica depois da lista inteira; sem rolar até ele, clicar em
   // "Ver detalhe" parece não fazer nada com muitos registros importados.
+  // País inexistente nos registros mostra a lista completa.
+  const paisEfetivo =
+    pais && registros.length > 0 && !registros.some((r) => paisDe(r) === pais) ? "" : pais;
+
+  const trocarPais = (novo: string) => {
+    setPais(novo);
+    const url = new URL(window.location.href);
+    if (novo) url.searchParams.set("pais", novo);
+    else url.searchParams.delete("pais");
+    window.history.replaceState(null, "", url);
+  };
+
   useEffect(() => {
     if (selecionado) {
       detalheRef.current?.scrollIntoView({ block: "start" });
@@ -137,14 +155,14 @@ export default function InteligenciaOffshore() {
     const termo = foldText(busca.trim());
     return registros.filter((r) =>
       (!tipo || r.tipo === tipo) &&
-      (!pais || paisDe(r) === pais) &&
+      (!paisEfetivo || paisDe(r) === paisEfetivo) &&
       (!operadora || operadoraDe(r) === operadora) &&
       (!tipoUnidade || tipoUnidadeDe(r) === tipoUnidade) &&
       (!status || statusDe(r) === status) &&
       (!prioridade || r.prioridade === prioridade) &&
       (!termo || foldText(`${r.id} ${nomeDe(r)} ${Object.values(r.dados).join(" ")}`).includes(termo)),
     );
-  }, [registros, busca, tipo, pais, operadora, tipoUnidade, status, prioridade]);
+  }, [registros, busca, tipo, paisEfetivo, operadora, tipoUnidade, status, prioridade]);
 
   async function escolherArquivo(arquivo: File | undefined) {
     if (!arquivo) return;
@@ -305,7 +323,7 @@ export default function InteligenciaOffshore() {
         <input aria-label="Buscar ativo ou projeto" placeholder="Buscar nome, campo, operadora…"
           value={busca} onChange={(e) => setBusca(e.target.value)} />
         {filtro("Tipo de registro", tipo, setTipo, ["ativo", "projeto"])}
-        {filtro("País", pais, setPais, opcoes(registros, paisDe))}
+        {filtro("País", paisEfetivo, trocarPais, opcoes(registros, paisDe))}
         {filtro("Operadora", operadora, setOperadora, opcoes(registros, operadoraDe))}
         {filtro("Tipo de unidade", tipoUnidade, setTipoUnidade, opcoes(registros, tipoUnidadeDe))}
         {filtro("Status", status, setStatus, opcoes(registros, statusDe))}
