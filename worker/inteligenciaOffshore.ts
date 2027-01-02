@@ -231,8 +231,10 @@ function sqlSnapshotDepois(): string {
   const partes = TABELAS_SNAPSHOT.map((tabela) => {
     const objeto = COLUNAS_SNAPSHOT[tabela]
       .map((coluna) => `'${coluna}', ${coluna}`).join(", ");
-    return `'${tabela}', COALESCE((SELECT json_group_array(` +
-      `json_object(${objeto})) FROM ${tabela}), json('[]'))`;
+    // json() ao redor: sem ele o subtipo JSON se perde na subconsulta
+    // e a tabela entraria como texto, não como array de linhas.
+    return `'${tabela}', json(COALESCE((SELECT json_group_array(` +
+      `json_object(${objeto})) FROM ${tabela}), '[]'))`;
   });
   return `json_object(${partes.join(", ")})`;
 }
@@ -1605,11 +1607,24 @@ export function criarAtenderInteligencia(deps: Deps) {
       }
     }
 
+    const paresNaFila = new Set<string>();
+    for (const linha of antes.offshore_duplicados ?? []) {
+      paresNaFila.add(
+        `${txt(linha.entidade_tipo)}|${txt(linha.principal_id)}|` +
+        txt(linha.secundario_id));
+      paresNaFila.add(
+        `${txt(linha.entidade_tipo)}|${txt(linha.secundario_id)}|` +
+        txt(linha.principal_id));
+    }
     const filaDuplicado = (
       entidade: string, principalId: string, secundarioId: string,
       motivo: string, snapPrincipal: unknown, snapSecundario: unknown,
     ) => {
       if (!principalId || !secundarioId || principalId === secundarioId) return;
+      const par = `${entidade}|${principalId}|${secundarioId}`;
+      if (paresNaFila.has(par)) return;
+      paresNaFila.add(par);
+      paresNaFila.add(`${entidade}|${secundarioId}|${principalId}`);
       comandos.push(env.DB.prepare(
         `INSERT INTO offshore_duplicados
            (id, entidade_tipo, principal_id, secundario_id, motivo, estado,

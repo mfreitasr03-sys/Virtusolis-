@@ -4173,9 +4173,11 @@ interface ClassificacaoOffshoreBackup {
  * estabilizar (quem referencia órfão também é órfão).
  */
 function classificarOffshoreBackup(
-  itens: Record<string, unknown>[],
+  itensBrutos: Record<string, unknown>[],
   existentesPorTabela: Map<string, Map<string, Record<string, unknown>>>,
 ): ClassificacaoOffshoreBackup {
+  const itens = [...itensBrutos].sort((a, b) =>
+    Number(a._ordem ?? 0) - Number(b._ordem ?? 0));
   const chaveUnica = (tabela: string, linha: Record<string, unknown>) => {
     if (tabela === "offshore_ativos" || tabela === "offshore_projetos") {
       return `chave:${String(linha.chave ?? "")}`;
