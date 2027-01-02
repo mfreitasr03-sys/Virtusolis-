@@ -52,7 +52,9 @@ for (const width of WIDTHS) {
     await page.clock.install({ time: new Date("2027-01-10T12:00:00-03:00") });
     for (const route of ROUTES) await visit(page, route, width);
     await page.goto("/rfq", { waitUntil: "networkidle" });
-    await expect(page.getByText(/EXEMPLO REAL ENCERRADO/)).toBeVisible();
+    await expect(page.getByText(/EXEMPLO REAL/)).toHaveCount(0);
+    await page.goto("/", { waitUntil: "networkidle" });
+    await expect(page.getByText(/RFQ real em destaque/)).toHaveCount(0);
   });
 }
 

@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { FEATURED_RFQ } from "../../src/domain/featuredRfq";
-import { useFeaturedRfqOpen } from "../../src/components/useFeaturedRfqOpen";
 import { useAccountNameField } from "../../src/components/localStore";
 import { createSubmitGuard } from "../../src/components/submitGuard";
 import { pipelineHrefFromRfq, translatorHrefFromRfq } from "../../src/domain/pipelineLink";
@@ -92,7 +90,6 @@ export default function RfqPage() {
   // e outra pessoa alterar o item, é contra ele que se mede o que mudou.
   const primeiroEnvio = useRef<{ chave: string; campos: CamposRfq } | null>(null);
 
-  const featuredOpen = useFeaturedRfqOpen();
   // Produtos, exclusividade, modalidade e aderência da conta são
   // calculados no servidor com os dados do banco; a tela só mostra a
   // resposta. Salvar também recalcula no servidor.
@@ -468,7 +465,6 @@ export default function RfqPage() {
     void carregar();
   }
 
-
   async function share() {
     if (!compartilharGuard.current.tryAcquire()) return;
     try {
@@ -522,30 +518,13 @@ export default function RfqPage() {
         <p>Humano caça a RFQ e traz para cá · RFQs compartilhadas com a equipe · exclusiva Frictape vive no Pipeline</p>
       </header>
 
-      <article className="card rfq-real card-bottom-space">
-        <span className="badge">
-          {featuredOpen
-            ? `EXEMPLO REAL · FONTE PÚBLICA ${FEATURED_RFQ.sourceCheckedLabel}`
-            : `EXEMPLO REAL ENCERRADO · PRAZO ${FEATURED_RFQ.deadlineLabel}`}
-        </span>
-        <h3>{FEATURED_RFQ.accountName} via {FEATURED_RFQ.portal} — {FEATURED_RFQ.processRef}</h3>
-        <p>
-          {FEATURED_RFQ.title} ({FEATURED_RFQ.product}),{" "}
-          {featuredOpen ? (
-            <>prazo até <strong>{FEATURED_RFQ.deadlineLabel}</strong>.</>
-          ) : (
-            <>prazo encerrado em <strong>{FEATURED_RFQ.deadlineLabel}</strong>.</>
-          )}
-        </p>
-      </article>
-
       <form className="rfq-layout" onSubmit={(e) => e.preventDefault()}>
         <section className="card rfq-form" aria-label="Dados da RFQ">
           <h2>{edicao ? "Editar RFQ" : "Nova RFQ"}</h2>
         <label>Conta<input value={accountName} onChange={(e) => setAccountName(e.target.value)} placeholder="Ex.: PRIO, Equinor Brasil, Petrobras" /></label>
         <label>Título da RFQ<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ex.: Iluminação industrial para área classificada" /></label>
-        <label>Referência do processo<input value={processRef} onChange={(e) => setProcessRef(e.target.value)} placeholder="Ex.: 7004707427" /></label>
-        <label>Prazo de submissão<input value={deadline} onChange={(e) => setDeadline(e.target.value)} placeholder="Ex.: 04/01/2027" /></label>
+        <label>Referência do processo<input value={processRef} onChange={(e) => setProcessRef(e.target.value)} placeholder="Número do processo no portal" /></label>
+        <label>Prazo de submissão<input value={deadline} onChange={(e) => setDeadline(e.target.value)} placeholder="DD/MM/AAAA" /></label>
         <label>Texto da RFQ (cole o que você caçou)<textarea value={text} onChange={(e) => mudarTexto(e.target.value)} /></label>
         <label className="checkbox-label">
           <input type="checkbox" className="auto-width" checked={exclusive} onChange={(e) => setExclusive(e.target.checked)} />

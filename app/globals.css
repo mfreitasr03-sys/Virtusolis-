@@ -67,10 +67,6 @@ h2 { font-size: 1.05rem; margin: 28px 0 12px; }
   letter-spacing: 0.04em;
 }
 
-.rfq-real { border-color: var(--gold); }
-.rfq-real h3 { margin: 10px 0 6px; font-size: 1.05rem; }
-.rfq-real p { color: var(--muted); margin: 4px 0; font-size: 0.92rem; }
-.rfq-real strong { color: var(--text); }
 
 .status { color: var(--success); font-size: 0.78rem; font-weight: 700; }
 .status.pending { color: var(--muted); }
