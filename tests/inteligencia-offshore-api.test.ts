@@ -773,13 +773,18 @@ describe("inteligência offshore — API, papéis e importação", () => {
     ];
     await importar(baseSintetica(gemeos));
     const lista = dados((await listar()).corpo);
-    const principal = lista.ativos[0];
-    const secundario = lista.ativos.find((a) => a.id !== principal.id);
-    if (!secundario) throw new Error("secundário deveria existir");
+    const comChave = lista.ativos as unknown as
+      { id: string; chave: string }[];
+    const principal = comChave.find((a) => a.chave === gemeos[0].chave);
+    const secundario = comChave.find((a) => a.chave === gemeos[1].chave);
+    if (!principal || !secundario) {
+      throw new Error("principal e secundário deveriam existir");
+    }
     await pedir(
       `/api/inteligencia-offshore/duplicados/${lista.duplicados[0].id}/mesclar`,
       { metodo: "POST", token: admin(),
         corpo: { justificativa: "Mesma unidade",
+          principalId: principal.id,
           campos: { operadora: "secundario" } } });
     // Planilha nova só com a linha mesclada, operadora mudada.
     const novaBase = baseSintetica([
@@ -1123,9 +1128,14 @@ describe("inteligência offshore — API, papéis e importação", () => {
       atualizado_em: "2027-01-02T00:00:00.000Z",
     };
     adicionar(duplicado);
-    // Referência a item diferente (chave única ocupada, id novo que
-    // não entra): a confiança que aponta para ele também é órfã.
+    // Referência a item diferente (chave única ocupada no banco, id
+    // novo que não entra): a confiança que aponta para ele também é
+    // órfã. O original sai do arquivo (continua no banco) para a chave
+    // única não repetir dentro do próprio arquivo.
     const diferente = clonar("offshore_ativos");
+    const indiceOriginal = itens.findIndex(
+      (i) => i.tabela === "offshore_ativos");
+    itens.splice(indiceOriginal, 1);
     const registroDiferente = adicionar(diferente);
     const confParaDiferente = clonar("offshore_campo_confianca");
     (confParaDiferente.registro as Record<string, unknown>).entidade_id =
