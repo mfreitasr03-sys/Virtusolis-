@@ -239,33 +239,27 @@ describe("RFQs e Pipeline compartilhados no banco", () => {
     expect(diretora.status).toBe(200);
   });
 
-  it("apagado some para todos; só administrador e diretora veem apagados e recuperam", async () => {
+  it("apagado some para todos, sem lista de apagados nem recuperação", async () => {
     const opp = await criarOportunidade("comercial");
     await pedir(`/api/oportunidades/${opp.id}`, {
       metodo: "DELETE", token: como("comercial"), corpo: { versao: opp.versao },
     });
-    for (const papel of ["comercial", "processos", "estagiaria"]) {
+    for (const papel of [...PAPEIS, "admin"]) {
       const lista = await pedir("/api/oportunidades", { token: como(papel) });
       expect((lista.corpo as unknown as { itens: unknown[] }).itens).toHaveLength(0);
       expect(lista.corpo).not.toHaveProperty("apagados");
+      expect(
+        (lista.corpo as unknown as { permissoes: Record<string, unknown> }).permissoes,
+      ).not.toHaveProperty("restaurar");
+      const detalhe = await pedir(`/api/oportunidades/${opp.id}`, { token: como(papel) });
+      expect(detalhe.status).toBe(410);
+      expect(detalhe.corpo).not.toHaveProperty("atual");
       const recuperar = await pedir(`/api/oportunidades/${opp.id}/restaurar`, {
         metodo: "POST", token: como(papel), corpo: {},
       });
-      expect(recuperar.status).toBe(403);
+      expect(recuperar.status).toBe(404);
     }
-    const listaDiretora = await pedir("/api/oportunidades", { token: como("diretora") });
-    const apagados = (listaDiretora.corpo as unknown as { apagados: Record<string, never>[] }).apagados;
-    expect(apagados).toHaveLength(1);
-    expect(apagados[0]).toMatchObject({ apagadoPorNome: "Pessoa comercial" });
-    expect(apagados[0].apagadoEm).toBeTruthy();
-    const recuperada = await pedir(`/api/oportunidades/${opp.id}/restaurar`, {
-      metodo: "POST", token: como("diretora"), corpo: {},
-    });
-    expect(recuperada.status).toBe(200);
-    const lista = await pedir("/api/oportunidades", { token: como("comercial") });
-    expect((lista.corpo as unknown as { itens: unknown[] }).itens).toHaveLength(1);
   });
-
   it("conflito de edição avisa com a versão atual e nada é sobrescrito", async () => {
     const opp = await criarOportunidade("comercial");
     const primeira = await pedir(`/api/oportunidades/${opp.id}`, {
@@ -503,7 +497,7 @@ describe("RFQs e Pipeline compartilhados no banco", () => {
     expect(repetida.corpo).not.toHaveProperty("atual");
   });
 
-  it("conteúdo de item apagado só volta para quem pode recuperar", async () => {
+  it("conteúdo de item apagado não volta para nenhum papel", async () => {
     const rfq = await criarRfq("comercial", { texto: "TEXTO-APAGADO-EXEMPLO" });
     await pedir(`/api/rfqs/${rfq.id}`, {
       metodo: "DELETE", token: como("diretora"), corpo: { versao: rfq.versao },
@@ -520,20 +514,23 @@ describe("RFQs e Pipeline compartilhados no banco", () => {
       expect(resposta.corpo).not.toHaveProperty("atual");
       expect(JSON.stringify(resposta.corpo)).not.toContain("TEXTO-APAGADO-EXEMPLO");
     }
-    const diretora = await pedir(`/api/rfqs/${rfq.id}`, { token: como("diretora") });
-    expect(diretora.status).toBe(200);
-    expect(JSON.stringify(diretora.corpo)).toContain("TEXTO-APAGADO-EXEMPLO");
-    const edicaoDiretora = await pedir(`/api/rfqs/${rfq.id}`, {
-      metodo: "PATCH", token: como("diretora"),
-      corpo: {
-        conta: "PRIO", titulo: "Editada", referencia: "", prazo: "",
-        texto: "novo", exclusiva: false, versao: 2,
-      },
-    });
-    expect(edicaoDiretora.status).toBe(410);
-    expect(JSON.stringify(edicaoDiretora.corpo)).toContain("TEXTO-APAGADO-EXEMPLO");
+    for (const papel of ["diretora", "admin"]) {
+      const detalhe = await pedir(`/api/rfqs/${rfq.id}`, { token: como(papel) });
+      expect(detalhe.status).toBe(410);
+      expect(detalhe.corpo).not.toHaveProperty("atual");
+      expect(JSON.stringify(detalhe.corpo)).not.toContain("TEXTO-APAGADO-EXEMPLO");
+      const edicao = await pedir(`/api/rfqs/${rfq.id}`, {
+        metodo: "PATCH", token: como(papel),
+        corpo: {
+          conta: "PRIO", titulo: "Editada", referencia: "", prazo: "",
+          texto: "novo", exclusiva: false, versao: 2,
+        },
+      });
+      expect(edicao.status).toBe(410);
+      expect(edicao.corpo).not.toHaveProperty("atual");
+      expect(JSON.stringify(edicao.corpo)).not.toContain("TEXTO-APAGADO-EXEMPLO");
+    }
   });
-
   it("trocar só o estágio não altera probabilidade nem valor", async () => {
     const opp = await criarOportunidade("comercial", {
       probabilidade: 0.33333, valorBrl: 123456.78,

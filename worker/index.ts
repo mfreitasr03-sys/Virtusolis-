@@ -1445,20 +1445,11 @@ async function listarItens(env: Env, ator: Pessoa, tipo: TipoItem): Promise<Resp
     permissoes: {
       verMargem: permissoes.verMargem,
       apagar: permissoes.apagar,
-      restaurar: permissoes.restaurar,
     },
     euId: ator.id,
     papel: ator.papel,
     autoresVinculados: await autoresVinculados(env, ator.id),
   };
-  if (permissoes.restaurar) {
-    const apagados = await env.DB.prepare(
-      `${SELECT_ITEM(tipo, false)} WHERE i.apagado_em IS NOT NULL ORDER BY i.apagado_em DESC, i.rowid DESC`,
-    )
-      .bind()
-      .all<LinhaItem>();
-    corpo.apagados = apagados.results.map((linha) => itemPublico(tipo, linha, false, veCotacaoLigada(ator)));
-  }
   return json(corpo);
 }
 
@@ -1544,7 +1535,7 @@ async function criarItem(
   if (linha.criado_por !== ator.id) {
     return erro("Este envio já foi usado por outra pessoa. Recarregue a tela e tente de novo.", 409);
   }
-  if (linha.apagado_em) return respostaApagado(tipo, linha, ator);
+  if (linha.apagado_em) return respostaApagado(tipo, linha);
   if (!mesmoConteudo(linha)) {
     return json(
       {
@@ -1558,15 +1549,14 @@ async function criarItem(
   return json({ item: itemPublico(tipo, linha), aviso, repetido: true }, 200);
 }
 
-function respostaApagado(tipo: TipoItem, linha: LinhaItem, ator: Pessoa): Response {
+function respostaApagado(tipo: TipoItem, linha: LinhaItem): Response {
   const nome = tipo === "rfqs" ? "Esta RFQ" : "Esta oportunidade";
-  // Conteúdo apagado só volta para quem pode recuperar; para os demais
-  // vai só o aviso, sem texto nem campos do item.
+  // Item apagado não volta em nenhuma tela nem resposta da API: vai só
+  // o aviso, sem texto nem campos do item.
   return json(
     {
       erro: `${nome} foi apagada por ${linha.apagado_nome ?? "outra pessoa"}. O que você digitou foi mantido.`,
       apagado: true,
-      ...(PERMISSOES[ator.papel].restaurar ? { atual: itemPublico(tipo, linha, true) } : {}),
     },
     410,
   );
@@ -1644,7 +1634,7 @@ async function alterarItem(
   const linha = await buscarItem(env, tipo, id);
   if (!linha) return erro("Item não encontrado.", 404);
   if (resultado.meta.changes === 0) {
-    if (linha.apagado_em) return respostaApagado(tipo, linha, ator);
+    if (linha.apagado_em) return respostaApagado(tipo, linha);
     // Outra pessoa salvou antes: nada é sobrescrito em silêncio e a tela
     // recebe a versão atual para mostrar e reaplicar o que foi digitado.
     return json(
@@ -1676,7 +1666,7 @@ async function apagarItem(
   }
   const atual = await buscarItem(env, tipo, id);
   if (!atual) return erro("Item não encontrado.", 404);
-  if (atual.apagado_em) return respostaApagado(tipo, atual, ator);
+  if (atual.apagado_em) return respostaApagado(tipo, atual);
   if (permissoes.apagar === "proprio" && !(await ehProprio(env, ator, atual.criado_por))) {
     return erro("Você só apaga o que criou.", 403);
   }
@@ -1696,7 +1686,7 @@ async function apagarItem(
   const linha = await buscarItem(env, tipo, id);
   if (!linha) return erro("Item não encontrado.", 404);
   if (resultado.meta.changes === 0) {
-    if (linha.apagado_em) return respostaApagado(tipo, linha, ator);
+    if (linha.apagado_em) return respostaApagado(tipo, linha);
     return json(
       {
         erro: `Outra pessoa alterou este item (${linha.atualizado_nome ?? "equipe"}). Confira a versão atual antes de apagar.`,
@@ -1705,39 +1695,6 @@ async function apagarItem(
       },
       409,
     );
-  }
-  return json({ item: itemPublico(tipo, linha) });
-}
-
-async function restaurarItem(
-  request: Request,
-  env: Env,
-  ator: Pessoa,
-  tipo: TipoItem,
-  id: string,
-): Promise<Response> {
-  if (!PERMISSOES[ator.papel].restaurar) {
-    return erro("Só administrador ou diretora recupera item apagado.", 403);
-  }
-  const corpo = await lerCorpo(request);
-  if (corpo instanceof Response) return corpo;
-  const agora = new Date().toISOString();
-  let resultado: D1Result;
-  try {
-    resultado = await env.DB.prepare(
-      `UPDATE ${tipo} SET apagado_por = NULL, apagado_em = NULL, versao = versao + 1,
-         atualizado_por = ?, atualizado_em = ?
-       WHERE id = ? AND apagado_em IS NOT NULL`,
-    )
-      .bind(ator.id, agora, id)
-      .run();
-  } catch (problema) {
-    return erroDoBanco(problema);
-  }
-  const linha = await buscarItem(env, tipo, id, false);
-  if (!linha) return erro("Item não encontrado.", 404);
-  if (resultado.meta.changes === 0) {
-    return erro("Este item não está apagado.", 409);
   }
   return json({ item: itemPublico(tipo, linha) });
 }
@@ -1762,13 +1719,6 @@ async function atenderItens(
     if (request.method === "POST") return criarItem(request, env, ator, tipo);
     return erro("Método não permitido.", 405);
   }
-  const restaurar = resto.match(/^\/([^/]+)\/restaurar$/);
-  if (restaurar) {
-    if (request.method !== "POST") return erro("Método não permitido.", 405);
-    const idRestaurar = decodificarId(restaurar[1]);
-    if (idRestaurar === null) return erro("Endereço inválido.", 400);
-    return restaurarItem(request, env, ator, tipo, idRestaurar);
-  }
   const item = resto.match(/^\/([^/]+)$/);
   if (item) {
     const id = decodificarId(item[1]);
@@ -1776,8 +1726,8 @@ async function atenderItens(
     if (request.method === "GET") {
       const linha = await buscarItem(env, tipo, id);
       if (!linha) return erro("Item não encontrado.", 404);
-      if (linha.apagado_em && !PERMISSOES[ator.papel].restaurar) {
-        return respostaApagado(tipo, linha, ator);
+      if (linha.apagado_em) {
+        return respostaApagado(tipo, linha);
       }
       return json({ item: itemPublico(tipo, linha, true, veCotacaoLigada(ator)) });
     }
@@ -1921,7 +1871,7 @@ function ehLadoCompras(ator: Pessoa): boolean {
 /**
  * Histórico como statement do mesmo batch da mudança: tudo ou nada.
  * A condição só deixa gravar se a mudança pegou de verdade: na criação,
- * a linha com esse id e chave; em editar/apagar/restaurar, a linha com
+ * a linha com esse id e chave; em editar/apagar, a linha com
  * o token único que o UPDATE daquela tentativa gravou (mutacao_id).
  * Versão, data, autor e status não provam nada sozinhos: um conflito do
  * mesmo ator no mesmo milissegundo casaria com a mudança vencedora e
@@ -2049,20 +1999,11 @@ async function listarCotacoes(env: Env, ator: Pessoa): Promise<Response> {
     permissoes: {
       cotacoes: permissoes.cotacoes,
       apagar: permissoes.apagar,
-      restaurar: permissoes.restaurar,
     },
     euId: ator.id,
     papel: ator.papel,
     autoresVinculados: await autoresVinculados(env, ator.id),
   };
-  if (permissoes.restaurar) {
-    const apagadas = await env.DB.prepare(
-      `${SELECT_COTACAO} WHERE i.apagado_em IS NOT NULL ORDER BY i.apagado_em DESC, i.rowid DESC`,
-    )
-      .bind()
-      .all<LinhaCotacao>();
-    corpo.apagados = apagadas.results.map(cotacaoPublica);
-  }
   return json(corpo);
 }
 
@@ -2172,7 +2113,6 @@ async function criarCotacao(request: Request, env: Env, ator: Pessoa): Promise<R
       {
         erro: `Esta cotação foi apagada por ${linha.apagado_nome ?? "outra pessoa"}. O que você digitou foi mantido.`,
         apagado: true,
-        ...(PERMISSOES[ator.papel].restaurar ? { atual: cotacaoPublica(linha) } : {}),
       },
       410,
     );
@@ -2229,7 +2169,6 @@ async function alterarCotacao(
       {
         erro: `Esta cotação foi apagada por ${atual.apagado_nome ?? "outra pessoa"}. O que você digitou foi mantido.`,
         apagado: true,
-        ...(PERMISSOES[ator.papel].restaurar ? { atual: cotacaoPublica(atual) } : {}),
       },
       410,
     );
@@ -2392,7 +2331,6 @@ async function alterarCotacao(
         {
           erro: `Esta cotação foi apagada por ${linha.apagado_nome ?? "outra pessoa"}. O que você digitou foi mantido.`,
           apagado: true,
-          ...(PERMISSOES[ator.papel].restaurar ? { atual: cotacaoPublica(linha) } : {}),
         },
         410,
       );
@@ -2464,58 +2402,6 @@ async function apagarCotacao(
   return json({ item: cotacaoPublica(linha) });
 }
 
-async function restaurarCotacao(
-  request: Request,
-  env: Env,
-  ator: Pessoa,
-  id: string,
-): Promise<Response> {
-  if (!PERMISSOES[ator.papel].restaurar) {
-    return erro("Só administrador ou diretora recupera cotação apagada.", 403);
-  }
-  const corpo = await lerCorpo(request);
-  if (corpo instanceof Response) return corpo;
-  const atual = await buscarCotacao(env, id);
-  if (!atual) return erro("Cotação não encontrada.", 404);
-  const agora = new Date().toISOString();
-  const mutacaoId = crypto.randomUUID();
-  let resultado: D1Result;
-  try {
-    [resultado] = await env.DB.batch([
-      env.DB.prepare(
-        `UPDATE cotacoes SET apagado_por = NULL, apagado_em = NULL,
-           restaurado_por = ?, restaurado_em = ?, versao = versao + 1,
-           atualizado_por = ?, atualizado_em = ?, mutacao_id = ?
-         WHERE id = ? AND versao = ? AND apagado_em IS NOT NULL`,
-      ).bind(ator.id, agora, ator.id, agora, mutacaoId, id, atual.versao),
-      statementHistoricoCotacao(
-        env, id, "restaurada", atual.status, atual.status, "", ator, agora,
-        "mutacao_id = ?", [mutacaoId],
-      ),
-    ]);
-  } catch (problema) {
-    return erroDoBanco(problema);
-  }
-  const linha = await buscarCotacao(env, id);
-  if (!linha) return erro("Cotação não encontrada.", 404);
-  if (resultado.meta.changes === 0) {
-    // Apagada em outra versão: foi recuperada, mexida e apagada de novo
-    // depois da leitura. Restaurar por cima apagaria esse ciclo.
-    if (linha.apagado_em) {
-      return json(
-        {
-          erro: `Outra pessoa alterou esta cotação (${linha.atualizado_nome ?? "equipe"}). Confira a versão atual antes de recuperar.`,
-          conflito: true,
-          atual: cotacaoPublica(linha),
-        },
-        409,
-      );
-    }
-    return erro("Esta cotação não está apagada.", 409);
-  }
-  return json({ item: cotacaoPublica(linha) });
-}
-
 interface LinhaHistoricoCotacao {
   acao: string;
   de_status: string | null;
@@ -2563,13 +2449,6 @@ async function atenderCotacoes(
     if (request.method === "POST") return criarCotacao(request, env, ator);
     return erro("Método não permitido.", 405);
   }
-  const restaurar = resto.match(/^\/([^/]+)\/restaurar$/);
-  if (restaurar) {
-    if (request.method !== "POST") return erro("Método não permitido.", 405);
-    const idRestaurar = decodificarId(restaurar[1]);
-    if (idRestaurar === null) return erro("Endereço inválido.", 400);
-    return restaurarCotacao(request, env, ator, idRestaurar);
-  }
   const item = resto.match(/^\/([^/]+)$/);
   if (item) {
     const id = decodificarId(item[1]);
@@ -2577,7 +2456,7 @@ async function atenderCotacoes(
     if (request.method === "GET") {
       const linha = await buscarCotacao(env, id);
       if (!linha) return erro("Cotação não encontrada.", 404);
-      if (linha.apagado_em && !PERMISSOES[ator.papel].restaurar) {
+      if (linha.apagado_em) {
         return json({ erro: "Esta cotação foi apagada.", apagado: true }, 410);
       }
       return json({

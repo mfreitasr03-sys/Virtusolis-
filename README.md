@@ -80,8 +80,8 @@ carregada, o administrador vê como carregar e os outros papéis veem
 O backup não leva a base: ela se recupera reimportando a planilha. RFQs,
 oportunidades, mensagens e cards são da equipe ativa inteira, com
 autoria da pessoa conectada (sem seletor de autor DEMO), conflito de
-edição avisado onde há edição e apagar recuperável por administrador ou
-diretora. No conflito de RFQ e Pipeline, salvar e reaplicar ficam
+edição avisado onde há edição e apagar sem área de apagados nem
+recuperação em RFQ, Pipeline e Cotações. No conflito de RFQ e Pipeline, salvar e reaplicar ficam
 desabilitados durante um salvamento em andamento e resposta atrasada
 nunca desfaz um estado mais novo. Card automático é montado no servidor a partir de tipo e lista
 fechada de campos: campo extra é recusado e contato/margem não são
