@@ -58,7 +58,7 @@ export const NIVEIS_CONFIANCA = [
 ] as const;
 type NivelConfianca = (typeof NIVEIS_CONFIANCA)[number];
 
-interface AtivoPlanilha {
+export interface AtivoPlanilha {
   chave: string;
   tipoRegistro: "ativo" | "agregado";
   nome: string;
@@ -102,7 +102,7 @@ interface AtivoPlanilha {
   dadosOriginais: Record<string, string>;
 }
 
-interface ProjetoPlanilha {
+export interface ProjetoPlanilha {
   chave: string;
   nome: string;
   pais: string;
@@ -116,7 +116,7 @@ interface ProjetoPlanilha {
   dadosOriginais: Record<string, string>;
 }
 
-interface CoberturaPlanilha {
+export interface CoberturaPlanilha {
   pais: string;
   situacao: string;
   baseInicial: string;
@@ -125,7 +125,7 @@ interface CoberturaPlanilha {
   dadosOriginais: Record<string, string>;
 }
 
-interface BaseOffshore {
+export interface BaseOffshore {
   dataReferencia: string;
   metodologia: { chave: string; valor: string }[];
   ativos: AtivoPlanilha[];
