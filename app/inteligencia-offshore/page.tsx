@@ -937,7 +937,7 @@ export default function InteligenciaOffshore() {
                     {conferencia.ativos.alterados.slice(0, 30).map((item) => (
                       <li key={item.chave}>{item.nome}:{" "}
                         {item.diferencas.map((d) =>
-                          `${d.campo} "${d.antes}" → "${d.depois}"`).join("; ")}
+                          `${d.campo} ${d.antes} → ${d.depois}`).join("; ")}
                       </li>
                     ))}
                   </ul>
@@ -953,8 +953,8 @@ export default function InteligenciaOffshore() {
                   <legend>Conflito em {item.nome} (edição manual no Hub)</legend>
                   <ul>
                     {item.conflitos.map((d) => (
-                      <li key={d.campo}>{d.campo}: Hub "{d.antes}" ×
-                        planilha "{d.depois}"</li>
+                      <li key={d.campo}>{d.campo}: Hub &ldquo;{d.antes}&rdquo; ×
+                        planilha &ldquo;{d.depois}&rdquo;</li>
                     ))}
                   </ul>
                   <label>
