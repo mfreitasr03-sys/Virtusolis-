@@ -701,7 +701,12 @@ fieldset { border-radius: 22px; }
 }
 .mapa-halo { fill: rgba(34, 211, 238, 0.16); }
 .mapa-ponto text { fill: #10131f; font-size: 11px; font-weight: 850; }
-.mapa-ponto .mapa-rotulo { fill: var(--text); font-size: 11px; font-weight: 750; }
+.mapa-ponto .mapa-rotulo {
+  fill: var(--text); font-size: 11px; font-weight: 750;
+  paint-order: stroke; stroke: rgba(7, 9, 19, 0.9); stroke-width: 3px; stroke-linejoin: round;
+}
+.mapa-linha-rotulo { stroke: rgba(148, 163, 255, 0.55); stroke-width: 1; }
+.mapa-nome-continente { fill: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 .dashboard-charts .dashboard-chart:first-child { grid-column: span 1; }
 .dashboard-chart, .dashboard-deadlines, .dashboard-actions { overflow: hidden; }
 .bar-fill-0 { fill: var(--gold); }
