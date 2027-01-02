@@ -7,7 +7,7 @@
  */
 import type { BaseOffshore } from "../domain/inteligenciaOffshore";
 
-export interface ItemDiffCliente {
+interface ItemDiffCliente {
   chave: string; nome: string; pais: string;
   diferencas: { campo: string; antes: string; depois: string }[];
   conflitos: { campo: string; antes: string; depois: string }[];
@@ -43,7 +43,7 @@ async function pedir(caminho: string, corpo: Record<string, unknown>) {
 
 const TETO_PARTE_BYTES = 400_000;
 
-export function partirBaseOffshore(base: BaseOffshore): Record<string, unknown>[] {
+function partirBaseOffshore(base: BaseOffshore): Record<string, unknown>[] {
   const partes: Record<string, unknown>[] = [];
   let atual: Record<string, unknown[]> = {
     ativos: [], projetos: [], cobertura: [], metodologia: [],
