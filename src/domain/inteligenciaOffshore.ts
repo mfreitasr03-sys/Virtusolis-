@@ -52,14 +52,13 @@ export const CABECALHOS_COBERTURA = [
 export const PRIORIDADES_MANUAIS = [
   "Alta", "Média", "Baixa", "Não avaliada",
 ] as const;
-type PrioridadeManual = (typeof PRIORIDADES_MANUAIS)[number];
 
 export const NIVEIS_CONFIANCA = [
   "Confirmado", "Parcialmente confirmado", "Não verificado",
 ] as const;
 type NivelConfianca = (typeof NIVEIS_CONFIANCA)[number];
 
-export interface AtivoPlanilha {
+interface AtivoPlanilha {
   chave: string;
   tipoRegistro: "ativo" | "agregado";
   nome: string;
@@ -103,7 +102,7 @@ export interface AtivoPlanilha {
   dadosOriginais: Record<string, string>;
 }
 
-export interface ProjetoPlanilha {
+interface ProjetoPlanilha {
   chave: string;
   nome: string;
   pais: string;
@@ -117,7 +116,7 @@ export interface ProjetoPlanilha {
   dadosOriginais: Record<string, string>;
 }
 
-export interface CoberturaPlanilha {
+interface CoberturaPlanilha {
   pais: string;
   situacao: string;
   baseInicial: string;
@@ -126,7 +125,7 @@ export interface CoberturaPlanilha {
   dadosOriginais: Record<string, string>;
 }
 
-export interface BaseOffshore {
+interface BaseOffshore {
   dataReferencia: string;
   metodologia: { chave: string; valor: string }[];
   ativos: AtivoPlanilha[];
