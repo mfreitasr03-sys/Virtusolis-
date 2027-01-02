@@ -1015,7 +1015,7 @@ describe("Backup compartilhado no banco", () => {
     );
   }, 120_000);
 
-  it("backup v5 leva cotações e histórico, restaura sem sobrescrever e marca a chave", async () => {
+  it("backup v6 leva cotações e histórico, restaura sem sobrescrever e marca a chave", async () => {
     const oportunidade = await ambiente.pedir("/api/oportunidades", {
       metodo: "POST", email: "comercial@exemplo.test",
       corpo: {
@@ -1075,7 +1075,7 @@ describe("Backup compartilhado no banco", () => {
     const exportado = await exportarBackupCompartilhado(ambiente.pedirCliente());
     if (!exportado.ok) throw new Error(exportado.aviso);
     const arquivo = exportado.arquivo;
-    expect(arquivo.versao).toBe(5);
+    expect(arquivo.versao).toBe(6);
     expect(arquivo.dados.cotacoes).toHaveLength(2);
     expect(arquivo.dados.cotacoesHistorico).toHaveLength(6);
     expect(arquivo.dados.cotacoes.find((c) => c.id === cotacaoId)).toMatchObject({
@@ -1200,10 +1200,10 @@ describe("Backup compartilhado no banco", () => {
       expect("aviso" in recusadaHistorico && recusadaHistorico.aviso)
         .toContain("não contém Cotações");
     }
-    const v6 = lerArquivoBackup(JSON.stringify({
-      sistema: "virtusolis-ai-hub", versao: 6, dados: {},
+    const v7 = lerArquivoBackup(JSON.stringify({
+      sistema: "virtusolis-ai-hub", versao: 7, dados: {},
     }));
-    expect("aviso" in v6 && v6.aviso).toContain("desconhecida");
+    expect("aviso" in v7 && v7.aviso).toContain("desconhecida");
   });
 
   it("cotação e histórico inválidos bloqueiam tudo e a soma fecha", async () => {
