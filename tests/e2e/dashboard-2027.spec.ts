@@ -19,14 +19,14 @@ test.beforeEach(async ({ request }) => {
     headers: { cookie: tokens().admin, origin: "http://127.0.0.1:3100" },
     data: {
       ativos: [
-        ativo("dash2027-a1", "Brasil", "Alta"),
-        ativo("dash2027-a2", "Brasil"),
-        ativo("dash2027-a3", "Argentina"),
+        ativo("zz-dash2027-a1", "Brasil", "Alta"),
+        ativo("zz-dash2027-a2", "Brasil"),
+        ativo("zz-dash2027-a3", "Argentina"),
       ],
       projetos: [{
         linha: 2,
         dados: {
-          ID: "dash2027-p1",
+          ID: "zz-dash2027-p1",
           País: "Guiana",
           "Projeto / unidade": "Projeto Exemplo",
           Operador: "Operadora Exemplo",
@@ -48,8 +48,8 @@ test("Dashboard 2027 mostra mapa do Atlântico Sul com contagem real por país",
   await expect(mapa).toHaveAttribute("href", "/inteligencia-offshore");
   await expect(mapa.getByRole("heading", { name: "Atlântico Sul" })).toBeVisible();
   await expect(mapa.getByText(/registros importados/)).toBeVisible();
-  await expect(mapa.getByText("Brasil", { exact: true })).toBeVisible();
-  await expect(mapa.getByText("Argentina", { exact: true })).toBeVisible();
+  await expect(mapa.locator(".dashboard-mapa-paises li", { hasText: "Brasil" })).toBeVisible();
+  await expect(mapa.locator(".dashboard-mapa-paises li", { hasText: "Argentina" })).toBeVisible();
   await expect(mapa.getByText(/posição ilustrativa/)).toBeVisible();
 
   await mapa.click();
