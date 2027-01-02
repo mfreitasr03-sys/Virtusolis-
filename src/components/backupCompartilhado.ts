@@ -136,9 +136,10 @@ export async function exportarBackupCompartilhado(
         Number(a.seq) - Number(b.seq),
       );
       // Histórico no arquivo em ordem cronológica, como se lê na tela.
+      // Sem desempate por id: ações no mesmo milissegundo mantêm a
+      // ordem de inserção que o servidor exportou (sort estável).
       dados.cotacoesHistorico.sort((a, b) =>
-        String(a.feitoEm).localeCompare(String(b.feitoEm)) ||
-        String(a.id).localeCompare(String(b.id)),
+        String(a.feitoEm).localeCompare(String(b.feitoEm)),
       );
       return {
         ok: true,
