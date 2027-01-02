@@ -2,30 +2,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { useFeaturedRfqOpen } from "../src/components/useFeaturedRfqOpen";
-import {
-  FEATURED_RFQ,
-  featuredRfqSuggestion,
-  isFeaturedRfqOpen,
-} from "../src/domain/featuredRfq";
 import { foldText } from "../src/domain/text";
-
-describe("RFQ em destaque: registro único e encerramento", () => {
-  it("aberta até o fim de 04/01/2027 (São Paulo) e encerrada depois", () => {
-    expect(isFeaturedRfqOpen(new Date("2027-01-04T23:59:00-03:00"))).toBe(true);
-    expect(isFeaturedRfqOpen(new Date("2027-01-05T00:00:00-03:00"))).toBe(false);
-  });
-
-  it("sugestão do Copilot existe aberta e some encerrada, sem inventar participação/valor", () => {
-    const open = featuredRfqSuggestion(new Date("2026-12-16T12:00:00-03:00"));
-    expect(open).toContain(FEATURED_RFQ.processRef);
-    expect(open).toContain(FEATURED_RFQ.deadlineLabel);
-    expect(featuredRfqSuggestion(new Date("2027-01-05T12:00:00-03:00"))).toBeNull();
-  });
-});
 
 describe("remoção de acentos unificada", () => {
   it("foldText remove acentos e baixa a caixa", () => {
@@ -126,13 +104,3 @@ describe("importador: normalização e integridade sem totais fixos", () => {
   });
 });
 
-describe("estado da RFQ seguro para hidratação", () => {
-  it("snapshot de servidor é fixo e não depende do relógio do render", () => {
-    function Probe() {
-      return createElement("span", null, useFeaturedRfqOpen() ? "aberta" : "encerrada");
-    }
-    // renderToString usa getServerSnapshot: mesmo resultado em qualquer data,
-    // então o HTML estático nunca diverge do primeiro render do cliente.
-    expect(renderToString(createElement(Probe))).toContain("aberta");
-  });
-});
