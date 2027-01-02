@@ -61,7 +61,6 @@ export default function RfqPage() {
   const [deadline, setDeadline] = useState("");
   const [text, setText] = useState("");
   const [rfqs, setRfqs] = useState<RfqBanco[]>([]);
-  const [apagadas, setApagadas] = useState<RfqBanco[]>([]);
   const [permissoes, setPermissoes] = useState<PermissoesItens | null>(null);
   const [euId, setEuId] = useState("");
   const [papel, setPapel] = useState("");
@@ -143,7 +142,6 @@ export default function RfqPage() {
       carregouRef.current = true;
       setEstadoLista("ok");
       setRfqs(corpo.itens);
-      setApagadas(corpo.apagados ?? []);
       setPermissoes(corpo.permissoes);
       setEuId(corpo.euId);
       setPapel(corpo.papel ?? "");
@@ -461,7 +459,7 @@ export default function RfqPage() {
       });
       setAvisoLista(
         status === 200
-          ? "RFQ apagada. Administrador ou diretora pode recuperar na área de apagadas."
+          ? "RFQ apagada."
           : (corpo.erro ?? AVISO_API_FORA),
       );
     } catch {
@@ -470,15 +468,6 @@ export default function RfqPage() {
     void carregar();
   }
 
-  async function recuperar(rfq: RfqBanco) {
-    try {
-      const { status, corpo } = await pedirApi(`/api/rfqs/${rfq.id}/restaurar`, "POST", {});
-      setAvisoLista(status === 200 ? "RFQ recuperada." : (corpo.erro ?? AVISO_API_FORA));
-    } catch {
-      setAvisoLista(AVISO_API_FORA);
-    }
-    void carregar();
-  }
 
   async function share() {
     if (!compartilharGuard.current.tryAcquire()) return;
@@ -786,27 +775,6 @@ export default function RfqPage() {
       </section>
 
       <AvisoLista texto={avisoLista} onFechar={() => setAvisoLista("")} />
-      {permissoes?.restaurar && apagadas.length > 0 && (
-        <>
-          <h2>RFQs apagadas</h2>
-          <section className="account-list">
-            {apagadas.map((rfq) => (
-              <article className="card" key={rfq.id}>
-                <strong>{rfq.title}</strong>
-                <span className="muted">
-                  {rfq.accountName} · apagada por {rfq.apagadoPorNome ?? "equipe"}
-                  {rfq.apagadoEm ? ` em ${quando(rfq.apagadoEm)}` : ""}
-                </span>
-                <div className="row-actions">
-                  <button type="button" className="btn" onClick={() => void recuperar(rfq)}>
-                    Recuperar
-                  </button>
-                </div>
-              </article>
-            ))}
-          </section>
-        </>
-      )}
     </main>
   );
 }

@@ -41,6 +41,7 @@ function criarAmbiente(chave: ReturnType<typeof gerarChave>) {
     banco.exec(readFileSync(`migrations/${migration}.sql`, "utf8"));
   }
   banco.exec(readFileSync("migrations/0018_feed_offshore.sql", "utf8"));
+  banco.exec(readFileSync("migrations/0019_limpeza_apagados_teste.sql", "utf8"));
   banco.prepare(
     "INSERT INTO radar_contas (id, nome, prioridade, ativo, dados, versao, atualizado_em) VALUES (?, ?, 'A', 1, ?, 1, ?)",
   ).run("conta-exemplo", "Conta Exemplo", JSON.stringify({

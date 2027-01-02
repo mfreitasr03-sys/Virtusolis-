@@ -84,11 +84,9 @@ export interface HistoricoCotacao {
 
 export interface ListaCotacoes {
   itens: CotacaoBanco[];
-  apagados?: CotacaoBanco[];
   permissoes: {
     cotacoes: "comercial" | "compras" | "ambos" | "nenhum";
     apagar: "tudo" | "proprio" | "nada";
-    restaurar: boolean;
   };
   euId: string;
   papel: string;
@@ -98,12 +96,10 @@ export interface ListaCotacoes {
 export interface PermissoesItens {
   verMargem: boolean;
   apagar: "tudo" | "proprio" | "nada";
-  restaurar: boolean;
 }
 
 export interface ListaItens<T> {
   itens: T[];
-  apagados?: T[];
   permissoes: PermissoesItens;
   euId: string;
   papel?: string;

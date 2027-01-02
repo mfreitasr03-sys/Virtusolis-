@@ -74,7 +74,7 @@ for (const width of WIDTHS) {
       await outro.close();
     });
 
-    test("apagar pede confirmação, some para todos e diretora recupera; estagiária não apaga", async ({ page, browser }) => {
+    test("apagar pede confirmação, some para todos sem recuperação; estagiária não apaga", async ({ page, browser }) => {
       await entrarComo(page, tokens().comercial);
       await page.goto("/pipeline", { waitUntil: "networkidle" });
       await page.getByLabel("Conta", { exact: true }).fill("PRIO");
@@ -102,19 +102,13 @@ for (const width of WIDTHS) {
       const paginaDiretora = await outro.newPage();
       await entrarComo(paginaDiretora, tokens().diretora);
       await paginaDiretora.goto("/pipeline", { waitUntil: "networkidle" });
-      await expect(paginaDiretora.getByText("Oportunidades apagadas")).toBeVisible();
-      const apagada = paginaDiretora
-        .locator("article.card", { hasText: "apagada por Pessoa comercial" })
-        .first();
-      await expect(apagada).toContainText("apagada por Pessoa comercial");
-      await apagada.getByRole("button", { name: "Recuperar" }).click();
-      await expect(paginaDiretora.getByText("Oportunidade recuperada.")).toBeVisible();
+      await expect(paginaDiretora.getByText("Oportunidades apagadas")).toHaveCount(0);
+      await expect(paginaDiretora.getByRole("button", { name: "Recuperar" })).toHaveCount(0);
       await expect(
         paginaDiretora.locator("article.card strong", { hasText: `Oportunidade compartilhada ${width}` }),
-      ).toBeVisible();
+      ).toHaveCount(0);
       await outro.close();
     });
-
     test("margem só aparece para quem tem permissão do servidor", async ({ page }) => {
       await entrarComo(page, tokens().processos);
       await page.goto("/rfq", { waitUntil: "networkidle" });

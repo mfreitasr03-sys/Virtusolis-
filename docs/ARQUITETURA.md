@@ -280,8 +280,9 @@ aparece na conferência como removido + novo.
    completo; conflito de edição avisa com a versão atual e oferece
    reaplicar as mudanças, com salvar e reaplicar desabilitados durante
    salvamento em andamento e resposta atrasada sem desfazer estado mais
-   novo; apagar confirma e administrador/diretora
-   recupera; API fora avisa e não grava no navegador.
+   novo; apagar confirma e o item some de todas as telas e da API, sem
+   área de apagados nem recuperação; API fora avisa e não grava no
+   navegador.
    Atalhos RFQ → Pipeline (conta e título pré-preenchidos, exclusiva
    bloqueada chega marcada) e RFQ → Translator (conta, título, referência
    e prazo pré-preenchidos; produto único selecionado, vários/nenhum sem
@@ -291,8 +292,8 @@ aparece na conferência como removido + novo.
    Sem preço/prazo/disponibilidade inventados; sem estratégia de margem.
 5. **Pipeline** → estágios e forecast → follow-up estratégico → exclusiva
    Frictape só aqui. Oportunidades **compartilhadas no D1** (etapa 2),
-   nas mesmas regras de autoria, permissão, conflito, apagar/recuperar e
-   atualização ao abrir, voltar e no botão Atualizar; valor e
+   nas mesmas regras de autoria, permissão, conflito, apagar sem
+   recuperação e atualização ao abrir, voltar e no botão Atualizar; valor e
    probabilidade validados também no servidor. Quem não vê margem não vê
    a estratégia de margem nas telas de RFQ/Pipeline conforme a permissão
    do servidor (as regras estão em código público: é apresentação por
@@ -479,8 +480,8 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   interno fixo para autoria futura, e-mail de login único sem diferenciar
   maiúsculas (administrador corrige sem trocar o id), papel, ativo e
   quem alterou/quando. Papéis: administrador (tudo, inclusive pessoas e
-  papéis, só ele), diretora (margem e contatos, apaga/restaura tudo),
-  comercial (margem e contatos, apaga só o seu), procurement (negado
+  papéis, só ele), diretora (margem e contatos, apaga tudo; restaura só
+  Workspace), comercial (margem e contatos, apaga só o seu), procurement (negado
   por padrão: só Cotações e os canais #cotacoes-rfq e
   #comex-importacao do Workspace, sem margem nem contatos), processos
   (sem contatos nem margem) e estagiária (sem
@@ -588,7 +589,7 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   no banco (etapas 2 e 3, `migrations/0002_rfqs_pipeline.sql` e
   `migrations/0003_workspace.sql`), com chave de envio contra
   duplicidade em queda de conexão, versão contra edição simultânea onde
-  há edição e exclusão recuperável. Se a API estiver fora do ar, RFQ,
+  há edição e exclusão sem recuperação em RFQ/Pipeline. Se a API estiver fora do ar, RFQ,
   Pipeline e Workspace avisam e não gravam no navegador como
   alternativa.
 - **Publicação sem terminal** (painel da Cloudflare ligado ao GitHub):
@@ -686,9 +687,9 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   (custo, moeda, incoterm, lead time e validade obrigatórios),
   solicitada/em-cotacao → devolvida e qualquer aberta → cancelada,
   sempre com motivo. Campo fora da lista fechada é recusado.
-- Autoria, versão com conflito, chave de envio e apagar recuperável
+- Autoria, versão com conflito, chave de envio e apagar sem recuperação
   seguem o padrão de RFQ/Pipeline. Histórico guarda criação, edições,
-  transições, apagar e restaurar com quem, quando e motivo. Lista
+  transições e apagar com quem, quando e motivo. Lista
   ordenada pela data de resposta (sem data por último), com vencida e
   validade vencida destacadas na tela; RFQ/Pipeline mostram o status da
   cotação ligada só para o lado Comercial.
@@ -702,15 +703,13 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   inválido e bloqueia a restauração inteira. A origem é referência
   (tipo e id validados, sem exigir que exista neste banco, porque a
   cotação copia os campos). Arquivo versão 2 ou 3 trazendo cotações é
-  recusado. Criar, editar, apagar e recuperar gravam cotação e
-  histórico no mesmo batch do D1 (transação: tudo ou nada; conflito de
-  versão ou envio repetido não gera histórico). Editar, apagar e
-  recuperar gravam um token único da tentativa (`mutacao_id`,
-  `migrations/0012_cotacoes_mutacao.sql`, fora do backup) e o histórico
-  só entra se a linha estiver com esse token: conflito do mesmo ator
-  no mesmo milissegundo não duplica o registro. Recuperar também exige
-  a versão lida no UPDATE; apagada de novo em outra versão responde
-  409 sem restaurar por cima. Fora desta etapa: PO
+  recusado. Criar, editar e apagar gravam cotação e histórico no mesmo
+  batch do D1 (transação: tudo ou nada; conflito de versão ou envio
+  repetido não gera histórico). Editar e apagar gravam um token único da
+  tentativa (`mutacao_id`, `migrations/0012_cotacoes_mutacao.sql`, fora
+  do backup) e o histórico só entra se a linha estiver com esse token:
+  conflito do mesmo ator no mesmo milissegundo não duplica o registro.
+  Fora desta etapa: PO
   cliente/fábrica, importação, entrega, ERP, e-mail e anexos no
   sistema (só link externo). Handoff manual da Gestão 90 e o canal
   #cotacoes-rfq não mudam.

@@ -89,7 +89,6 @@ function CotacoesConteudo() {
   const origemTipo = search.get("origemTipo");
   const origemId = search.get("origemId");
   const [itens, setItens] = useState<CotacaoBanco[]>([]);
-  const [apagadas, setApagadas] = useState<CotacaoBanco[]>([]);
   const [permissoes, setPermissoes] = useState<ListaCotacoes["permissoes"] | null>(null);
   const [euId, setEuId] = useState("");
   const [autoresVinculados, setAutoresVinculados] = useState<string[]>([]);
@@ -130,7 +129,6 @@ function CotacoesConteudo() {
       }
       setEstadoLista("ok");
       setItens(corpo.itens);
-      setApagadas(corpo.apagados ?? []);
       setPermissoes(corpo.permissoes);
       setEuId(corpo.euId);
       setAutoresVinculados(corpo.autoresVinculados ?? []);
@@ -343,7 +341,7 @@ function CotacoesConteudo() {
       });
       setAvisoLista(
         status === 200
-          ? "Cotação apagada. Administrador ou diretora pode recuperar na área de apagadas."
+          ? "Cotação apagada."
           : (corpo.erro ?? AVISO_API_FORA),
       );
     } catch {
@@ -352,15 +350,6 @@ function CotacoesConteudo() {
     void carregar();
   }
 
-  async function recuperar(cotacao: CotacaoBanco) {
-    try {
-      const { status, corpo } = await pedirApi(`/api/cotacoes/${cotacao.id}/restaurar`, "POST", {});
-      setAvisoLista(status === 200 ? "Cotação recuperada." : (corpo.erro ?? AVISO_API_FORA));
-    } catch {
-      setAvisoLista(AVISO_API_FORA);
-    }
-    void carregar();
-  }
 
   const podeApagar = (cotacao: CotacaoBanco) =>
     permissoes?.apagar === "tudo" ||
@@ -751,27 +740,6 @@ function CotacoesConteudo() {
       </section>
 
       <AvisoLista texto={avisoLista} onFechar={() => setAvisoLista("")} />
-      {permissoes?.restaurar && apagadas.length > 0 && (
-        <>
-          <h2>Cotações apagadas</h2>
-          <section className="account-list">
-            {apagadas.map((cotacao) => (
-              <article className="card" key={cotacao.id}>
-                <strong>{cotacao.titulo}</strong>
-                <span className="muted">
-                  {cotacao.conta} · apagada por {cotacao.apagadoPorNome ?? "equipe"}
-                  {cotacao.apagadoEm ? ` em ${quando(cotacao.apagadoEm)}` : ""}
-                </span>
-                <div className="row-actions">
-                  <button type="button" className="btn" onClick={() => void recuperar(cotacao)}>
-                    Recuperar
-                  </button>
-                </div>
-              </article>
-            ))}
-          </section>
-        </>
-      )}
     </main>
   );
 }
