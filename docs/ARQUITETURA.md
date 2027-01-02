@@ -149,10 +149,6 @@ primeira.
    sistema; lista não é autorização de contato.
 5. **Nada inventado**: sem métrica, cliente, preço, prazo, certificação,
    valor de pipeline ou vencedor sem fonte verificada. DEMO é rotulado DEMO.
-6. **Exemplo real de referência**: RFQ Petrobras/Petronect **7004707427**,
-   iluminação industrial para área classificada (Wolf Safety), publicada em
-   11/12/2026, prazo 04/01/2027, localizada em fonte pública em 16/12/2026.
-   Não se afirma participação da Virtusolis, valor, quantidade ou vencedor.
 
 ## 4. Stack recomendada e trade-offs
 
@@ -210,7 +206,7 @@ Entidades da Etapa 1 (nomes em inglês no código, rótulos em português na UI)
 - **Portal** (portal de RFQ/compras da conta): nome, identificado ou não,
   confiança (Alta/Média/Baixa/—) e observação anulável. Ausência de
   evidência é registrada, nunca chutada.
-- **Rfq** (RFQ manual ou exemplo real): id, conta, título, origem
+- **Rfq** (RFQ manual): id, conta, título, origem
   (`manual`/`fonte pública`), processo, portal, produto do portfólio,
   modalidade, prazo, status, natureza (`real`/`demo`), fonte e data da
   fonte. Valor/quantidade/vencedor só com fonte.
@@ -237,7 +233,7 @@ aparece na conferência como removido + novo.
 
 ## 7. Módulos e fluxos principais
 
-1. **Dashboard** → leitura agregada do banco (contas/prioridades, RFQs/prazos, Pipeline por estágio/produto, forecast e IA), cortada por papel no servidor; gráficos SVG/CSS sem biblioteca nova, RFQ real 7004707427 e atalhos.
+1. **Dashboard** → leitura agregada do banco (contas/prioridades, RFQs/prazos, Pipeline por estágio/produto, forecast e IA), cortada por papel no servidor; gráficos SVG/CSS sem biblioteca nova e atalhos.
    Backup compartilhado (etapa 4, só administrador, em tela própria pelo menu) exporta RFQs com
    texto completo, Pipeline, Workspace e vínculos de autor restaurado
    do banco em arquivo JSON
@@ -626,8 +622,8 @@ Regras de código para agentes: ver [AGENTS.md](../AGENTS.md).
   tela; RFQs, Pipeline e Workspace compartilhados no D1 (etapas 2 e 3)
   backup compartilhado da etapa (4) só para o administrador, com
   exportação antiga do navegador mantida, e base do Radar no banco
-  (etapa 5) carregada da planilha só pelo administrador; RFQ Petrobras
-  7004707427 de fonte pública. Sistema inteiro gerado como site estático
+  (etapa 5) carregada da planilha só pelo administrador. Sistema inteiro
+  gerado como site estático
   e configuração da Cloudflare pronta (Worker de arquivos estáticos +
   API `/api/*` de identidade, papéis, pessoas, RFQs, Pipeline e
   Workspace e backup no D1,
