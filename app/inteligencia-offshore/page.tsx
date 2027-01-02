@@ -110,10 +110,19 @@ export default function InteligenciaOffshore() {
   }, []);
 
   useEffect(() => {
-    carregar().catch((problema) =>
-      setEstado(problema instanceof Error ? problema.message : "Falha ao carregar."),
-    );
-  }, [carregar]);
+    fetch("/api/inteligencia-offshore", { cache: "no-store" })
+      .then(async (resposta) => {
+        const dados = await resposta.json();
+        if (!resposta.ok) throw new Error(dados.erro ?? "Falha ao carregar.");
+        setRegistros(dados.registros);
+        setPodeImportar(dados.podeImportar);
+        setPodeEditar(dados.podeEditar);
+        setEstado(dados.registros.length ? "" : "Nenhum registro importado ainda.");
+      })
+      .catch((problema) =>
+        setEstado(problema instanceof Error ? problema.message : "Falha ao carregar."),
+      );
+  }, []);
 
   const visiveis = useMemo(() => {
     const termo = foldText(busca.trim());

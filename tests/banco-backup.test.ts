@@ -1200,10 +1200,10 @@ describe("Backup compartilhado no banco", () => {
       expect("aviso" in recusadaHistorico && recusadaHistorico.aviso)
         .toContain("não contém Cotações");
     }
-    const v6 = lerArquivoBackup(JSON.stringify({
-      sistema: "virtusolis-ai-hub", versao: 6, dados: {},
+    const v7 = lerArquivoBackup(JSON.stringify({
+      sistema: "virtusolis-ai-hub", versao: 7, dados: {},
     }));
-    expect("aviso" in v6 && v6.aviso).toContain("desconhecida");
+    expect("aviso" in v7 && v7.aviso).toContain("desconhecida");
   });
 
   it("cotação e histórico inválidos bloqueiam tudo e a soma fecha", async () => {
