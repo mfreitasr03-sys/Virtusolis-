@@ -430,7 +430,7 @@ describe("feed offshore — API e papéis", () => {
     expect(total.total).toBeGreaterThan(0);
   });
 
-  it("backup v5 inclui feed e restaura itens e salvos; v4 continua legível", async () => {
+  it("backup v6 inclui feed e restaura itens e salvos; v4 continua legível", async () => {
     const lista = await pedir("/api/feed-offshore", { token: comercial() });
     const item = itensDe(lista.corpo)[0];
     await pedir("/api/feed-offshore/salvar", {
@@ -441,7 +441,7 @@ describe("feed offshore — API e papéis", () => {
       pedir(caminho, { metodo, token: token("admin@exemplo.test"), corpo });
     const exportado = await exportarBackupCompartilhado(pedirAdmin as never);
     if (!exportado.ok) throw new Error(exportado.aviso);
-    expect(exportado.arquivo.versao).toBe(5);
+    expect(exportado.arquivo.versao).toBe(6);
     expect(exportado.arquivo.dados.feedItens.length).toBeGreaterThan(0);
     expect(exportado.arquivo.dados.feedSalvos).toHaveLength(1);
     banco().exec("DELETE FROM feed_salvos; DELETE FROM feed_itens;");

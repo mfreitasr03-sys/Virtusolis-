@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
 import { cookieSessaoTeste, emailDoTokenTeste } from "./sessao-teste";
 import type { BaseOffshore } from "../src/domain/inteligenciaOffshore";
+import {
+  confirmarRestauracao, exportarBackupCompartilhado, lerArquivoBackup,
+  prepararRestauracao,
+} from "../src/components/backupCompartilhado";
 
 const EQUIPE = "equipe-exemplo.cloudflareaccess.com";
 const AUD = "0123456789abcdef".repeat(4);
@@ -351,5 +355,36 @@ describe("inteligência offshore — API, papéis e importação", () => {
     const total = banco().prepare(
       "SELECT COUNT(*) AS total FROM offshore_ativos").get() as { total: number };
     expect(total.total).toBe(2);
+  });
+
+  it("backup v6 inclui o módulo, restaura sem sobrescrever e lê v5", async () => {
+    await importar(baseSintetica());
+    const pedirAdmin = (caminho: string, metodo = "GET",
+      corpo?: Record<string, unknown>) =>
+      pedir(caminho, { metodo, token: admin(), corpo });
+    const exportado = await exportarBackupCompartilhado(pedirAdmin as never);
+    if (!exportado.ok) throw new Error(exportado.aviso);
+    expect(exportado.arquivo.versao).toBe(6);
+    expect(exportado.arquivo.dados.inteligenciaOffshore.length)
+      .toBeGreaterThan(0);
+    banco().exec(
+      "DELETE FROM offshore_historico; DELETE FROM offshore_campo_confianca;" +
+      "DELETE FROM offshore_duplicados; DELETE FROM offshore_fontes;" +
+      "DELETE FROM offshore_cobertura; DELETE FROM offshore_projetos;" +
+      "DELETE FROM offshore_ativos; DELETE FROM offshore_importacoes;");
+    expect(dados((await listar()).corpo).resumo.ativosIndividuais).toBe(0);
+    const preparada = await prepararRestauracao(
+      exportado.arquivo, () => {}, pedirAdmin as never);
+    if (!("restauracaoId" in preparada)) throw new Error(preparada.aviso);
+    expect(preparada.conferencia.totais.inteligenciaOffshore.novos)
+      .toBeGreaterThan(0);
+    const confirmada = await confirmarRestauracao(
+      preparada.restauracaoId, false, pedirAdmin as never);
+    expect(confirmada.ok).toBe(true);
+    expect(dados((await listar()).corpo).resumo.ativosIndividuais).toBe(1);
+    const antigo = lerArquivoBackup(JSON.stringify({
+      sistema: "virtusolis-ai-hub", versao: 5, exportadoEm: "", dados: {},
+    }));
+    expect("aviso" in antigo).toBe(false);
   });
 });

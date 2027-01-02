@@ -2960,7 +2960,7 @@ async function atenderWorkspace(
 // quando. O arquivo pode ter sido alterado à mão: a autoria dele é
 // exibida, mas não vale como prova.
 
-const BACKUP_VERSAO = 5;
+const BACKUP_VERSAO = 6;
 const LIMITE_CORPO_PARTE = 1_900_000;
 const LIMITE_BLOCO_BYTES = 2_000_000;
 const MAX_PARTES = 1_000;
@@ -2980,11 +2980,26 @@ const CANAL_DA_ORIGEM: Record<string, string> = {
 
 type TipoBackup =
   | "rfqs" | "oportunidades" | "workspace" | "autores" | "vinculos" | "gestao90"
-  | "cotacoes" | "cotacoesHistorico" | "feedItens" | "feedSalvos";
+  | "cotacoes" | "cotacoesHistorico" | "feedItens" | "feedSalvos"
+  | "inteligenciaOffshore";
 const TIPOS_BACKUP: TipoBackup[] = [
   "rfqs", "oportunidades", "workspace", "autores", "vinculos", "gestao90",
   "cotacoes", "cotacoesHistorico", "feedItens", "feedSalvos",
+  "inteligenciaOffshore",
 ];
+
+const TABELAS_OFFSHORE_BACKUP: Record<string, string[]> = {
+  offshore_importacoes: ["id", "arquivo_nome", "data_referencia", "estado", "iniciado_por", "iniciado_em", "concluido_em", "revertido_por", "revertido_em", "totais_json"],
+  offshore_ativos: ["id", "chave", "tipo_registro", "nome", "nome_norm", "pais", "campo", "operadora", "operadora_norm", "om", "proprietario", "tipo", "tipo_norm", "status", "status_grupo", "bacia", "ano_inicio", "anos_operacao", "sigla", "capacidade_nominal", "capacidade_petroleo", "capacidade_gas", "lamina_agua", "latitude", "longitude", "escoamento", "construtor_epc", "comprador_canal", "comprador_tecnico", "comprador_contratual", "responsavel_integridade", "frictape_instalada", "frictape_produto", "frictape_ano", "helideck", "helideck_rede", "vida_estimada_ate", "descomissionamento", "fonte_nome", "fonte_url", "confianca_registro", "ultima_validacao", "prioridade_sugerida", "justificativa_sugerida", "proxima_acao_sugerida", "prioridade_manual", "justificativa_manual", "proxima_acao", "observacoes", "campos_manuais_json", "dados_originais_json", "ativo", "mesclado_em_id", "ultima_importacao_id", "criado_em", "atualizado_em"],
+  offshore_projetos: ["id", "chave", "nome", "nome_norm", "pais", "tipo", "tipo_norm", "campo", "operadora", "operadora_norm", "epc", "status", "status_grupo", "primeiro_oleo", "acao_sugerida", "fonte_nome", "fonte_url", "prioridade_manual", "justificativa_manual", "proxima_acao", "observacoes", "campos_manuais_json", "dados_originais_json", "ativo", "mesclado_em_id", "ultima_importacao_id", "criado_em", "atualizado_em"],
+  offshore_cobertura: ["id", "pais", "situacao", "base_inicial", "lacuna", "prioridade_investigacao", "dados_originais_json", "ativo", "ultima_importacao_id", "criado_em", "atualizado_em"],
+  offshore_fontes: ["id", "nome", "url", "tipo", "ultima_validacao", "ativo", "criado_em", "atualizado_em"],
+  offshore_campo_confianca: ["id", "entidade_tipo", "entidade_id", "campo", "nivel", "fonte_id", "fonte_nome", "fonte_url", "data_validacao", "observacao", "criado_em", "atualizado_em"],
+  offshore_duplicados: ["id", "entidade_tipo", "principal_id", "secundario_id", "motivo", "estado", "decisao_json", "justificativa", "decidido_por", "decidido_em", "criado_em", "atualizado_em"],
+  offshore_historico: ["id", "entidade_tipo", "entidade_id", "acao", "campo", "antes", "depois", "autor_id", "autor_nome", "importacao_id", "criado_em"],
+};
+const ORDEM_OFFSHORE_BACKUP = Object.keys(TABELAS_OFFSHORE_BACKUP);
+
 
 interface MarcaBackup {
   rfqs: [number, number];
@@ -2997,6 +3012,7 @@ interface MarcaBackup {
   cotacoesHistorico: [number, number];
   feedItens: [number, number];
   feedSalvos: [number, number];
+  inteligenciaOffshore: [number, number];
 }
 
 async function marcaBackup(env: Env): Promise<MarcaBackup> {
@@ -3018,6 +3034,14 @@ async function marcaBackup(env: Env): Promise<MarcaBackup> {
        (SELECT COALESCE(SUM(relevancia), 0) FROM feed_itens) AS feed_itens_relevancia,
        (SELECT COUNT(*) FROM feed_salvos) AS feed_salvos_total,
        (SELECT COALESCE(SUM(salvo + sinal), 0) FROM feed_salvos) AS feed_salvos_marcas,
+       (SELECT COUNT(*) FROM offshore_ativos) +
+       (SELECT COUNT(*) FROM offshore_projetos) +
+       (SELECT COUNT(*) FROM offshore_cobertura) +
+       (SELECT COUNT(*) FROM offshore_fontes) +
+       (SELECT COUNT(*) FROM offshore_campo_confianca) +
+       (SELECT COUNT(*) FROM offshore_duplicados) +
+       (SELECT COUNT(*) FROM offshore_importacoes) AS offshore_total,
+       (SELECT COUNT(*) FROM offshore_historico) AS offshore_historico,
        (SELECT COALESCE(GROUP_CONCAT(autor_id || '>' || pessoa_id || '>' ||
           vinculado_por || '>' || vinculado_em, '|'), '')
         FROM (SELECT * FROM vinculos_autor_backup ORDER BY autor_id)) AS vinculos`,
@@ -3037,6 +3061,8 @@ async function marcaBackup(env: Env): Promise<MarcaBackup> {
     cotacoesHistorico: [Number(l.historico_total ?? 0), 0],
     feedItens: [Number(l.feed_itens_total ?? 0), Number(l.feed_itens_relevancia ?? 0)],
     feedSalvos: [Number(l.feed_salvos_total ?? 0), Number(l.feed_salvos_marcas ?? 0)],
+    inteligenciaOffshore: [Number(l.offshore_total ?? 0),
+      Number(l.offshore_historico ?? 0)],
   };
 }
 
@@ -3232,6 +3258,45 @@ async function exportarBackup(request: Request, env: Env): Promise<Response> {
       salvo: linha.salvo === 1, sinal: linha.sinal === 1,
       atualizadoEm: linha.atualizado_em,
     }));
+  } else if (tipo === "inteligenciaOffshore") {
+    // Cursor tabela|id atravessando as tabelas do módulo em ordem;
+    // snapshot de importação fica fora (duplicaria a base no arquivo).
+    const [tabelaCursor, idCursor] = depois.includes("|")
+      ? depois.split("|", 2) : [ORDEM_OFFSHORE_BACKUP[0], ""];
+    let indice = Math.max(0, ORDEM_OFFSHORE_BACKUP.indexOf(tabelaCursor));
+    let depoisId = idCursor ?? "";
+    itens = [];
+    while (itens.length < limite && indice < ORDEM_OFFSHORE_BACKUP.length) {
+      const tabela = ORDEM_OFFSHORE_BACKUP[indice];
+      const { results } = await env.DB.prepare(
+        `SELECT * FROM ${tabela} WHERE id > ? ORDER BY id LIMIT ?`,
+      ).bind(depoisId, limite - itens.length)
+        .all<Record<string, unknown>>();
+      for (const linha of results) {
+        const registro: Record<string, unknown> = {};
+        for (const coluna of TABELAS_OFFSHORE_BACKUP[tabela]) {
+          registro[coluna] = linha[coluna] ?? null;
+        }
+        itens.push({ id: `${tabela}:${linha.id}`, tabela, registro });
+      }
+      if (results.length < limite - (itens.length - results.length) &&
+          results.length === 0) {
+        indice += 1;
+        depoisId = "";
+      } else if (itens.length < limite) {
+        indice += 1;
+        depoisId = "";
+      }
+    }
+    const ultimo = itens[itens.length - 1];
+    return json({
+      itens,
+      proximoCursor: itens.length === limite && ultimo
+        ? String(ultimo.id).replace(":", "|")
+        : indice < ORDEM_OFFSHORE_BACKUP.length
+          ? `${ORDEM_OFFSHORE_BACKUP[indice]}|`
+          : null,
+    });
   } else {
     const { results } = await env.DB.prepare(
       "SELECT * FROM workspace_itens WHERE id > ? ORDER BY id LIMIT ?",
@@ -3284,6 +3349,7 @@ const CAMPOS_BACKUP: Record<TipoBackup, string[]> = {
     "contaCitada", "produto", "publicadoEm", "coletadoEm",
   ],
   feedSalvos: ["id", "pessoaId", "itemId", "salvo", "sinal", "atualizadoEm"],
+  inteligenciaOffshore: ["id", "tabela", "registro"],
 };
 
 function comprimento(texto: string): number {
@@ -3436,6 +3502,25 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
         dataValida(registro.atualizadoEm)
       ? { invalido: false, regraDiferente: false }
       : invalido;
+  }
+  if (tipo === "inteligenciaOffshore") {
+    const tabela = registro.tabela;
+    const dados = registro.registro;
+    if (typeof tabela !== "string" ||
+        !ORDEM_OFFSHORE_BACKUP.includes(tabela) ||
+        typeof dados !== "object" || dados === null || Array.isArray(dados)) {
+      return invalido;
+    }
+    const linha = dados as Record<string, unknown>;
+    const colunas = TABELAS_OFFSHORE_BACKUP[tabela];
+    if (!idValido(linha.id) || registro.id !== `${tabela}:${linha.id}` ||
+        Object.keys(linha).some((coluna) => !colunas.includes(coluna)) ||
+        Object.values(linha).some((valor) =>
+          valor !== null && typeof valor !== "string" &&
+          typeof valor !== "number")) {
+      return invalido;
+    }
+    return { invalido: false, regraDiferente: false };
   }
   if (!autoriaValida(registro)) return invalido;
 
@@ -3612,7 +3697,7 @@ async function iniciarRestauracao(
 ): Promise<Response> {
   const corpo = await lerCorpo(request);
   if (corpo instanceof Response) return corpo;
-  if (corpo.versao !== BACKUP_VERSAO && corpo.versao !== 2 && corpo.versao !== 3 && corpo.versao !== 4) {
+  if (corpo.versao !== BACKUP_VERSAO && corpo.versao !== 2 && corpo.versao !== 3 && corpo.versao !== 4 && corpo.versao !== 5) {
     return erro(
       corpo.versao === 1
         ? "Este é o arquivo antigo do navegador, que não entra na restauração compartilhada: ele não tem os ids, a autoria e as datas do banco. Exporte o backup compartilhado e restaure esse arquivo."
@@ -3688,6 +3773,15 @@ async function receberParte(request: Request, env: Env, ator: Pessoa): Promise<R
        (Array.isArray(bloco.feedSalvos) && bloco.feedSalvos.length > 0))) {
     return erro(
       `Arquivo versão ${atual.versao_arquivo ?? 2} não contém o Feed Offshore. Nada foi restaurado.`,
+      400,
+    );
+  }
+  if ((atual.versao_arquivo ?? 2) < 6 &&
+      Array.isArray(bloco.inteligenciaOffshore) &&
+      bloco.inteligenciaOffshore.length > 0) {
+    return erro(
+      `Arquivo versão ${atual.versao_arquivo ?? 2} não contém a ` +
+      "Inteligência Offshore. Nada foi restaurado.",
       400,
     );
   }
@@ -3887,6 +3981,19 @@ const ITENS_RANQUEADOS = (tipo: string, campoId = "id") =>
     ) AS ordem
     FROM (SELECT value AS item FROM backup_partes p, json_each(p.bloco, '$.${tipo}'))) f`;
 
+async function itensOffshoreArquivo(env: Env) {
+  const { results } = await env.DB.prepare("SELECT bloco FROM backup_partes")
+    .bind().all<{ bloco: string }>();
+  const itens: Record<string, unknown>[] = [];
+  for (const parte of results) {
+    const bloco = JSON.parse(parte.bloco) as Record<string, unknown>;
+    if (Array.isArray(bloco.inteligenciaOffshore)) {
+      itens.push(...(bloco.inteligenciaOffshore as Record<string, unknown>[]));
+    }
+  }
+  return itens;
+}
+
 async function conferirRestauracao(
   request: Request,
   env: Env,
@@ -4033,6 +4140,37 @@ async function conferirRestauracao(
     diferentes: feedSalvosTotal - feedSalvosNovos - feedSalvosIguais - feedSalvosInvalidos,
     invalidos: feedSalvosInvalidos, regraDiferente: 0,
   };
+  {
+    const itens = await itensOffshoreArquivo(env);
+    const existentesPorTabela = new Map<string, Set<string>>();
+    for (const tabela of ORDEM_OFFSHORE_BACKUP) {
+      const { results } = await env.DB.prepare(
+        `SELECT id FROM ${tabela}`,
+      ).bind().all<{ id: string }>();
+      existentesPorTabela.set(tabela, new Set(results.map((r) => r.id)));
+    }
+    let novos = 0; let iguais = 0; let invalidosOffshore = 0;
+    const vistos = new Set<string>();
+    for (const item of itens) {
+      const id = String(item.id ?? "");
+      if (item._invalido === 1 || vistos.has(id)) {
+        invalidosOffshore += 1;
+        continue;
+      }
+      vistos.add(id);
+      const tabela = String(item.tabela ?? "");
+      const registro = (item.registro ?? {}) as Record<string, unknown>;
+      if (existentesPorTabela.get(tabela)?.has(String(registro.id ?? ""))) {
+        iguais += 1;
+      } else {
+        novos += 1;
+      }
+    }
+    totais.inteligenciaOffshore = {
+      total: itens.length, novos, iguais, diferentes: 0,
+      invalidos: invalidosOffshore, regraDiferente: 0,
+    };
+  }
   const autoresLinha = await env.DB.prepare(
     `SELECT COUNT(*) AS total,
        COALESCE(SUM(CASE WHEN ${ITEM_VALIDO} AND p.id IS NULL AND a.id IS NULL THEN 1 ELSE 0 END), 0) AS novos,
@@ -4162,6 +4300,7 @@ async function conferirRestauracao(
     totais.vinculos.novos * 2 + totais.gestao90.novos * 2 +
     totais.cotacoes.novos * 5 + totais.cotacoesHistorico.novos * 3 +
     totais.feedItens.novos * 3 + totais.feedSalvos.novos * 2 +
+    totais.inteligenciaOffshore.novos * 3 +
     atual.total_partes + 1;
   const conferencia = {
     totais,
@@ -4285,6 +4424,29 @@ async function confirmarRestauracao(
     ${JEI("versao")}, ${JEI("criadoPor")}, ${JEI("criadoEm")},
     ${JEI("atualizadoPor")}, ${JEI("atualizadoEm")},
     ${JEI("apagadoPor")}, ${JEI("apagadoEm")}, ?, ?`;
+  const comandosOffshore: D1Statement[] = [];
+  {
+    const itens = await itensOffshoreArquivo(env);
+    const porTabela = new Map<string, Record<string, unknown>[]>();
+    for (const item of itens) {
+      if (item._invalido === 1) continue;
+      const tabela = String(item.tabela ?? "");
+      if (!ORDEM_OFFSHORE_BACKUP.includes(tabela)) continue;
+      const lista = porTabela.get(tabela) ?? [];
+      lista.push((item.registro ?? {}) as Record<string, unknown>);
+      porTabela.set(tabela, lista);
+    }
+    for (const tabela of ORDEM_OFFSHORE_BACKUP) {
+      for (const linha of porTabela.get(tabela) ?? []) {
+        const colunas = TABELAS_OFFSHORE_BACKUP[tabela]
+          .filter((coluna) => coluna in linha);
+        comandosOffshore.push(env.DB.prepare(
+          `INSERT OR IGNORE INTO ${tabela} (${colunas.join(", ")})
+           VALUES (${colunas.map(() => "?").join(", ")})`,
+        ).bind(...colunas.map((coluna) => linha[coluna] ?? null)));
+      }
+    }
+  }
   let resultados: D1Result[];
   try {
     // Um único batch: tudo ou nada, mesmo se falhar no meio.
@@ -4430,6 +4592,7 @@ async function confirmarRestauracao(
              SELECT 1 FROM feed_salvos e
              WHERE e.pessoa_id = ${JE("pessoaId")} AND e.item_id = ${JE("itemId")})`,
       ).bind(),
+      ...comandosOffshore,
       env.DB.prepare("DELETE FROM backup_partes").bind(),
       env.DB.prepare(
         `UPDATE backup_restauracao
