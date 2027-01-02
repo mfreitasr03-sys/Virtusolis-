@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { FeaturedRfqCard } from "../src/components/FeaturedRfqCard";
 import { pedirApi } from "../src/components/apiItens";
 
 interface Barra { rotulo: string; valor: number; detalhe: string }
@@ -204,9 +203,6 @@ export default function DashboardPage() {
           </>
         )}
       </section>
-
-      <h2>RFQ real em destaque</h2>
-      <FeaturedRfqCard />
 
       {dados?.kpis && (
         <footer>
