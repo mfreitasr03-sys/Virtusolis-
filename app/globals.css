@@ -575,7 +575,6 @@ body {
     radial-gradient(38rem 26rem at -10% 18%, rgba(34, 211, 238, 0.2), transparent 60%),
     radial-gradient(30rem 22rem at 55% 110%, rgba(251, 191, 36, 0.14), transparent 62%),
     var(--bg);
-  background-attachment: fixed;
 }
 .app-shell { grid-template-columns: 276px minmax(0, 1fr); gap: 8px; padding: 16px 16px 16px 0; }
 .app-content { padding: 8px 24px 56px; }
@@ -592,7 +591,7 @@ body {
 }
 .marca strong { font-size: 1.32rem; letter-spacing: -0.03em; }
 .nav-link { border-radius: 999px; transition: background-color 160ms ease, color 160ms ease, transform 160ms ease; }
-.nav-link:hover { background: rgba(148, 163, 255, 0.14); transform: translateX(2px); }
+.nav-link:hover { background: rgba(148, 163, 255, 0.14); }
 .nav-link.active {
   background: var(--aurora); border-color: transparent; color: #10131f;
   box-shadow: 0 12px 30px rgba(34, 211, 238, 0.24);
@@ -616,11 +615,9 @@ header.top { border-bottom-color: rgba(148, 163, 255, 0.16); }
 header.top h1 { letter-spacing: -0.045em; }
 .card {
   border-radius: 26px; background: var(--glass);
-  backdrop-filter: blur(14px) saturate(1.25);
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
-.btn { border-radius: 999px; transition: filter 160ms ease, transform 160ms ease; }
-.btn:hover { transform: translateY(-1px); }
+.btn { border-radius: 999px; transition: filter 160ms ease; }
 .btn.primary { background: var(--aurora); border-color: transparent; color: #10131f; }
 .badge { border-color: rgba(34, 211, 238, 0.65); color: var(--cyan); }
 input, select, textarea { border-radius: 16px; background: rgba(7, 9, 19, 0.62); }
@@ -628,7 +625,6 @@ fieldset { border-radius: 22px; }
 :focus-visible { outline-color: var(--cyan); }
 @media (prefers-reduced-motion: reduce) {
   .nav-link, .btn { transition: none; }
-  .nav-link:hover, .btn:hover { transform: none; }
 }
 @media (max-width: 760px) {
   .app-shell { padding: 0; }
