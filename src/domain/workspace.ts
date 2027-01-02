@@ -1,4 +1,3 @@
-import { featuredRfqSuggestion } from "./featuredRfq";
 import { evaluateRfqExclusivity, modalityForAccount } from "./rules";
 import { hasMarginLeak } from "./translator";
 import type { Product } from "./types";
@@ -101,13 +100,8 @@ export function telaDasDicas(pathname: string): string {
   return Object.hasOwn(DICAS, pathname) ? pathname : "/";
 }
 
-export function dicasDaTela(tela: string, agora = new Date()): DicaTela[] {
-  const dicas = [...(DICAS[tela] ?? DICAS["/"])];
-  if (tela === "/") {
-    const destaque = featuredRfqSuggestion(agora);
-    if (destaque) dicas.push({ id: "dashboard-rfq-destaque", texto: destaque });
-  }
-  return dicas;
+export function dicasDaTela(tela: string): DicaTela[] {
+  return [...(DICAS[tela] ?? DICAS["/"])];
 }
 
 
@@ -157,7 +151,6 @@ export function montarCardWorkspace(
   origem: unknown,
   canalPedido: unknown,
   camposBrutos: unknown,
-  agora = new Date(),
 ): CardMontado | { erro: string; status: number } {
   const campos = registro(camposBrutos);
   if (!campos) return { erro: "Dados do card inválidos. Nada foi compartilhado.", status: 400 };
@@ -270,7 +263,7 @@ export function montarCardWorkspace(
         new Set(campos.dicas).size !== campos.dicas.length) {
       return { erro: "Dicas inválidas. Nada foi compartilhado.", status: 400 };
     }
-    const conhecidas = new Map(dicasDaTela(campos.tela, agora).map((dica) => [dica.id, dica.texto]));
+    const conhecidas = new Map(dicasDaTela(campos.tela).map((dica) => [dica.id, dica.texto]));
     const textos: string[] = [];
     for (const id of campos.dicas as string[]) {
       const texto = conhecidas.get(id);
