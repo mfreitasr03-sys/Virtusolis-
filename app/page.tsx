@@ -36,19 +36,55 @@ interface RegistroOffshore {
   prioridade: string;
 }
 
-// Posição ilustrativa do ponto de cada país no mapa; a contagem ao lado
-// é a dos registros importados na Inteligência Offshore, sem estimativa.
-const PONTO_PAIS: Record<string, [number, number]> = {
-  "Brasil": [168, 158],
-  "Argentina": [138, 238],
-  "Guiana": [158, 82],
-  "Colômbia": [118, 74],
-  "Equador": [98, 112],
-  "Peru": [104, 142],
-  "Venezuela": [140, 66],
-  "Uruguai": [152, 218],
-  "Suriname": [172, 84],
-  "Trinidad e Tobago": [152, 58],
+// Contornos simplificados a partir de coordenadas geográficas reais,
+// projetados em longitude/latitude para o Atlântico Sul ser reconhecível.
+const AMERICA_DO_SUL: [number, number][] = [
+  [-77, 7], [-75, 10], [-72, 12], [-68, 11], [-64, 10], [-60, 8],
+  [-55, 6], [-52, 5], [-50, 0], [-44, -3], [-35, -8], [-39, -13],
+  [-39, -18], [-40, -22], [-48, -26], [-52, -33], [-57, -38],
+  [-62, -39], [-65, -41], [-65, -45], [-67, -50], [-68, -52],
+  [-68, -55], [-71, -54], [-73, -50], [-73, -44], [-73, -37],
+  [-71, -30], [-70, -23], [-70, -18], [-75, -15], [-77, -12],
+  [-80, -5], [-80, 1], [-77, 4],
+];
+const AFRICA: [number, number][] = [
+  [-6, 35], [0, 36], [10, 37], [11, 34], [20, 32], [30, 31],
+  [32, 31], [34, 28], [35, 24], [38, 22], [40, 15], [43, 12],
+  [48, 11], [51, 12], [48, 5], [42, -2], [40, -10], [40, -18],
+  [36, -22], [33, -26], [28, -33], [20, -35], [18, -33],
+  [16, -28], [14, -22], [13, -18], [12, -15], [13, -10], [9, -1],
+  [9, 4], [6, 4], [3, 6], [-3, 5], [-8, 5], [-13, 8], [-17, 15],
+  [-17, 21], [-16, 24], [-13, 28], [-9, 31],
+];
+
+function projetar([longitude, latitude]: [number, number]): [number, number] {
+  return [55 + (longitude + 88) * 3.55, (38 - latitude) * 3.55];
+}
+
+function caminhoContinente(coordenadas: [number, number][]): string {
+  return coordenadas.map((coordenada, indice) => {
+    const [x, y] = projetar(coordenada);
+    return `${indice === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
+  }).join(" ") + " Z";
+}
+
+// Longitude/latitude aproximadas do país e deslocamento próprio do
+// rótulo, para países vizinhos não escreverem um sobre o outro.
+const PONTO_PAIS: Record<string, {
+  coordenada: [number, number];
+  rotulo: [number, number];
+  ancora: "start" | "middle" | "end";
+}> = {
+  "Brasil": { coordenada: [-52, -10], rotulo: [20, 4], ancora: "start" },
+  "Argentina": { coordenada: [-64, -35], rotulo: [18, 12], ancora: "start" },
+  "Guiana": { coordenada: [-59, 5], rotulo: [18, -14], ancora: "start" },
+  "Colômbia": { coordenada: [-74, 4], rotulo: [-12, -16], ancora: "end" },
+  "Equador": { coordenada: [-78, -1], rotulo: [-12, 4], ancora: "end" },
+  "Peru": { coordenada: [-75, -9], rotulo: [-12, 12], ancora: "end" },
+  "Venezuela": { coordenada: [-66, 8], rotulo: [0, -20], ancora: "middle" },
+  "Uruguai": { coordenada: [-56, -33], rotulo: [18, -8], ancora: "start" },
+  "Suriname": { coordenada: [-56, 4], rotulo: [20, 12], ancora: "start" },
+  "Trinidad e Tobago": { coordenada: [-61, 10.5], rotulo: [18, -12], ancora: "start" },
 };
 
 function MapaAtlanticoSul({ registros }: { registros: RegistroOffshore[] }) {
@@ -80,10 +116,10 @@ function MapaAtlanticoSul({ registros }: { registros: RegistroOffshore[] }) {
           ))}
         </ul>
         <p className="dashboard-mapa-nota">
-          Pontos por país, posição ilustrativa. Contagem dos registros da planilha importada.
+          Pontos por país sobre contornos simplificados. Contagem dos registros da planilha importada.
         </p>
       </div>
-      <svg className="dashboard-mapa-svg" viewBox="0 0 400 300" role="img"
+      <svg className="dashboard-mapa-svg" viewBox="0 0 560 360" role="img"
         aria-label={`Mapa do Atlântico Sul com ${registros.length} registros por país`}>
         <defs>
           <linearGradient id="mapa-aurora" x1="0" y1="0" x2="1" y2="1">
@@ -92,18 +128,23 @@ function MapaAtlanticoSul({ registros }: { registros: RegistroOffshore[] }) {
             <stop offset="1" stopColor="#a78bfa" />
           </linearGradient>
         </defs>
-        <path className="mapa-continente" d="M96 58 L150 48 L196 78 L210 118 L188 168 L160 226 L138 282 L124 238 L104 188 L84 140 L78 96 Z" />
-        <path className="mapa-continente" d="M318 40 L384 30 L400 84 L386 150 L356 214 L330 262 L322 196 L306 128 L300 76 Z" />
+        <path className="mapa-continente" data-continente="america-do-sul" d={caminhoContinente(AMERICA_DO_SUL)} />
+        <path className="mapa-continente" data-continente="africa" d={caminhoContinente(AFRICA)} />
+        <text x="150" y="352" textAnchor="middle" className="mapa-nome-continente">América do Sul</text>
+        <text x="410" y="352" textAnchor="middle" className="mapa-nome-continente">África</text>
         {paises.map(([pais, total]) => {
-          const ponto = PONTO_PAIS[pais];
-          if (!ponto) return null;
+          const dadosPonto = PONTO_PAIS[pais];
+          if (!dadosPonto) return null;
+          const [x, y] = projetar(dadosPonto.coordenada);
+          const [dx, dy] = dadosPonto.rotulo;
           const raio = 5 + Math.round((total / maior) * 9);
           return (
             <g key={pais} className="mapa-ponto">
-              <circle cx={ponto[0]} cy={ponto[1]} r={raio + 7} className="mapa-halo" />
-              <circle cx={ponto[0]} cy={ponto[1]} r={raio} fill="url(#mapa-aurora)" />
-              <text x={ponto[0]} y={ponto[1] + 4} textAnchor="middle">{total}</text>
-              <text x={ponto[0]} y={ponto[1] - raio - 10} textAnchor="middle" className="mapa-rotulo">{pais}</text>
+              <line x1={x} y1={y} x2={x + dx} y2={y + dy - 4} className="mapa-linha-rotulo" />
+              <circle cx={x} cy={y} r={raio + 7} className="mapa-halo" />
+              <circle cx={x} cy={y} r={raio} fill="url(#mapa-aurora)" />
+              <text x={x} y={y + 4} textAnchor="middle">{total}</text>
+              <text x={x + dx} y={y + dy} textAnchor={dadosPonto.ancora} className="mapa-rotulo">{pais}</text>
             </g>
           );
         })}

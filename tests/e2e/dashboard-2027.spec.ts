@@ -22,6 +22,10 @@ test.beforeEach(async ({ request }) => {
         ativo("zz-dash2027-a1", "Brasil", "Alta"),
         ativo("zz-dash2027-a2", "Brasil"),
         ativo("zz-dash2027-a3", "Argentina"),
+        ativo("zz-dash2027-a4", "Colômbia"),
+        ativo("zz-dash2027-a5", "Equador"),
+        ativo("zz-dash2027-a6", "Peru"),
+        ativo("zz-dash2027-a7", "Suriname"),
       ],
       projetos: [{
         linha: 2,
@@ -50,7 +54,18 @@ test("Dashboard 2027 mostra mapa do Atlântico Sul com contagem real por país",
   await expect(mapa.getByText(/registros importados/)).toBeVisible();
   await expect(mapa.locator(".dashboard-mapa-paises li", { hasText: "Brasil" })).toBeVisible();
   await expect(mapa.locator(".dashboard-mapa-paises li", { hasText: "Argentina" })).toBeVisible();
-  await expect(mapa.getByText(/posição ilustrativa/)).toBeVisible();
+  await expect(mapa.getByText(/contornos simplificados/)).toBeVisible();
+  await expect(mapa.locator("[data-continente]")).toHaveCount(2);
+  const sobreposicoes = await mapa.locator(".mapa-rotulo").evaluateAll((rotulos) => {
+    const caixas = rotulos.map((rotulo) => {
+      const caixa = rotulo.getBoundingClientRect();
+      return { texto: rotulo.textContent, esquerda: caixa.left, direita: caixa.right, topo: caixa.top, base: caixa.bottom };
+    });
+    return caixas.flatMap((a, i) => caixas.slice(i + 1)
+      .filter((b) => a.esquerda < b.direita && b.esquerda < a.direita && a.topo < b.base && b.topo < a.base)
+      .map((b) => `${a.texto} x ${b.texto}`));
+  });
+  expect(sobreposicoes).toEqual([]);
 
   await mapa.click();
   await expect(page).toHaveURL(/\/inteligencia-offshore$/);
