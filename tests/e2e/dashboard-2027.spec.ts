@@ -47,9 +47,8 @@ test("Dashboard 2027 mostra mapa da América do Sul com contagem real por país"
   await entrarComo(page, tokens().admin);
   await page.goto("/", { waitUntil: "networkidle" });
 
-  const mapa = page.getByRole("link", { name: /Inteligência Offshore: mapa da América do Sul/ });
+  const mapa = page.getByRole("region", { name: /Inteligência Offshore: mapa da América do Sul/ });
   await expect(mapa).toBeVisible();
-  await expect(mapa).toHaveAttribute("href", "/inteligencia-offshore");
   await expect(mapa.getByRole("heading", { name: "América do Sul" })).toBeVisible();
   await expect(mapa.getByText(/registros importados/)).toBeVisible();
   await expect(mapa.locator(".dashboard-mapa-paises li", { hasText: "Brasil" })).toBeVisible();
@@ -71,7 +70,7 @@ test("Dashboard 2027 mostra mapa da América do Sul com contagem real por país"
   });
   expect(sobreposicoes).toEqual([]);
 
-  await mapa.click();
+  await mapa.getByRole("link", { name: "América do Sul" }).click();
   await expect(page).toHaveURL(/\/inteligencia-offshore$/);
 });
 
@@ -89,4 +88,36 @@ test("Dashboard 2027 celular não transborda e papel sem Inteligência não vê 
   await page.goto("/", { waitUntil: "networkidle" });
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "América do Sul" })).toHaveCount(0);
+});
+
+test("marcador do mapa abre Inteligência Offshore com filtro de país da URL", async ({ page }) => {
+  await entrarComo(page, tokens().admin);
+  await page.goto("/", { waitUntil: "networkidle" });
+
+  // Marcador (número/nome) do Brasil: 2 ativos importados neste teste.
+  await page.getByRole("link", { name: /Brasil: 2 registro/ }).first().click();
+  await expect(page).toHaveURL(/\/inteligencia-offshore\?pais=Brasil$/);
+  await expect(page.getByLabel("País", { exact: true })).toHaveValue("Brasil");
+  await expect(page.getByText(/2 de \d+ registro/)).toBeVisible();
+
+  // Atualizar a página mantém o filtro; limpar mostra a lista completa.
+  await page.reload({ waitUntil: "networkidle" });
+  await expect(page.getByLabel("País", { exact: true })).toHaveValue("Brasil");
+  await page.getByLabel("País", { exact: true }).selectOption("");
+  await expect(page).toHaveURL(/\/inteligencia-offshore$/);
+  await expect(page.getByText(/^(\d+) de \1 registro/)).toBeVisible();
+
+  // Lista de países ao lado também filtra; Voltar retorna ao Dashboard.
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.locator(".dashboard-mapa-pais-link", { hasText: "Argentina" }).click();
+  await expect(page).toHaveURL(/pais=Argentina/);
+  await expect(page.getByLabel("País", { exact: true })).toHaveValue("Argentina");
+  await expect(page.getByText(/1 de \d+ registro/)).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+
+  // País inexistente na URL mostra a lista completa.
+  await page.goto("/inteligencia-offshore?pais=Narnia", { waitUntil: "networkidle" });
+  await expect(page.getByLabel("País", { exact: true })).toHaveValue("");
+  await expect(page.getByText(/^(\d+) de \1 registro/)).toBeVisible();
 });

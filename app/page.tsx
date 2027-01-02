@@ -72,11 +72,10 @@ function MapaAmericaDoSul({ registros }: { registros: RegistroOffshore[] }) {
     return dadosPonto ? [{ pais, total, ...dadosPonto }] : [];
   });
   return (
-    <Link className="card dashboard-mapa dashboard-card-link" href="/inteligencia-offshore"
-      aria-label="Inteligência Offshore: mapa da América do Sul">
+    <section className="card dashboard-mapa" aria-label="Inteligência Offshore: mapa da América do Sul">
       <div className="dashboard-mapa-texto">
         <div className="dashboard-card-label">Inteligência Offshore</div>
-        <h2>América do Sul</h2>
+        <h2><Link href="/inteligencia-offshore">América do Sul</Link></h2>
         <p className="muted">
           {registros.length === 0
             ? "Nenhum registro importado ainda."
@@ -85,7 +84,13 @@ function MapaAmericaDoSul({ registros }: { registros: RegistroOffshore[] }) {
         {alta > 0 && <p className="dashboard-mapa-alta">{alta} com prioridade Alta</p>}
         <ul className="dashboard-mapa-paises">
           {paises.map(([pais, total]) => (
-            <li key={pais}><span>{pais}</span><strong>{total}</strong></li>
+            <li key={pais}>
+              <Link className="dashboard-mapa-pais-link"
+                href={`/inteligencia-offshore?pais=${encodeURIComponent(pais)}`}
+                aria-label={`${pais}: ${total} registro(s) na Inteligência Offshore`}>
+                <span>{pais}</span><strong>{total}</strong>
+              </Link>
+            </li>
           ))}
         </ul>
         <p className="dashboard-mapa-nota">
@@ -95,7 +100,7 @@ function MapaAmericaDoSul({ registros }: { registros: RegistroOffshore[] }) {
       <div className="dashboard-mapa-quadro">
         {/* eslint-disable-next-line @next/next/no-img-element -- arquivo estático do mapa, sem otimização */}
         <img className="dashboard-mapa-base" src="/mapa-america-do-sul.svg" alt="" aria-hidden="true" />
-        <svg className="dashboard-mapa-svg" viewBox="0 0 800 1000" role="img"
+        <svg className="dashboard-mapa-svg" viewBox="0 0 800 1000"
           aria-label={`Mapa da América do Sul com ${registros.length} registros por país`}>
           {marcadores.map(({ pais, ponto: [x, y] }) => (
             <path key={`linha-${pais}`} className="mapa-linha-curva"
@@ -104,17 +109,20 @@ function MapaAmericaDoSul({ registros }: { registros: RegistroOffshore[] }) {
           {marcadores.map(({ pais, total, ponto: [x, y], rotulo: [dx, dy], ancora }) => {
             const raio = 17 + Math.round((total / maior) * 17);
             return (
-              <g key={pais} className="mapa-ponto">
+              <a key={pais} className="mapa-ponto mapa-link"
+                href={`/inteligencia-offshore?pais=${encodeURIComponent(pais)}`}
+                aria-label={`${pais}: ${total} registro(s) na Inteligência Offshore`}>
+                <circle cx={x} cy={y} r={48} className="mapa-area-clique" />
                 <circle cx={x} cy={y} r={raio + 16} className="mapa-halo" />
                 <circle cx={x} cy={y} r={raio} className="mapa-marcador" />
                 <text x={x} y={y + 8} textAnchor="middle" className="mapa-numero">{total}</text>
                 <text x={x + dx} y={y + dy} textAnchor={ancora} className="mapa-rotulo">{pais}</text>
-              </g>
+              </a>
             );
           })}
         </svg>
       </div>
-    </Link>
+    </section>
   );
 }
 

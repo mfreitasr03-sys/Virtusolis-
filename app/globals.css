@@ -686,11 +686,19 @@ fieldset { border-radius: 22px; }
   list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px 16px; margin: 16px 0 0; padding: 0;
 }
-.dashboard-mapa-paises li {
-  display: flex; justify-content: space-between; gap: 10px;
+.dashboard-mapa-paises li { min-width: 0; }
+.dashboard-mapa-pais-link {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
   border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px;
-  background: rgba(7, 9, 19, 0.45); font-size: 0.88rem; min-width: 0;
+  background: rgba(7, 9, 19, 0.45); font-size: 0.88rem; min-height: 44px;
+  color: inherit; text-decoration: none; cursor: pointer;
 }
+.dashboard-mapa h2 a { color: inherit; text-decoration: none; cursor: pointer; }
+.mapa-link { cursor: pointer; }
+.mapa-area-clique { fill: transparent; }
+.mapa-link:focus-visible { outline: none; }
+.mapa-link:focus-visible .mapa-marcador { stroke: var(--gold); stroke-width: 5; }
+.mapa-link:focus-visible .mapa-rotulo { fill: var(--gold); }
 .dashboard-mapa-paises span { overflow-wrap: anywhere; }
 .dashboard-mapa-paises strong { color: var(--cyan); }
 .dashboard-mapa-nota { color: var(--muted); font-size: 0.8rem; margin: 14px 0 0; }
