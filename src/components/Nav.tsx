@@ -13,6 +13,7 @@ export interface PermissoesCasca {
   cacador?: "comandar" | "ver" | "nenhum";
   cotacoes?: "comercial" | "compras" | "ambos" | "nenhum";
   feed?: boolean;
+  inteligencia?: string;
 }
 
 interface ItemMenu {
@@ -35,6 +36,7 @@ const ITENS: ItemMenu[] = [
   { href: "/conhecimento", rotulo: "Technical Knowledge", icone: "▧" },
   { href: "/cotacoes", rotulo: "Cotações", icone: "⇄" },
   { href: "/feed-offshore", rotulo: "Feed Offshore", rotuloCurto: "Feed", icone: "◉" },
+  { href: "/inteligencia-offshore", rotulo: "Inteligência Offshore", rotuloCurto: "Offshore", icone: "⬡" },
   { href: "/workspace", rotulo: "Workspace", icone: "◩" },
 ];
 
@@ -95,7 +97,9 @@ function NavConteudo({
       )
     : ITENS
   ).filter((item) => item.href !== "/cotacoes" || (permissoes?.cotacoes && permissoes.cotacoes !== "nenhum"))
-    .filter((item) => item.href !== "/feed-offshore" || permissoes?.feed);
+    .filter((item) => item.href !== "/feed-offshore" || permissoes?.feed)
+    .filter((item) => item.href !== "/inteligencia-offshore" ||
+      (permissoes?.inteligencia && permissoes.inteligencia !== "nenhum"));
   const [maisAberto, setMaisAberto] = useState(false);
   const [ultimoPathname, setUltimoPathname] = useState(pathname);
   if (pathname !== ultimoPathname) {
