@@ -32,8 +32,6 @@ export interface ConferenciaCliente {
     ativos: { removidos: number; antes: number };
     individuais: { removidos: number; antes: number };
     agregados: { removidos: number; antes: number };
-    individuais: { removidos: number; antes: number };
-    agregados: { removidos: number; antes: number };
     projetos: { removidos: number; antes: number };
     cobertura: { removidos: number; antes: number };
   };

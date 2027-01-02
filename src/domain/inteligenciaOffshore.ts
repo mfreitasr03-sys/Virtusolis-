@@ -486,7 +486,7 @@ export function chavesEsperadasAtivos(
   });
 }
 
-export function chavesEsperadasProjetos(
+function chavesEsperadasProjetos(
   itens: { pais: string; nome: string; operadora: string; campo: string;
     tipo: string; status: string }[],
 ): string[] {
