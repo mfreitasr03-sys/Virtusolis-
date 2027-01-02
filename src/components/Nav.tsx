@@ -14,6 +14,7 @@ export interface PermissoesCasca {
   cotacoes?: "comercial" | "compras" | "ambos" | "nenhum";
   feed?: boolean;
   inteligencia?: "admin" | "consulta" | "comercial" | "nenhum";
+  frictape?: boolean;
 }
 
 interface ItemMenu {
@@ -37,6 +38,7 @@ const ITENS: ItemMenu[] = [
   { href: "/cotacoes", rotulo: "Cotações", icone: "⇄" },
   { href: "/feed-offshore", rotulo: "Feed Offshore", rotuloCurto: "Feed", icone: "◉" },
   { href: "/inteligencia-offshore", rotulo: "Inteligência Offshore", rotuloCurto: "Offshore", icone: "◈" },
+  { href: "/especialista-frictape", rotulo: "Especialista Frictape", rotuloCurto: "Frictape", icone: "⬡" },
   { href: "/workspace", rotulo: "Workspace", icone: "◩" },
 ];
 
@@ -93,12 +95,14 @@ function NavConteudo({
         (item) =>
           item.href === "/cotacoes" ||
           item.href === "/workspace" ||
-          item.href === "/conhecimento",
+          item.href === "/conhecimento" ||
+          item.href === "/especialista-frictape",
       )
     : ITENS
   ).filter((item) => item.href !== "/cotacoes" || (permissoes?.cotacoes && permissoes.cotacoes !== "nenhum"))
     .filter((item) => item.href !== "/feed-offshore" || permissoes?.feed)
-    .filter((item) => item.href !== "/inteligencia-offshore" || (permissoes?.inteligencia && permissoes.inteligencia !== "nenhum"));
+    .filter((item) => item.href !== "/inteligencia-offshore" || (permissoes?.inteligencia && permissoes.inteligencia !== "nenhum"))
+    .filter((item) => item.href !== "/especialista-frictape" || permissoes?.frictape);
   const [maisAberto, setMaisAberto] = useState(false);
   const [ultimoPathname, setUltimoPathname] = useState(pathname);
   if (pathname !== ultimoPathname) {
