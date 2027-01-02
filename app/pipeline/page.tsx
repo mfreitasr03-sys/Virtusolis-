@@ -83,7 +83,6 @@ function corpoDe(campos: CamposOportunidade) {
 
 export default function PipelinePage() {
   const [opportunities, setOpportunities] = useState<OportunidadeBanco[]>([]);
-  const [apagadas, setApagadas] = useState<OportunidadeBanco[]>([]);
   const [permissoes, setPermissoes] = useState<PermissoesItens | null>(null);
   const [euId, setEuId] = useState("");
   const [papel, setPapel] = useState("");
@@ -139,7 +138,6 @@ export default function PipelinePage() {
       carregouRef.current = true;
       setEstadoLista("ok");
       setOpportunities(corpo.itens);
-      setApagadas(corpo.apagados ?? []);
       setPermissoes(corpo.permissoes);
       setEuId(corpo.euId);
       setPapel(corpo.papel ?? "");
@@ -389,7 +387,7 @@ export default function PipelinePage() {
       });
       setAvisoLista(
         status === 200
-          ? "Oportunidade apagada. Administrador ou diretora pode recuperar na área de apagadas."
+          ? "Oportunidade apagada."
           : (corpo.erro ?? AVISO_API_FORA),
       );
     } catch {
@@ -398,15 +396,6 @@ export default function PipelinePage() {
     void carregar();
   }
 
-  async function recuperar(opp: OportunidadeBanco) {
-    try {
-      const { status, corpo } = await pedirApi(`/api/oportunidades/${opp.id}/restaurar`, "POST", {});
-      setAvisoLista(status === 200 ? "Oportunidade recuperada." : (corpo.erro ?? AVISO_API_FORA));
-    } catch {
-      setAvisoLista(AVISO_API_FORA);
-    }
-    void carregar();
-  }
 
   const podeApagar = (opp: OportunidadeBanco) =>
     permissoes?.apagar === "tudo" ||
@@ -560,27 +549,6 @@ export default function PipelinePage() {
         )}
 
       <AvisoLista texto={avisoLista} onFechar={() => setAvisoLista("")} />
-      {permissoes?.restaurar && apagadas.length > 0 && (
-        <>
-          <h2>Oportunidades apagadas</h2>
-          <section className="account-list">
-            {apagadas.map((opp) => (
-              <article className="card" key={opp.id}>
-                <strong className="pipeline-card-title">{opp.title}</strong>
-                <span className="muted">
-                  {opp.accountName} · apagada por {opp.apagadoPorNome ?? "equipe"}
-                  {opp.apagadoEm ? ` em ${quando(opp.apagadoEm)}` : ""}
-                </span>
-                <div className="row-actions">
-                  <button type="button" className="btn" onClick={() => void recuperar(opp)}>
-                    Recuperar
-                  </button>
-                </div>
-              </article>
-            ))}
-          </section>
-        </>
-      )}
     </main>
   );
 }
