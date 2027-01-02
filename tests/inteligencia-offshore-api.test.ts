@@ -810,8 +810,8 @@ describe("inteligência offshore — API, papéis e importação", () => {
           principalId: principal.id,
           campos: { operadora: "secundario" } } });
     // Planilha nova só com a linha do secundário, operadora mudada:
-    // casa com o principal (identidade reconciliada) e o campo
-    // manual da mesclagem exige decisão.
+    // casa com o secundário mesclado, o diff vai contra o principal
+    // e o campo manual da mesclagem exige decisão pela chave do alias.
     const novaBase = baseSintetica([
       { ...gemeos[1], chave: gemeos[0].chave.split("#")[0],
         operadora: "Operadora Nova" },
@@ -819,7 +819,7 @@ describe("inteligência offshore — API, papéis e importação", () => {
     const semDecisao = await importar(novaBase);
     expect(semDecisao.confirmacao.status).toBe(409);
     const decidida = await importar(novaBase, {
-      decisoesConflito: { [gemeos[0].chave]: "usar-planilha" },
+      decisoesConflito: { [gemeos[1].chave]: "usar-planilha" },
     });
     expect(decidida.confirmacao.status).toBe(200);
     const linhaPrincipal = banco().prepare(
@@ -1443,19 +1443,23 @@ describe("inteligência offshore — API, papéis e importação", () => {
     const cicloB = clonarComId(ativoItem as never);
     cicloA.chave = "nome:brasil|ciclo a";
     cicloA.nome = "Ciclo A";
+    cicloA.nome_norm = "ciclo a";
     cicloA.ativo = 0;
     cicloA.mesclado_em_id = cicloB.id;
     cicloB.chave = "nome:brasil|ciclo b";
     cicloB.nome = "Ciclo B";
+    cicloB.nome_norm = "ciclo b";
     cicloB.ativo = 0;
     cicloB.mesclado_em_id = cicloA.id;
     // Fontes que colidiriam com chave "nome|url" ingênua.
     const fonteA = clonarComId(fonteItem as never);
     fonteA.nome = "Fonte|A";
     fonteA.url = "https://exemplo.test/c";
+    fonteA.tipo = "setorial";
     const fonteB = clonarComId(fonteItem as never);
     fonteB.nome = "Fonte";
     fonteB.url = "https://exemplo.test/a|c";
+    fonteB.tipo = "setorial";
     const conferencia = await prepararRestauracao(
       adulterado, () => {}, pedirAdmin as never);
     if (!("restauracaoId" in conferencia)) throw new Error(conferencia.aviso);
@@ -1623,7 +1627,8 @@ describe("inteligência offshore — API, papéis e importação", () => {
   it("empate de reconciliação não herda e manter-Hub não cria", async () => {
     await importar(baseSintetica(gemeosFenix()));
     const base = baseSintetica([
-      ativoSintetico("Fénix Exemplo", { operadora: "Terceira Operadora" })]);
+      ativoSintetico("Fénix Exemplo",
+        { operadora: "Terceira Operadora", tipo: "Semissubmersível" })]);
     const resultado = await importar(base, {
       decisoesConflito: { [base.ativos[0].chave]: "manter-hub" },
     });
@@ -1637,7 +1642,8 @@ describe("inteligência offshore — API, papéis e importação", () => {
 
   it("sigla e país corrigidos reconciliam com o mesmo registro", async () => {
     await importar(baseSintetica([
-      ativoSintetico("FPSO Exemplo Um", { sigla: "ABC1" })]));
+      { ...ativoSintetico("FPSO Exemplo Um", { sigla: "ABC1" }),
+        chave: "sigla:brasil|abc1" }]));
     const idAntes = dados((await listar()).corpo).ativos[0].id;
     const corrigida = baseSintetica([
       ativoSintetico("FPSO Exemplo Um", { sigla: "XYZ9" })]);
@@ -1658,8 +1664,11 @@ describe("inteligência offshore — API, papéis e importação", () => {
     await importar(baseSintetica([
       ativoSintetico("FPSO Um"), ativoSintetico("FPSO Dois")]));
     const ativos = dados((await listar()).corpo).ativos;
+    const um = ativos.find((a) => a.nome === "FPSO Um");
+    const dois = ativos.find((a) => a.nome === "FPSO Dois");
+    if (!um || !dois) throw new Error("ativos deveriam existir");
     const colisao = await pedir(
-      `/api/inteligencia-offshore/ativos/${ativos[1].id}`, {
+      `/api/inteligencia-offshore/ativos/${dois.id}`, {
         metodo: "PATCH", token: admin(), corpo: { nome: "FPSO Um" },
       });
     expect(colisao.status).toBe(409);
@@ -1674,10 +1683,10 @@ describe("inteligência offshore — API, papéis e importação", () => {
     expect(dados((await listar()).corpo).resumo.duplicadosPendentes)
       .toBe(0);
     // Identidade muda (sigla dos dois): par rejeitado reabre.
-    await pedir(`/api/inteligencia-offshore/ativos/${ativos[0].id}`, {
+    await pedir(`/api/inteligencia-offshore/ativos/${um.id}`, {
       metodo: "PATCH", token: admin(), corpo: { sigla: "ABC-1" },
     });
-    await pedir(`/api/inteligencia-offshore/ativos/${ativos[1].id}`, {
+    await pedir(`/api/inteligencia-offshore/ativos/${dois.id}`, {
       metodo: "PATCH", token: admin(), corpo: { sigla: "ABC1" },
     });
     expect(dados((await listar()).corpo).resumo.duplicadosPendentes)
@@ -1700,7 +1709,11 @@ describe("inteligência offshore — API, papéis e importação", () => {
     const gemeos = gemeosFenix();
     gemeos[1] = { ...gemeos[1], fonteNome: "Fonte Secundária",
       fonteUrl: "https://exemplo.test/fonte" };
-    await importar(baseSintetica(gemeos));
+    const chavesGemeos = chavesEsperadasAtivos(gemeos);
+    gemeos[0] = { ...gemeos[0], chave: chavesGemeos[0] };
+    gemeos[1] = { ...gemeos[1], chave: chavesGemeos[1] };
+    expect((await importar(baseSintetica(gemeos)))
+      .confirmacao.status).toBe(200);
     const duplicadoId = dados((await listar()).corpo).duplicados[0].id;
     const divergente = await pedir(
       `/api/inteligencia-offshore/duplicados/${duplicadoId}/mesclar`, {
@@ -1771,6 +1784,9 @@ describe("inteligência offshore — API, papéis e importação", () => {
     (coberturaBr.registro as Record<string, unknown>).pais = "BR";
     coberturaBr.id =
       `offshore_cobertura:${(coberturaBr.registro as Record<string, unknown>).id}`;
+    // Original sai do arquivo (continua no banco) para a chave única
+    // canônica não repetir dentro do próprio arquivo.
+    itens.splice(itens.indexOf(cobertura), 1);
     itens.push(coberturaBr as never);
     const derivado = JSON.parse(JSON.stringify(ativoItem)) as
       Record<string, unknown>;
