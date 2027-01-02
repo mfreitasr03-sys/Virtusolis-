@@ -1040,6 +1040,10 @@ export function criarAtenderInteligencia(deps: Deps) {
       ]);
       return json({ cancelada: true });
     }
+    if (resto === "/importar/confirmar" &&
+        txt(importacao.estado) === "concluida") {
+      return json({ jaConcluida: true });
+    }
     const base = await lerBaseEmPreparo(env, importacaoId);
     if (!base) return erro("Nenhuma parte recebida. Envie a planilha de novo.", 409);
     const problema = validarBaseOffshore(base);

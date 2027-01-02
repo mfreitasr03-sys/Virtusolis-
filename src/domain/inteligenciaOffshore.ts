@@ -52,7 +52,6 @@ export const CABECALHOS_COBERTURA = [
 export const PRIORIDADES_MANUAIS = [
   "Alta", "Média", "Baixa", "Não avaliada",
 ] as const;
-type PrioridadeManual = (typeof PRIORIDADES_MANUAIS)[number];
 
 export const NIVEIS_CONFIANCA = [
   "Confirmado", "Parcialmente confirmado", "Não verificado",
