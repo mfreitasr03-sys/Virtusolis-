@@ -58,6 +58,9 @@ import {
   FONTES_FEED, deduplicarItens, hostPermitido, itemMelhorQue, lerGdelt,
   lerRss, montarItens, type FonteFeed, type ItemFeed,
 } from "../src/domain/feedOffshore";
+import {
+  criarAtenderInteligencia, type NivelInteligencia,
+} from "./inteligenciaOffshore";
 
 interface D1Result {
   meta: { changes: number; rows_written?: number };
@@ -122,14 +125,15 @@ const PERMISSOES: Record<
     cacador: "comandar" | "ver" | "nenhum";
     cotacoes: "comercial" | "compras" | "ambos" | "nenhum";
     feed: boolean;
+    inteligencia: NivelInteligencia;
   }
 > = {
-  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true, cacador: "comandar", cotacoes: "ambos" , feed: true },
-  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true, cacador: "comandar", cotacoes: "comercial" , feed: true },
-  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "comandar", cotacoes: "comercial" , feed: true },
-  procurement: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "compras" , feed: false },
-  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" , feed: false },
-  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" , feed: false },
+  administrador: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: true, backup: true, importarBase: true, gestao90: true, cacador: "comandar", cotacoes: "ambos" , feed: true, inteligencia: "admin" },
+  diretora: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "tudo", restaurar: true, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: true, cacador: "comandar", cotacoes: "comercial" , feed: true, inteligencia: "consulta" },
+  comercial: { verMargem: true, verContatos: true, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "comandar", cotacoes: "comercial" , feed: true, inteligencia: "comercial" },
+  procurement: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "compras" , feed: false, inteligencia: "nenhum" },
+  processos: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "proprio", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" , feed: false, inteligencia: "nenhum" },
+  estagiaria: { verMargem: false, verContatos: false, criar: true, editar: true, apagar: "nada", restaurar: false, gerenciarPessoas: false, backup: false, importarBase: false, gestao90: false, cacador: "nenhum", cotacoes: "nenhum" , feed: false, inteligencia: "nenhum" },
 };
 
 /** Procurement é negado por padrão: só os canais de Compras do Workspace. */
@@ -6715,6 +6719,11 @@ async function atenderFeed(request: Request, env: Env, ator: Pessoa, resto: stri
   return erro("Rota de API não encontrada.", 404);
 }
 
+const atenderInteligencia = criarAtenderInteligencia({
+  json, erro, lerCorpo,
+  nivel: (ator) => PERMISSOES[ator.papel as Papel].inteligencia,
+});
+
 // --- Rotas -----------------------------------------------------------------
 
 const worker = {
@@ -6901,6 +6910,12 @@ async function atender(request: Request, env: Env, ctx?: ContextoWorker): Promis
   const feed = url.pathname.match(/^\/api\/feed-offshore(\/.*)?$/);
   if (feed) {
     return atenderFeed(request, env, ator, feed[1] ?? "");
+  }
+
+  const inteligencia = url.pathname.match(
+    /^\/api\/inteligencia-offshore(\/.*)?$/);
+  if (inteligencia) {
+    return atenderInteligencia(request, env, ator, inteligencia[1] ?? "");
   }
 
   const gestao90 = url.pathname.match(/^\/api\/gestao-90(\/.*)?$/);
