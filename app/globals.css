@@ -654,3 +654,7 @@ fieldset { border-radius: 22px; }
   .app-content { padding-bottom: 168px; }
   .nav, .sessao-barra, .nav-usuario { backdrop-filter: none; }
 }
+@media (max-width: 760px) {
+  body { background: var(--bg); }
+  .nav { box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+}
