@@ -13,7 +13,7 @@ export const ABA_ATIVOS = "Ativos em operação";
 export const ABA_PROJETOS = "Projetos e novas unidades";
 export const ABA_COBERTURA = "Cobertura por país";
 export const ABA_LEIA_ME = "Leia-me e metodologia";
-export const ABA_INTELIGENCIA = "Inteligência comercial";
+const ABA_INTELIGENCIA = "Inteligência comercial";
 
 export const CABECALHOS_ATIVOS = [
   "País", "Unidade / nome comercial", "Tipo de unidade",
@@ -52,12 +52,12 @@ export const CABECALHOS_COBERTURA = [
 export const PRIORIDADES_MANUAIS = [
   "Alta", "Média", "Baixa", "Não avaliada",
 ] as const;
-export type PrioridadeManual = (typeof PRIORIDADES_MANUAIS)[number];
+type PrioridadeManual = (typeof PRIORIDADES_MANUAIS)[number];
 
 export const NIVEIS_CONFIANCA = [
   "Confirmado", "Parcialmente confirmado", "Não verificado",
 ] as const;
-export type NivelConfianca = (typeof NIVEIS_CONFIANCA)[number];
+type NivelConfianca = (typeof NIVEIS_CONFIANCA)[number];
 
 export interface AtivoPlanilha {
   chave: string;
@@ -134,7 +134,7 @@ export interface BaseOffshore {
   cobertura: CoberturaPlanilha[];
 }
 
-export type ResultadoConversaoOffshore =
+type ResultadoConversaoOffshore =
   | { ok: true; base: BaseOffshore }
   | { ok: false; erro: string };
 
@@ -242,7 +242,7 @@ export function tipoFonte(fonteNome: string, fonteUrl: string): string {
   return fonteNome.trim() ? "setorial" : "desconhecida";
 }
 
-export interface ConfiancaCampo {
+interface ConfiancaCampo {
   campo: string;
   nivel: NivelConfianca;
   fonteNome: string;
@@ -472,7 +472,7 @@ export function converterPlanilhaOffshore(
   };
 }
 
-export interface ParDuplicado {
+interface ParDuplicado {
   chaveA: string;
   chaveB: string;
   motivo: string;

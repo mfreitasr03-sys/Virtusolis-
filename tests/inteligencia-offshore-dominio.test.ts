@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   ABA_ATIVOS, ABA_COBERTURA, ABA_LEIA_ME, ABA_PROJETOS,
   CABECALHOS_ATIVOS, CABECALHOS_COBERTURA, CABECALHOS_PROJETOS,
-  confiancasDoAtivo, converterPlanilhaOffshore, duplicadosPotenciais,
-  ehAgregado, ehPlaceholder, placeholdersDoAtivo, tipoFonte,
-  validarBaseOffshore, validarComercial,
+  NIVEIS_CONFIANCA, PRIORIDADES_MANUAIS, chaveAtivo, confiancasDoAtivo,
+  converterPlanilhaOffshore, duplicadosPotenciais, ehAgregado,
+  ehPlaceholder, normalizarOffshore, placeholdersDoAtivo, statusGrupo,
+  tipoFonte, tipoNormalizado, validarBaseOffshore, validarComercial,
 } from "../src/domain/inteligenciaOffshore";
 
 function linhaAtivo(valores: Record<string, string>): string[] {
@@ -136,5 +137,25 @@ describe("inteligência offshore — conversão da planilha", () => {
       .toBeNull();
     expect(validarComercial("Não avaliada", "")).toBeNull();
     expect(validarComercial("Urgente", "x")).toContain("Prioridade deve ser");
+  });
+});
+
+describe("inteligência offshore — normalizações", () => {
+  it("normaliza nome, tipo e status para filtro", () => {
+    expect(normalizarOffshore("  Fénix   Pléyade ")).toBe("fenix pleyade");
+    expect(tipoNormalizado("Plataforma fixa – jaqueta")).toBe("Plataforma fixa");
+    expect(tipoNormalizado("Semissubmersível")).toBe("Semissubmersível");
+    expect(statusGrupo("Em operação (lista ANP nov/2026)")).toBe("Em operação");
+    expect(statusGrupo("Atividade reportada; lista nominal pendente"))
+      .toBe("A confirmar");
+  });
+
+  it("chave usa sigla quando existe e listas fechadas são as aprovadas", () => {
+    expect(chaveAtivo({ sigla: "FPEX1", pais: "Brasil", nome: "X",
+      operadora: "Y", tipo: "FPSO" })).toBe("sigla:fpex1");
+    expect(PRIORIDADES_MANUAIS).toEqual(
+      ["Alta", "Média", "Baixa", "Não avaliada"]);
+    expect(NIVEIS_CONFIANCA).toEqual(
+      ["Confirmado", "Parcialmente confirmado", "Não verificado"]);
   });
 });
