@@ -897,10 +897,14 @@ describe("inteligência offshore — API, papéis e importação", () => {
     await importar(baseSintetica(gemeos));
     const lista = dados((await listar()).corpo);
     expect(lista.resumo.duplicadosPendentes).toBe(1);
+    const principalId = (lista.ativos as unknown as
+      { id: string; chave: string }[])
+      .find((a) => a.chave === "sigla:brasil|aaa1")?.id;
     const mesclado = await pedir(
       `/api/inteligencia-offshore/duplicados/${lista.duplicados[0].id}/mesclar`,
       { metodo: "POST", token: admin(),
         corpo: { justificativa: "Mesma unidade, sigla corrigida",
+          principalId,
           campos: { sigla: "secundario", operadora: "secundario" } } });
     expect(mesclado.status).toBe(200);
     const principal = banco().prepare(

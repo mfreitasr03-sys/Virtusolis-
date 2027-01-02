@@ -276,8 +276,8 @@ interface ConfiancaCampo {
 /**
  * Confiança por campo derivada da fonte e dos placeholders. Presença e
  * status vindos de lista oficial são confirmados; complemento sem
- * evidência (O&M, helideck, Frictape) fica Não verificado, mesmo que a
- * linha exista. Prioridade sugerida é sugestão, não classificação.
+ * evidência própria (O&M, proprietário, helideck, Frictape) fica no
+ * máximo Parcialmente confirmado. Prioridade sugerida é sugestão.
  */
 export function confiancasDoAtivo(ativo: AtivoPlanilha): ConfiancaCampo[] {
   const tipo = tipoFonte(ativo.fonteNome, ativo.fonteUrl);
