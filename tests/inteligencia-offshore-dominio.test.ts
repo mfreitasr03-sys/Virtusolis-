@@ -256,24 +256,31 @@ describe("inteligência offshore — auditoria: placeholder, ano e confiança", 
     })).toContain("Cobertura inválida");
   });
 
-  it("ano placeholder vira ausência, nunca zero, e decimal não vira inteiro", () => {
+  it("ano placeholder vira ausência; ano inválido é erro de conferência", () => {
     const resultado = converterPlanilhaOffshore(planilha([linhaAtivo({
       "País": "Brasil", "Unidade / nome comercial": "FPSO Ano",
       "Tipo de unidade": "FPSO",
       "Início da operação (ano)": "A confirmar",
       "Anos em operação (estimativa)": "Não verificado",
-    }), linhaAtivo({
-      "País": "Brasil", "Unidade / nome comercial": "FPSO Decimal",
-      "Tipo de unidade": "FPSO",
-      "Início da operação (ano)": "2024.5",
-      "Anos em operação (estimativa)": "3.5",
     })]));
     if (!resultado.ok) throw new Error("conversão deveria funcionar");
     expect(resultado.base.ativos[0].anoInicio).toBeNull();
     expect(resultado.base.ativos[0].anosOperacao).toBeNull();
-    expect(resultado.base.ativos[1].anoInicio).toBeNull();
-    expect(resultado.base.ativos[1].anosOperacao).toBeNull();
     expect(validarBaseOffshore(resultado.base)).toBeNull();
+    for (const valores of [
+      { "Início da operação (ano)": "2024.5" },
+      { "Início da operação (ano)": "1800" },
+      { "Anos em operação (estimativa)": "3.5" },
+      { "Ano de instalação Frictape": "ano passado" },
+      { "Vida operacional estimada até (ano)": "2045+" },
+    ]) {
+      const invalido = converterPlanilhaOffshore(planilha([linhaAtivo({
+        "País": "Brasil", "Unidade / nome comercial": "FPSO Ano Ruim",
+        "Tipo de unidade": "FPSO", ...valores,
+      })]));
+      expect(invalido.ok).toBe(false);
+      if (!invalido.ok) expect(invalido.erro).toContain("linha 2");
+    }
   });
 
   it("sigla placeholder não gera duplicado e sigla é escopada por país", () => {
@@ -335,4 +342,86 @@ describe("inteligência offshore — auditoria: placeholder, ano e confiança", 
     expect(statusGrupo("Não sancionado")).toBe("Projeto");
     expect(statusGrupo("Em operação")).toBe("Em operação");
   });
+  it("placeholder ampliado, teto baixo/médio/não confirmado e fonte placeholder", () => {
+    for (const valor of ["Não confirmado", "Não confirmada", "Não validado",
+      "A ser confirmado", "A ser validada", "Sem dados", "Indefinido",
+      "Indefinida", "Status não confirmado pela operadora"]) {
+      expect(ehPlaceholder(valor)).toBe(true);
+    }
+    const resultado = converterPlanilhaOffshore(planilha([linhaAtivo({
+      "País": "Brasil", "Unidade / nome comercial": "FPSO Teto",
+      "Tipo de unidade": "FPSO", "Status em 01/01/2027": "Em operação",
+      "Helideck?": "Sim", "Prioridade comercial sugerida": "Alta",
+      "Fonte principal": "A confirmar",
+      "URL fonte": "https://www.gov.br/anp/x",
+    })]));
+    if (!resultado.ok) throw new Error("conversão deveria funcionar");
+    const ativo = resultado.base.ativos[0];
+    const nivel = (item: typeof ativo, campo: string) =>
+      confiancasDoAtivo(item).find((c) => c.campo === campo)?.nivel;
+    // Fonte placeholder não eleva, nem com URL oficial; prioridade
+    // sugerida sem evidência é Não verificado.
+    expect(nivel(ativo, "nome")).toBe("Não verificado");
+    expect(nivel(ativo, "prioridadeSugerida")).toBe("Não verificado");
+    const comFonte = { ...ativo, fonteNome: "ANP" };
+    expect(nivel(comFonte, "prioridadeSugerida"))
+      .toBe("Parcialmente confirmado");
+    for (const declarada of ["Baixo", "Não confirmado", "Não validado"]) {
+      expect(nivel({ ...comFonte, confiancaRegistro: declarada }, "nome"))
+        .toBe("Não verificado");
+    }
+    expect(nivel({ ...comFonte, confiancaRegistro: "Médio" }, "nome"))
+      .toBe("Parcialmente confirmado");
+    expect(validarComercial("Alta", "A confirmar")).toContain("obrigatória");
+  });
+
+  it("status construção/sancionado e negação de inativo", () => {
+    expect(statusGrupo("Construção")).toBe("Em construção");
+    expect(statusGrupo("Sancionado")).toBe("Projeto sancionado");
+    expect(statusGrupo("Não sancionado")).toBe("Projeto");
+    expect(statusGrupo("Não em construção")).toBe("Projeto");
+    expect(statusGrupo("Pré-construção")).toBe("Projeto");
+    expect(statusGrupo("Inativo")).toBe("Fora de operação");
+    expect(statusGrupo("Não ativo")).toBe("Fora de operação");
+    expect(statusGrupo("Não inativo")).not.toBe("Fora de operação");
+    expect(statusGrupo("Não desativado")).not.toBe("Fora de operação");
+  });
+
+  it("servidor recomputa chave/tipoRegistro e elemento nulo é inválido", () => {
+    const gemeo = (operadora: string) => linhaAtivo({
+      "País": "Brasil", "Unidade / nome comercial": "Fénix Exemplo",
+      "Tipo de unidade": "FPSO",
+      "Operador do campo / ativo": operadora,
+      "Status em 01/01/2027": "Em operação",
+    });
+    const resultado = converterPlanilhaOffshore(
+      planilha([gemeo("Operadora A"), gemeo("Operadora B")]));
+    if (!resultado.ok) throw new Error("conversão deveria funcionar");
+    const base = resultado.base;
+    // Sufixos trocados entre os gêmeos: recusado.
+    expect(validarBaseOffshore({
+      ...base,
+      ativos: [
+        { ...base.ativos[0], chave: base.ativos[1].chave },
+        { ...base.ativos[1], chave: base.ativos[0].chave },
+      ],
+    })).toContain("Chave de ativo");
+    expect(validarBaseOffshore({
+      ...base,
+      ativos: [{ ...base.ativos[0], tipoRegistro: "agregado" },
+        base.ativos[1]],
+    })).toBeTruthy();
+    expect(validarBaseOffshore({ ...base, ativos: [null] }))
+      .toContain("elemento inválido");
+    expect(validarBaseOffshore({ ...base, projetos: [null] }))
+      .toContain("elemento inválido");
+    expect(validarBaseOffshore({ ...base, cobertura: [null] }))
+      .toContain("elemento inválido");
+    expect(validarBaseOffshore({
+      ...base,
+      ativos: [{ ...base.ativos[0], frictapeAno: "ontem" },
+        base.ativos[1]],
+    })).toContain("Ano textual");
+  });
+
 });

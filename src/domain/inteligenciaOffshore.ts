@@ -152,16 +152,21 @@ export function normalizarOffshore(valor: string): string {
 
 const INICIOS_PLACEHOLDER = [
   "a confirmar", "a levantar", "a verificar", "a identificar", "a definir",
+  "a ser confirmado", "a ser confirmada", "a ser validado",
+  "a ser validada", "nao confirmado", "nao confirmada",
+  "nao validado", "nao validada",
   "nao verificado", "nao verificada", "nao informado", "nao informada",
   "nao inferir", "consultar ", "ver ficha",
   "confirmar ", "validar ", "mapear ", "identificar ",
-  "sem informacao", "desconhecido", "desconhecida", "pendente",
+  "sem informacao", "sem dados", "desconhecido", "desconhecida",
+  "indefinido", "indefinida", "pendente",
 ];
 const PLACEHOLDERS_EXATOS = new Set([
   "—", "-", "–", "n/a", "na", "tbd", "?", "??", "nao avaliada",
   "nao avaliado", "sem informacao", "desconhecido", "desconhecida",
   "pendente", "nao informado", "nao informada", "nao verificado",
-  "nao verificada",
+  "nao verificada", "nao confirmado", "nao confirmada", "nao validado",
+  "nao validada", "sem dados", "indefinido", "indefinida",
 ]);
 
 /** Placeholder da planilha é pendência, nunca fato confirmado. */
@@ -170,8 +175,11 @@ export function ehPlaceholder(valor: string): boolean {
   if (norm === "") return false;
   if (PLACEHOLDERS_EXATOS.has(norm)) return true;
   return INICIOS_PLACEHOLDER.some((inicio) => norm.startsWith(inicio)) ||
-    norm.includes("a confirmar") || norm.includes("nao verificad") ||
-    norm.includes("nao informad") || norm.includes("sem informacao");
+    norm.includes("a confirmar") || norm.includes("a ser confirmad") ||
+    norm.includes("a ser validad") || norm.includes("nao confirmad") ||
+    norm.includes("nao validad") || norm.includes("nao verificad") ||
+    norm.includes("nao informad") || norm.includes("sem informacao") ||
+    norm.includes("sem dados") || norm.includes("indefinid");
 }
 
 /** Vazio ou placeholder: nos dois casos não há fato registrado. */
@@ -218,21 +226,34 @@ export function tipoNormalizado(tipo: string): string {
 
 export function statusGrupo(status: string): string {
   const norm = normalizarOffshore(status);
-  // Negação antes do termo positivo: "não em operação" não é operação.
-  if (/\b(nao|sem|fora de|nunca)\b[^()]*\b(operacao|producao)\b/.test(norm) ||
-      norm.includes("inativ") || norm.includes("desativad") ||
-      norm.includes("paralisad") || norm.includes("descomissionad")) {
+  // Negação antes do termo positivo: "não em operação" não é operação,
+  // e "não inativo"/"não desativado" não é fora de operação.
+  const negacaoInativo =
+    /\b(nao|nunca)\b[^()]*\b(inativ\w*|desativad\w*|paralisad\w*|descomissionad\w*)\b/
+      .test(norm);
+  if (!negacaoInativo &&
+      (/\b(nao|sem|fora de|nunca)\b[^()]*\b(operacao|producao|operacional|ativo)\b/
+        .test(norm) ||
+        norm.includes("inativ") || norm.includes("desativad") ||
+        norm.includes("paralisad") || norm.includes("descomissionad") ||
+        norm.includes("fora de operacao"))) {
     return "Fora de operação";
   }
-  if (/\b(nao|sem)\b[^()]*\b(sancionado|fid|construcao)\b/.test(norm)) {
+  if (/\b(nao|sem|ainda nao)\b[^()]*\b(sancionad\w*|fid|construcao)\b/
+      .test(norm) ||
+      norm.includes("pre-construcao") || norm.includes("pre construcao")) {
     return "Projeto";
   }
   if (norm.includes("em operacao")) return "Em operação";
-  if (norm.includes("em construcao")) return "Em construção";
-  if (norm.includes("sancionado") || norm.includes("fid")) return "Projeto sancionado";
+  if (norm.includes("construcao")) return "Em construção";
+  if (norm.includes("sancionad") || norm.includes("fid")) {
+    return "Projeto sancionado";
+  }
   if (norm.includes("producao")) return "Em produção";
   if (norm.includes("atividade reportada")) return "A confirmar";
-  if (norm.includes("projeto") || norm.includes("desenvolvimento")) return "Projeto";
+  if (norm.includes("projeto") || norm.includes("desenvolvimento")) {
+    return "Projeto";
+  }
   return ehAusente(status) ? "Não informado" : status.split("(")[0].trim();
 }
 
@@ -255,6 +276,7 @@ export function tipoFonte(fonteNome: string, fonteUrl: string): string {
   }
   // Nome da fonte sozinho não prova origem: "ANP" digitado sem URL
   // oficial é só um rótulo. Oficial/operadora exigem o host da URL.
+  if (ehAusente(fonteNome)) return "desconhecida";
   if (HOSTS_OFICIAIS.some((h) => host === h || host.endsWith(`.${h}`))) {
     return "oficial";
   }
@@ -288,7 +310,9 @@ export function confiancasDoAtivo(ativo: AtivoPlanilha): ConfiancaCampo[] {
   };
   // Nome de fonte sem URL não eleva: sem endereço conferível, a
   // presença fica Não verificado mesmo com "ANP" digitado na célula.
-  const temUrl = urlFonteValida(ativo.fonteUrl) && Boolean(ativo.fonteUrl.trim());
+  const temUrl = urlFonteValida(ativo.fonteUrl) &&
+    Boolean(ativo.fonteUrl.trim()) && !ehAusente(ativo.fonteNome) &&
+    !ehPlaceholder(ativo.fonteUrl);
   const nivelPresenca: NivelConfianca = tipo === "oficial" && temUrl
     ? "Confirmado"
     : temUrl
@@ -307,11 +331,12 @@ export function confiancasDoAtivo(ativo: AtivoPlanilha): ConfiancaCampo[] {
   // "não verificado" derruba tudo; "alta" não confirma complemento.
   const declarada = normalizarOffshore(ativo.confiancaRegistro ?? "");
   const teto: NivelConfianca = ehPlaceholder(ativo.confiancaRegistro ?? "") ||
-      declarada.includes("nao verificad") || declarada.includes("baixa") ||
-      declarada.includes("sem verificacao")
+      declarada.includes("nao verificad") || declarada.includes("nao confirmad") ||
+      declarada.includes("nao validad") || declarada.includes("baixa") ||
+      declarada.includes("baixo") || declarada.includes("sem verificacao")
     ? "Não verificado"
     : declarada.includes("parcial") || declarada.includes("media") ||
-        declarada.includes("média")
+        declarada.includes("medio")
       ? "Parcialmente confirmado"
       : "Confirmado";
   const ordem: Record<NivelConfianca, number> = {
@@ -336,7 +361,7 @@ export function confiancasDoAtivo(ativo: AtivoPlanilha): ConfiancaCampo[] {
     ["frictapeInstalada", doComplemento(ativo.frictapeInstalada),
       "Nenhuma instalação presumida sem evidência de fornecimento."],
     ["prioridadeSugerida",
-      ehAusente(ativo.prioridadeSugerida)
+      ehAusente(ativo.prioridadeSugerida) || !temUrl
         ? "Não verificado"
         : "Parcialmente confirmado",
       "Sugestão da planilha; a prioridade manual é da equipe."],
@@ -379,6 +404,15 @@ function inteiro(valor: string): number | null {
   return Number.isInteger(numero) ? numero : null;
 }
 
+/** Ano em campo textual: vazio/placeholder ou ano de 4 dígitos na faixa. */
+export function anoTextualValido(valor: string): boolean {
+  const limpo = valor.trim();
+  if (ehAusente(limpo)) return true;
+  if (!/^\d{4}$/.test(limpo)) return false;
+  const ano = Number(limpo);
+  return ano >= 1900 && ano <= 2200;
+}
+
 /**
  * Chave estável do ativo entre importações: sigla regulatória válida
  * (placeholder não é sigla) dentro do país; senão país + nome. Operadora
@@ -412,6 +446,76 @@ function sufixoDistincao(partes: string[]): string {
   return hash.toString(16).padStart(8, "0");
 }
 
+interface IdentidadeAtivoChave {
+  sigla: string; pais: string; nome: string; operadora: string;
+  tipo: string; campo: string; status: string;
+}
+
+/**
+ * Chaves que a conversão atribui à base inteira, na ordem das linhas:
+ * grupo com a mesma chave base recebe sufixo pelo conteúdo que o
+ * distingue. O servidor recomputa isto na validação — sufixo trocado
+ * ou inventado pelo cliente não casa registro com classificação alheia.
+ */
+export function chavesEsperadasAtivos(
+  itens: IdentidadeAtivoChave[],
+): string[] {
+  const contagem = new Map<string, number>();
+  for (const item of itens) {
+    const baseChave = chaveAtivo(item);
+    contagem.set(baseChave, (contagem.get(baseChave) ?? 0) + 1);
+  }
+  const vistas = new Set<string>();
+  return itens.map((item) => {
+    const baseChave = chaveAtivo(item);
+    let chave = baseChave;
+    if ((contagem.get(baseChave) ?? 0) > 1 || vistas.has(chave)) {
+      chave = `${baseChave}#${sufixoDistincao([
+        item.operadora, item.tipo, item.campo, item.sigla, item.status,
+      ])}`;
+      let extra = 2;
+      while (vistas.has(chave)) {
+        chave = `${baseChave}#${sufixoDistincao([
+          item.operadora, item.tipo, item.campo,
+        ])}-${extra}`;
+        extra += 1;
+      }
+    }
+    vistas.add(chave);
+    return chave;
+  });
+}
+
+export function chavesEsperadasProjetos(
+  itens: { pais: string; nome: string; operadora: string; campo: string;
+    tipo: string; status: string }[],
+): string[] {
+  const contagem = new Map<string, number>();
+  for (const item of itens) {
+    const baseChave = chaveProjeto(item);
+    contagem.set(baseChave, (contagem.get(baseChave) ?? 0) + 1);
+  }
+  const vistas = new Set<string>();
+  return itens.map((item) => {
+    const baseChave = chaveProjeto(item);
+    let chave = baseChave;
+    if ((contagem.get(baseChave) ?? 0) > 1 || vistas.has(chave)) {
+      chave = `${baseChave}#${sufixoDistincao([
+        item.operadora, item.campo, item.tipo, item.status,
+      ])}`;
+      let extra = 2;
+      while (vistas.has(chave)) {
+        chave = `${baseChave}#${sufixoDistincao([
+          item.operadora, item.campo,
+        ])}-${extra}`;
+        extra += 1;
+      }
+    }
+    vistas.add(chave);
+    return chave;
+  });
+}
+
 function urlFonteValida(url: string): boolean {
   if (!url.trim()) return true;
   try {
@@ -441,20 +545,15 @@ export function converterPlanilhaOffshore(
   if (typeof coberturaBruta === "string") return { ok: false, erro: coberturaBruta };
 
   const problemas: string[] = [];
-  const chavesVistas = new Set<string>();
-  // Grupo duplicado inteiro recebe sufixo: se só o segundo recebesse,
-  // reordenar a planilha trocaria quem fica com a chave base (e com a
-  // classificação manual dela).
-  const contagemChaveAtivo = new Map<string, number>();
-  for (const r of ativosBrutos) {
-    const baseChave = chaveAtivo({
-      sigla: r["Sigla ANP / ID regulatório"], pais: r["País"],
-      nome: r["Unidade / nome comercial"],
-      operadora: r["Operador do campo / ativo"], tipo: r["Tipo de unidade"],
-    });
-    contagemChaveAtivo.set(baseChave,
-      (contagemChaveAtivo.get(baseChave) ?? 0) + 1);
-  }
+  // Grupo duplicado inteiro recebe sufixo (chavesEsperadasAtivos):
+  // se só o segundo recebesse, reordenar a planilha trocaria quem
+  // fica com a chave base (e com a classificação manual dela).
+  const chavesAtivos = chavesEsperadasAtivos(ativosBrutos.map((r) => ({
+    sigla: r["Sigla ANP / ID regulatório"], pais: r["País"],
+    nome: r["Unidade / nome comercial"],
+    operadora: r["Operador do campo / ativo"], tipo: r["Tipo de unidade"],
+    campo: r["Campo / desenvolvimento"], status: r["Status em 01/01/2027"],
+  })));
   const ativos: AtivoPlanilha[] = ativosBrutos.map((r, indice) => {
     const nome = r["Unidade / nome comercial"];
     if (ehAusente(nome) || ehAusente(r["País"])) {
@@ -462,28 +561,36 @@ export function converterPlanilhaOffshore(
         `Ativos, linha ${indice + 2}: país e nome reais são obrigatórios ` +
         "(placeholder não é nome nem país).");
     }
-    const parcial = {
-      sigla: r["Sigla ANP / ID regulatório"], pais: r["País"], nome,
-      operadora: r["Operador do campo / ativo"], tipo: r["Tipo de unidade"],
-    };
-    let chave = chaveAtivo(parcial);
-    if ((contagemChaveAtivo.get(chave) ?? 0) > 1 ||
-        chavesVistas.has(chave)) {
-      // Mesmo nome/sigla: sufixo pelo conteúdo que distingue, estável
-      // mesmo se a planilha reordenar as linhas.
-      chave = `${chave}#${sufixoDistincao([
-        parcial.operadora, parcial.tipo, r["Campo / desenvolvimento"],
-        parcial.sigla, r["Status em 01/01/2027"],
-      ])}`;
-      let extra = 2;
-      while (chavesVistas.has(chave)) {
-        chave = `${chaveAtivo(parcial)}#${sufixoDistincao([
-          parcial.operadora, parcial.tipo, r["Campo / desenvolvimento"],
-        ])}-${extra}`;
-        extra += 1;
+    // Ano inválido é erro de conferência, nunca ausência silenciosa:
+    // placeholder vira null, texto fora da faixa/formato bloqueia.
+    const anoInicioBruto = r["Início da operação (ano)"];
+    const anoInicio = inteiro(anoInicioBruto);
+    if (!ehAusente(anoInicioBruto) &&
+        (anoInicio === null || anoInicio < 1900 || anoInicio > 2200)) {
+      problemas.push(
+        `Ativos, linha ${indice + 2}: ano de início inválido ` +
+        `("${anoInicioBruto}"); use ano entre 1900 e 2200 ou placeholder.`);
+    }
+    const anosBruto = r["Anos em operação (estimativa)"];
+    const anosOperacao = inteiro(anosBruto);
+    if (!ehAusente(anosBruto) &&
+        (anosOperacao === null || anosOperacao < 0 || anosOperacao > 200)) {
+      problemas.push(
+        `Ativos, linha ${indice + 2}: anos de operação inválidos ` +
+        `("${anosBruto}"); use inteiro entre 0 e 200 ou placeholder.`);
+    }
+    for (const [rotulo, valor] of [
+      ["ano de instalação Frictape", r["Ano de instalação Frictape"]],
+      ["vida operacional estimada até",
+        r["Vida operacional estimada até (ano)"]],
+    ] as const) {
+      if (!anoTextualValido(valor)) {
+        problemas.push(
+          `Ativos, linha ${indice + 2}: ${rotulo} inválido ("${valor}"); ` +
+          "use ano de 4 dígitos entre 1900 e 2200 ou placeholder.");
       }
     }
-    chavesVistas.add(chave);
+    const chave = chavesAtivos[indice];
     if (!urlFonteValida(r["URL fonte"])) {
       problemas.push(
         `Ativos, linha ${indice + 2}: URL da fonte deve ser http(s).`);
@@ -502,8 +609,8 @@ export function converterPlanilhaOffshore(
       tipo: r["Tipo de unidade"],
       status: r["Status em 01/01/2027"],
       bacia: r["Bacia / região"],
-      anoInicio: inteiro(r["Início da operação (ano)"]),
-      anosOperacao: inteiro(r["Anos em operação (estimativa)"]),
+      anoInicio,
+      anosOperacao,
       sigla: r["Sigla ANP / ID regulatório"],
       capacidadeNominal: r["Capacidade nominal (bpd)"],
       capacidadePetroleo: r["Capacidade petróleo (bpd)"],
@@ -535,36 +642,18 @@ export function converterPlanilhaOffshore(
     };
   });
 
-  const chavesProjetoVistas = new Set<string>();
-  const contagemChaveProjeto = new Map<string, number>();
-  for (const r of projetosBrutos) {
-    const baseChave = chaveProjeto({
-      pais: r["País"], nome: r["Projeto / unidade"],
-    });
-    contagemChaveProjeto.set(baseChave,
-      (contagemChaveProjeto.get(baseChave) ?? 0) + 1);
-  }
+  const chavesProjetos = chavesEsperadasProjetos(projetosBrutos.map((r) => ({
+    pais: r["País"], nome: r["Projeto / unidade"],
+    operadora: r["Operador"], campo: r["Campo / bloco"],
+    tipo: r["Tipo"], status: r["Status"],
+  })));
   const projetos: ProjetoPlanilha[] = projetosBrutos.map((r, indice) => {
     if (ehAusente(r["Projeto / unidade"]) || ehAusente(r["País"])) {
       problemas.push(
         `Projetos, linha ${indice + 2}: país e projeto reais são ` +
         "obrigatórios (placeholder não é nome nem país).");
     }
-    let chave = chaveProjeto({
-      pais: r["País"], nome: r["Projeto / unidade"],
-    });
-    if ((contagemChaveProjeto.get(chave) ?? 0) > 1 ||
-        chavesProjetoVistas.has(chave)) {
-      chave = `${chave}#${sufixoDistincao([
-        r["Operador"], r["Campo / bloco"], r["Tipo"], r["Status"],
-      ])}`;
-      let extra = 2;
-      while (chavesProjetoVistas.has(chave)) {
-        chave = `${chaveProjeto({ pais: r["País"], nome: r["Projeto / unidade"] })}#${sufixoDistincao([r["Operador"], r["Campo / bloco"]])}-${extra}`;
-        extra += 1;
-      }
-    }
-    chavesProjetoVistas.add(chave);
+    const chave = chavesProjetos[indice];
     return {
       chave,
       nome: r["Projeto / unidade"],
@@ -673,7 +762,8 @@ export function validarComercial(
   if (!(PRIORIDADES_MANUAIS as readonly string[]).includes(prioridade)) {
     return "Prioridade deve ser Alta, Média, Baixa ou Não avaliada.";
   }
-  if (prioridade !== "Não avaliada" && justificativa.trim().length < 3) {
+  if (prioridade !== "Não avaliada" &&
+      (justificativa.trim().length < 3 || ehAusente(justificativa))) {
     return "Justificativa é obrigatória ao classificar a prioridade.";
   }
   return null;
@@ -714,13 +804,6 @@ function dadosOriginaisValidos(valor: unknown): boolean {
     chave.length <= 200 && typeof item === "string" && item.length <= 5000);
 }
 
-function chaveDerivadaValida(chave: unknown, derivada: string): boolean {
-  if (typeof chave !== "string") return false;
-  if (chave === derivada) return true;
-  return chave.startsWith(`${derivada}#`) &&
-    /^[0-9a-f]{8}(-\d+)?$/.test(chave.slice(derivada.length + 1));
-}
-
 export function validarBaseOffshore(base: unknown): string | null {
   if (typeof base !== "object" || base === null || Array.isArray(base)) {
     return "Base inválida.";
@@ -749,9 +832,24 @@ export function validarBaseOffshore(base: unknown): string | null {
       projetos.length > 1000 || cobertura.length > 100) {
     return "Quantidade de linhas fora do esperado para esta base.";
   }
+  const ehObjeto = (valor: unknown): valor is Record<string, unknown> =>
+    typeof valor === "object" && valor !== null && !Array.isArray(valor);
+  if (ativos.some((ativo) => !ehObjeto(ativo)) ||
+      projetos.some((projeto) => !ehObjeto(projeto)) ||
+      cobertura.some((item) => !ehObjeto(item))) {
+    return "Base com elemento inválido (nulo ou não-objeto).";
+  }
+  const chavesEsperadas = chavesEsperadasAtivos(ativos.map((ativo) => ({
+    sigla: String(ativo.sigla ?? ""), pais: String(ativo.pais ?? ""),
+    nome: String(ativo.nome ?? ""), operadora: String(ativo.operadora ?? ""),
+    tipo: String(ativo.tipo ?? ""), campo: String(ativo.campo ?? ""),
+    status: String(ativo.status ?? ""),
+  })));
   const chaves = new Set<string>();
-  for (const ativo of ativos) {
-    if ((ativo.tipoRegistro !== "ativo" && ativo.tipoRegistro !== "agregado") ||
+  for (const [indice, ativo] of ativos.entries()) {
+    if (ativo.tipoRegistro !==
+          (ehAgregado(String(ativo.nome ?? ""), String(ativo.tipo ?? ""))
+            ? "agregado" : "ativo") ||
         !dadosOriginaisValidos(ativo.dadosOriginais) ||
         CAMPOS_TEXTO_ATIVO.some((campo) => !textoLimitado(ativo[campo], 3000)) ||
         ehAusente(ativo.nome as string) || ehAusente(ativo.pais as string) ||
@@ -770,12 +868,11 @@ export function validarBaseOffshore(base: unknown): string | null {
           (anosOperacao as number) > 200)) {
       return "Anos de operação inválidos na base enviada.";
     }
-    const derivada = chaveAtivo({
-      sigla: ativo.sigla as string, pais: ativo.pais as string,
-      nome: ativo.nome as string, operadora: ativo.operadora as string,
-      tipo: ativo.tipo as string,
-    });
-    if (!chaveDerivadaValida(ativo.chave, derivada)) {
+    if (!anoTextualValido(ativo.frictapeAno as string) ||
+        !anoTextualValido(ativo.vidaEstimadaAte as string)) {
+      return "Ano textual inválido na base enviada.";
+    }
+    if (ativo.chave !== chavesEsperadas[indice]) {
       return "Chave de ativo não corresponde ao registro na base enviada.";
     }
     if (chaves.has(ativo.chave as string)) {
@@ -783,8 +880,15 @@ export function validarBaseOffshore(base: unknown): string | null {
     }
     chaves.add(ativo.chave as string);
   }
+  const chavesProjetoEsperadas = chavesEsperadasProjetos(
+    projetos.map((projeto) => ({
+      pais: String(projeto.pais ?? ""), nome: String(projeto.nome ?? ""),
+      operadora: String(projeto.operadora ?? ""),
+      campo: String(projeto.campo ?? ""), tipo: String(projeto.tipo ?? ""),
+      status: String(projeto.status ?? ""),
+    })));
   const chavesProjeto = new Set<string>();
-  for (const projeto of projetos) {
+  for (const [indice, projeto] of projetos.entries()) {
     if (!dadosOriginaisValidos(projeto.dadosOriginais) ||
         CAMPOS_TEXTO_PROJETO.some((campo) =>
           !textoLimitado(projeto[campo], 3000)) ||
@@ -792,10 +896,7 @@ export function validarBaseOffshore(base: unknown): string | null {
         ehAusente(projeto.pais as string)) {
       return "Projeto inválido na base enviada.";
     }
-    const derivada = chaveProjeto({
-      pais: projeto.pais as string, nome: projeto.nome as string,
-    });
-    if (!chaveDerivadaValida(projeto.chave, derivada)) {
+    if (projeto.chave !== chavesProjetoEsperadas[indice]) {
       return "Chave de projeto não corresponde ao registro na base enviada.";
     }
     if (chavesProjeto.has(projeto.chave as string)) {

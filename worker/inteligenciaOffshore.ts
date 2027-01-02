@@ -1,6 +1,6 @@
 import {
-  chaveAtivo, chaveProjeto, confiancasDoAtivo, duplicadosPotenciais,
-  ehAusente,
+  anoTextualValido, chaveAtivo, chaveProjeto, confiancasDoAtivo,
+  duplicadosPotenciais, ehAusente,
   normalizarOffshore, placeholdersDoAtivo, statusGrupo, tipoFonte,
   tipoNormalizado, validarBaseOffshore, validarComercial,
   type AtivoPlanilha, type BaseOffshore, type CoberturaPlanilha,
@@ -222,19 +222,21 @@ const COLUNAS_SNAPSHOT: Record<string, string[]> = {
 };
 
 /**
- * SQL que monta o snapshot_depois dentro do próprio batch da
- * importação: lê as tabelas já atualizadas pelos comandos anteriores
- * da mesma transação, então estado concluída e snapshot nascem
- * juntos — queda entre gravar e fotografar não existe mais.
+ * SQL que monta o snapshot dentro do próprio batch: snapshot_antes
+ * lê as tabelas antes dos comandos de dados e snapshot_depois lê já
+ * atualizadas, na mesma transação — queda entre gravar e fotografar
+ * não existe. Linhas ordenadas por id para a reversão comparar o
+ * estado atual com o snapshot_depois dentro do batch dela.
  */
-function sqlSnapshotDepois(): string {
+function sqlSnapshot(): string {
   const partes = TABELAS_SNAPSHOT.map((tabela) => {
     const objeto = COLUNAS_SNAPSHOT[tabela]
       .map((coluna) => `'${coluna}', ${coluna}`).join(", ");
     // json() ao redor: sem ele o subtipo JSON se perde na subconsulta
     // e a tabela entraria como texto, não como array de linhas.
     return `'${tabela}', json(COALESCE((SELECT json_group_array(` +
-      `json_object(${objeto})) FROM ${tabela}), '[]'))`;
+      `json_object(${objeto})) FROM ` +
+      `(SELECT * FROM ${tabela} ORDER BY id)), '[]'))`;
   });
   return `json_object(${partes.join(", ")})`;
 }
@@ -287,14 +289,14 @@ function historicoStmt(
   env: EnvOffshore, entidadeTipo: string, entidadeId: string, acao: string,
   ator: AtorOffshore, agora: string,
   extra: { campo?: string; antes?: string | null; depois?: string | null;
-    importacaoId?: string | null } = {},
+    importacaoId?: string | null; id?: string } = {},
 ): D1Statement {
   return env.DB.prepare(
     `INSERT INTO offshore_historico
        (id, entidade_tipo, entidade_id, acao, campo, antes, depois,
         autor_id, autor_nome, importacao_id, criado_em)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(crypto.randomUUID(), entidadeTipo, entidadeId, acao,
+  ).bind(extra.id ?? crypto.randomUUID(), entidadeTipo, entidadeId, acao,
     extra.campo ?? "", extra.antes ?? null, extra.depois ?? null,
     ator.id, ator.nome, extra.importacaoId ?? null, agora);
 }
@@ -329,6 +331,8 @@ interface ConferenciaOffshore {
   exigeConfirmacaoRemocao: boolean;
   remocoes: {
     ativos: { removidos: number; antes: number };
+    individuais: { removidos: number; antes: number };
+    agregados: { removidos: number; antes: number };
     projetos: { removidos: number; antes: number };
     cobertura: { removidos: number; antes: number };
   };
@@ -394,10 +398,75 @@ function paresDuplicadosCruzados(
   return pares;
 }
 
-function conferir(
+/**
+ * Identidade que mudou na planilha casa com o registro que já existe,
+ * em vez de criar um novo e remover o antigo: sigla preenchida ou
+ * removida (chave nome: <-> sigla:) e sufixo de duplicado que mudou
+ * porque o campo que distinguia foi corrigido. Só casa com candidato
+ * único e inequívoco (mesmo nome/país normalizados, sigla compatível);
+ * ambíguo continua novo + fila de duplicados. Manual nunca é alvo:
+ * duplicado com manual vai à fila, não sobrescreve o manual.
+ */
+function baseReconciliada(
   base: BaseOffshore, existentes: Linha[], projetosExistentes: Linha[],
-  coberturaExistente: Linha[],
+): BaseOffshore {
+  const reconciliar = <T extends { chave: string; nome: string;
+    pais: string; sigla?: string; campo: string; operadora: string;
+    tipo: string; status: string }>(itens: T[], linhas: Linha[]): T[] => {
+    const chavesLinhas = new Set(linhas.map((linha) => txt(linha.chave)));
+    const reivindicadas = new Set(itens
+      .filter((item) => chavesLinhas.has(item.chave))
+      .map((item) => item.chave));
+    const semSufixo = (chave: string) => chave.split("#")[0];
+    return itens.map((item) => {
+      if (chavesLinhas.has(item.chave)) return item;
+      const candidatos = linhas.filter((linha) =>
+        linha.ativo === 1 && !linha.mesclado_em_id &&
+        !txt(linha.chave).startsWith("manual:") &&
+        !reivindicadas.has(txt(linha.chave)) &&
+        txt(linha.nome_norm) === normalizarOffshore(item.nome) &&
+        normalizarOffshore(txt(linha.pais)) ===
+          normalizarOffshore(item.pais) &&
+        (item.sigla === undefined || ehAusente(item.sigla) ||
+          ehAusente(txt(linha.sigla)) ||
+          normalizarOffshore(item.sigla) ===
+            normalizarOffshore(txt(linha.sigla))));
+      if (candidatos.length === 0) return item;
+      const pontuar = (linha: Linha) =>
+        (semSufixo(txt(linha.chave)) === semSufixo(item.chave) ? 4 : 0) +
+        (item.sigla && !ehAusente(item.sigla) &&
+          normalizarOffshore(item.sigla) ===
+            normalizarOffshore(txt(linha.sigla)) ? 3 : 0) +
+        (normalizarOffshore(txt(linha.campo)) ===
+          normalizarOffshore(item.campo) ? 2 : 0) +
+        (normalizarOffshore(txt(linha.operadora)) ===
+          normalizarOffshore(item.operadora) ? 1 : 0) +
+        (normalizarOffshore(txt(linha.tipo)) ===
+          normalizarOffshore(item.tipo) ? 1 : 0) +
+        (normalizarOffshore(txt(linha.status)) ===
+          normalizarOffshore(item.status) ? 1 : 0);
+      const ordenados = [...candidatos]
+        .sort((a, b) => pontuar(b) - pontuar(a));
+      if (ordenados.length > 1 &&
+          pontuar(ordenados[0]) === pontuar(ordenados[1])) {
+        return item;
+      }
+      reivindicadas.add(txt(ordenados[0].chave));
+      return { ...item, chave: txt(ordenados[0].chave) };
+    });
+  };
+  return {
+    ...base,
+    ativos: reconciliar(base.ativos, existentes),
+    projetos: reconciliar(base.projetos, projetosExistentes),
+  };
+}
+
+function conferir(
+  baseBruta: BaseOffshore, existentes: Linha[],
+  projetosExistentes: Linha[], coberturaExistente: Linha[],
 ): ConferenciaOffshore {
+  const base = baseReconciliada(baseBruta, existentes, projetosExistentes);
   const COLUNAS_PROJETO: [string, string][] = [
     ["nome", "nome"], ["pais", "pais"], ["tipo", "tipo"],
     ["campo", "campo"], ["operadora", "operadora"], ["epc", "epc"],
@@ -420,6 +489,9 @@ function conferir(
   const alterados: ItemDiff[] = [];
   const conflitos: ItemDiff[] = [];
   let inalterados = 0;
+  const chavesDaBase = new Set(base.ativos.map((ativo) => ativo.chave));
+  const chavesProjetoDaBase = new Set(
+    base.projetos.map((projeto) => projeto.chave));
   for (const ativo of base.ativos) {
     const existente = porChave.get(ativo.chave);
     if (!existente) {
@@ -428,26 +500,29 @@ function conferir(
       continue;
     }
     if (existente.mesclado_em_id) {
-      // Atualização de registro mesclado nunca é silenciosa: aparece
-      // como conflito; manter-Hub ignora, usar-planilha atualiza o
-      // principal (o secundário não muda).
-      const diferencas = diferencasAtivo(existente, ativo);
-      if (diferencas.length === 0) { inalterados += 1; continue; }
       const principal = porId.get(txt(existente.mesclado_em_id));
+      // Principal também está na planilha: a linha dele governa e a
+      // mesclada não sobrescreve nem gera conflito duplicado.
+      if (principal && chavesDaBase.has(txt(principal.chave))) {
+        inalterados += 1;
+        continue;
+      }
+      // Diff completo contra o principal (antes = principal): campo
+      // não mostrado não é sobrescrito em silêncio. Conflito só do
+      // campo manual do principal que diverge, mais o aviso mesclado.
+      const diferencas = principal
+        ? diferencasAtivo(principal, ativo)
+        : diferencasAtivo(existente, ativo);
+      if (diferencas.length === 0) { inalterados += 1; continue; }
       const manuaisPrincipal = principal
         ? listaJson(principal.campos_manuais_json) : [];
-      const doPrincipal = principal
-        ? diferencasAtivo(principal, ativo)
-          .filter((d) => manuaisPrincipal.includes(d.campo))
-        : [];
-      const camposVistos = new Set(diferencas.map((d) => d.campo));
-      const todas = [...diferencas,
-        ...doPrincipal.filter((d) => !camposVistos.has(d.campo))];
       const item = { chave: ativo.chave, nome: ativo.nome, pais: ativo.pais,
-        diferencas: todas,
-        conflitos: [...todas, { campo: "mesclado",
-          antes: "registro mesclado no Hub",
-          depois: "usar-planilha atualiza o principal" }] };
+        diferencas,
+        conflitos: [
+          ...diferencas.filter((d) => manuaisPrincipal.includes(d.campo)),
+          { campo: "mesclado", antes: "registro mesclado no Hub",
+            depois: "decisão atualiza o principal" },
+        ] };
       alterados.push(item);
       conflitos.push(item);
       continue;
@@ -503,6 +578,19 @@ function conferir(
   const ativosAntes = existentes
     .filter((linha) => linha.ativo === 1 && !linha.mesclado_em_id &&
       !ehManual(linha)).length;
+  // Trava por categoria: agregado não dilui remoção de individual
+  // (nem o contrário). Protegido decidido conta na sua categoria.
+  const removidosPorTipo = (tipoRegistro: string) => {
+    const removidosTipo = existentes.filter((linha) =>
+      linha.ativo === 1 && !linha.mesclado_em_id && !ehManual(linha) &&
+      !principaisRepresentados.has(txt(linha.id)) &&
+      !chavesNovas.has(txt(linha.chave)) &&
+      txt(linha.tipo_registro) === tipoRegistro).length;
+    const antesTipo = existentes.filter((linha) =>
+      linha.ativo === 1 && !linha.mesclado_em_id && !ehManual(linha) &&
+      txt(linha.tipo_registro) === tipoRegistro).length;
+    return { removidos: removidosTipo, antes: antesTipo };
+  };
 
   const projetoPorChave = new Map(
     projetosExistentes.map((linha) => [txt(linha.chave), linha]));
@@ -519,23 +607,24 @@ function conferir(
       continue;
     }
     if (existente.mesclado_em_id) {
-      const diferencas = diferencasProjeto(existente, projeto);
-      if (diferencas.length === 0) { projetosIguais += 1; continue; }
       const principal = projetoPorId.get(txt(existente.mesclado_em_id));
+      if (principal && chavesProjetoDaBase.has(txt(principal.chave))) {
+        projetosIguais += 1;
+        continue;
+      }
+      const diferencas = principal
+        ? diferencasProjeto(principal, projeto)
+        : diferencasProjeto(existente, projeto);
+      if (diferencas.length === 0) { projetosIguais += 1; continue; }
       const manuaisPrincipal = principal
         ? listaJson(principal.campos_manuais_json) : [];
-      const doPrincipal = principal
-        ? diferencasProjeto(principal, projeto)
-          .filter((d) => manuaisPrincipal.includes(d.campo))
-        : [];
-      const camposVistos = new Set(diferencas.map((d) => d.campo));
-      const todas = [...diferencas,
-        ...doPrincipal.filter((d) => !camposVistos.has(d.campo))];
       const item = { chave: projeto.chave, nome: projeto.nome,
-        pais: projeto.pais, diferencas: todas,
-        conflitos: [...todas, { campo: "mesclado",
-          antes: "registro mesclado no Hub",
-          depois: "usar-planilha atualiza o principal" }] };
+        pais: projeto.pais, diferencas,
+        conflitos: [
+          ...diferencas.filter((d) => manuaisPrincipal.includes(d.campo)),
+          { campo: "mesclado", antes: "registro mesclado no Hub",
+            depois: "decisão atualiza o principal" },
+        ] };
       projetosAlterados.push(item);
       conflitos.push(item);
       continue;
@@ -619,6 +708,8 @@ function conferir(
   const remocoes = {
     ativos: { removidos: removidos.length + protegidosAtivos,
       antes: ativosAntes },
+    individuais: removidosPorTipo("ativo"),
+    agregados: removidosPorTipo("agregado"),
     projetos: { removidos: projetosRemovidos.length + protegidosProjetos,
       antes: projetosAntes },
     cobertura: { removidos: coberturaRemovidos.length,
@@ -627,10 +718,13 @@ function conferir(
   const percentualDe = (r: { removidos: number; antes: number }) =>
     r.antes === 0 ? 0 : (r.removidos / r.antes) * 100;
   const percentualRemocao = Math.round(
-    Math.max(percentualDe(remocoes.ativos), percentualDe(remocoes.projetos),
+    Math.max(percentualDe(remocoes.individuais),
+      percentualDe(remocoes.agregados), percentualDe(remocoes.projetos),
       percentualDe(remocoes.cobertura)) * 100) / 100;
-  const exigeConfirmacaoRemocao = Object.values(remocoes)
-    .some((r) => r.antes > 0 && r.removidos * 5 > r.antes);
+  const exigeConfirmacaoRemocao = [
+    remocoes.individuais, remocoes.agregados, remocoes.projetos,
+    remocoes.cobertura,
+  ].some((r) => r.antes > 0 && r.removidos * 5 > r.antes);
 
   const pares = duplicadosPotenciais(base.ativos);
   const cruzados = paresDuplicadosCruzados(
@@ -742,6 +836,29 @@ async function hashConferencia(
     .map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** Enfileira par sem duplicar em nenhuma ordem, mesmo em corrida. */
+function filaDuplicadoStmt(
+  env: EnvOffshore, entidade: string, principalId: string,
+  secundarioId: string, motivo: string, agora: string,
+  snapPrincipal: unknown = {}, snapSecundario: unknown = {},
+): D1Statement {
+  return env.DB.prepare(
+    `INSERT INTO offshore_duplicados
+       (id, entidade_tipo, principal_id, secundario_id, motivo, estado,
+        snapshot_principal_json, snapshot_secundario_json,
+        criado_em, atualizado_em)
+     SELECT ?, ?, ?, ?, ?, 'pendente', ?, ?, ?, ?
+     WHERE NOT EXISTS (
+       SELECT 1 FROM offshore_duplicados
+       WHERE entidade_tipo = ? AND
+         ((principal_id = ? AND secundario_id = ?) OR
+          (principal_id = ? AND secundario_id = ?)))`,
+  ).bind(crypto.randomUUID(), entidade, principalId, secundarioId, motivo,
+    JSON.stringify(snapPrincipal ?? {}),
+    JSON.stringify(snapSecundario ?? {}), agora, agora,
+    entidade, principalId, secundarioId, secundarioId, principalId);
+}
+
 export function criarAtenderInteligencia(deps: Deps) {
   const { json, erro, lerCorpo, nivel } = deps;
 
@@ -803,11 +920,21 @@ export function criarAtenderInteligencia(deps: Deps) {
           : Math.round((oficiais / individuais.length) * 1000) / 10,
         percentualNaoVerificado: confiancasIndividuais.length === 0 ? 0
           : Math.round((naoVerificados / confiancasIndividuais.length) * 1000) / 10,
-        duplicadosPendentes: pendentes.length,
+        // Comercial não vê fila de duplicados nem a contagem dela.
+        duplicadosPendentes: nivelAtor === "comercial"
+          ? 0 : pendentes.length,
+        // Preenchido sem evidência (confiança Não verificado ou sem
+        // linha de confiança) também é não verificado, não fato.
         frictapeNaoVerificado: individuais.filter((linha) =>
-          ehAusente(txt(linha.frictape_instalada))).length,
+          ehAusente(txt(linha.frictape_instalada)) ||
+          !(confiancaPorAtivo.get(txt(linha.id)) ?? []).some((item) =>
+            txt(item.campo) === "frictapeInstalada" &&
+            txt(item.nivel) !== "Não verificado")).length,
         helideckNaoVerificado: individuais.filter((linha) =>
-          ehAusente(txt(linha.helideck))).length,
+          ehAusente(txt(linha.helideck)) ||
+          !(confiancaPorAtivo.get(txt(linha.id)) ?? []).some((item) =>
+            txt(item.campo) === "helideck" &&
+            txt(item.nivel) !== "Não verificado")).length,
         semSigla: individuais.filter((linha) =>
           ehAusente(txt(linha.sigla))).length,
         dataReferencia: ultima ? txt(ultima.data_referencia) : "",
@@ -850,12 +977,20 @@ export function criarAtenderInteligencia(deps: Deps) {
             projetos.find((p) => txt(p.id) === txt(linha.principal_id));
           const secundario = ativos.find((a) => txt(a.id) === txt(linha.secundario_id)) ??
             projetos.find((p) => txt(p.id) === txt(linha.secundario_id));
+          // Card mostra todos os campos divergentes, inclusive
+          // comercial e tipo de registro: nada é copiado sem aparecer.
           const resumir = (item: Linha | undefined) => item ? {
-            id: txt(item.id), nome: txt(item.nome), pais: txt(item.pais),
-            campo: txt(item.campo), operadora: txt(item.operadora),
-            tipo: txt(item.tipo), status: txt(item.status),
-            sigla: txt(item.sigla), fonteNome: txt(item.fonte_nome),
+            id: txt(item.id),
+            ...Object.fromEntries(COLUNAS_ATIVO.map(([campo, coluna]) =>
+              [campo, item[coluna] ?? ""])),
+            epc: txt(item.epc), primeiroOleo: txt(item.primeiro_oleo),
+            acaoSugerida: txt(item.acao_sugerida),
+            fonteNome: txt(item.fonte_nome),
             fonteUrl: txt(item.fonte_url),
+            prioridadeManual: txt(item.prioridade_manual),
+            justificativaManual: txt(item.justificativa_manual),
+            proximaAcao: txt(item.proxima_acao),
+            observacoes: txt(item.observacoes),
             ativo: item.ativo === 1,
             mescladoEmId: item.mesclado_em_id ?? null,
           } : null;
@@ -941,7 +1076,7 @@ export function criarAtenderInteligencia(deps: Deps) {
     const chaves = Object.keys(corpo);
     const desconhecidas = chaves.filter((chave) =>
       !estrutura.includes(chave) && !CAMPOS_COMERCIAIS.includes(chave) &&
-      chave !== "ativo");
+      chave !== "ativo" && chave !== "atualizadoEmEsperado");
     if (desconhecidas.length > 0) {
       return erro(`Campo não permitido: ${desconhecidas[0]}.`, 400);
     }
@@ -959,7 +1094,9 @@ export function criarAtenderInteligencia(deps: Deps) {
     const problema = validarComercial(prioridade, justificativa);
     if (problema) return erro(problema, 400);
     for (const chave of chaves) {
-      if (chave === "ativo") {
+      if (chave === "atualizadoEmEsperado") {
+        continue;
+      } else if (chave === "ativo") {
         if (typeof corpo.ativo !== "boolean") return erro("Ativo deve ser sim ou não.", 400);
       } else if (chave === "anoInicio" || chave === "anosOperacao") {
         const faixa = chave === "anoInicio" ? [1900, 2200] : [0, 200];
@@ -999,20 +1136,50 @@ export function criarAtenderInteligencia(deps: Deps) {
       return erro(
         "Registro mesclado não é editado; edite o principal.", 409);
     }
+    // Pré-condição de edição concorrente: quem abriu a tela antes de
+    // outra gravação não sobrescreve sem ver o valor novo.
+    if ("atualizadoEmEsperado" in corpo &&
+        (typeof corpo.atualizadoEmEsperado !== "string" ||
+          corpo.atualizadoEmEsperado !== txt(atual.atualizado_em))) {
+      return erro(
+        "Este registro mudou depois que você abriu a tela. " +
+        "Recarregue e confira antes de salvar; nada foi salvo.",
+        409);
+    }
+    for (const campoAno of ["frictapeAno", "vidaEstimadaAte"]) {
+      if (campoAno in corpo && !anoTextualValido(txt(corpo[campoAno]))) {
+        return erro(
+          `Campo inválido: ${campoAno} deve ser ano de 4 dígitos ` +
+          "entre 1900 e 2200, vazio ou placeholder.",
+          400);
+      }
+    }
 
     const agora = new Date().toISOString();
     const atribuicoes: string[] = [];
     const valores: unknown[] = [];
     const manuais = new Set(listaJson(atual.campos_manuais_json));
     const comandos: D1Statement[] = [];
+    const sentinelaId = crypto.randomUUID();
+    let sentinelaUsada = false;
+    const historicoEdicao = (
+      acao: string, extra: { campo?: string; antes?: string | null;
+        depois?: string | null } = {},
+    ) => {
+      const stmt = historicoStmt(env, entidade, id, acao, ator, agora,
+        { ...extra, id: sentinelaUsada ? undefined : sentinelaId });
+      sentinelaUsada = true;
+      return stmt;
+    };
     for (const chave of chaves) {
+      if (chave === "atualizadoEmEsperado") continue;
       if (chave === "ativo") {
         if ((atual.ativo === 1) === corpo.ativo) continue;
         atribuicoes.push("ativo = ?");
         valores.push(corpo.ativo ? 1 : 0);
         manuais.add("ativo");
-        comandos.push(historicoStmt(env, entidade, id,
-          corpo.ativo ? "reativado" : "inativado", ator, agora));
+        comandos.push(historicoEdicao(
+          corpo.ativo ? "reativado" : "inativado"));
         continue;
       }
       const coluna = COLUNA_COMERCIAL[chave] ?? colunaEstrutura[chave];
@@ -1052,9 +1219,8 @@ export function criarAtenderInteligencia(deps: Deps) {
         }
         atribuicoes.push("chave = ?");
         valores.push(chaveNova);
-        comandos.push(historicoStmt(env, entidade, id, "edicao", ator,
-          agora, { campo: "chave", antes: txt(atual.chave),
-            depois: chaveNova }));
+        comandos.push(historicoEdicao("edicao",
+          { campo: "chave", antes: txt(atual.chave), depois: chaveNova }));
       }
     }
     if ("nome" in corpo) {
@@ -1074,10 +1240,45 @@ export function criarAtenderInteligencia(deps: Deps) {
       valores.push(statusGrupo(txt(corpo.status)));
     }
     atribuicoes.push("campos_manuais_json = ?", "atualizado_em = ?");
-    valores.push(JSON.stringify([...manuais]), agora, id);
+    valores.push(JSON.stringify([...manuais]), agora, id,
+      txt(atual.atualizado_em));
     comandos.unshift(env.DB.prepare(
-      `UPDATE ${tabela} SET ${atribuicoes.join(", ")} WHERE id = ?`,
+      `UPDATE ${tabela} SET ${atribuicoes.join(", ")}
+       WHERE id = ? AND atualizado_em = ?`,
     ).bind(...valores));
+    // Guarda: edição concorrente faz o UPDATE condicional não atingir
+    // o registro; repetir o id do histórico aborta o batch inteiro
+    // (histórico/confiança/fila não gravam sem a edição).
+    comandos.push(env.DB.prepare(
+      `INSERT INTO offshore_historico
+         (id, entidade_tipo, entidade_id, acao, autor_nome, criado_em)
+       SELECT ?, ?, ?, 'edicao', ?, ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM ${tabela} WHERE id = ? AND atualizado_em = ?)`,
+    ).bind(sentinelaId, entidade, id, ator.nome, agora, id, agora));
+    // Edição que cria duplicado (nome/país/sigla) enfileira todos os
+    // pares normalizados, não só o primeiro.
+    if (["nome", "pais", "sigla"].some((campo) => campo in corpo)) {
+      const efetivoNome = "nome" in corpo ? txt(corpo.nome) : txt(atual.nome);
+      const efetivoPais = "pais" in corpo ? txt(corpo.pais) : txt(atual.pais);
+      const efetivaSigla = entidade === "ativo"
+        ? ("sigla" in corpo ? txt(corpo.sigla) : txt(atual.sigla)) : "";
+      const outros = (await todasLinhas(env, tabela)).filter((linha) =>
+        txt(linha.id) !== id && linha.ativo === 1 && !linha.mesclado_em_id);
+      const pares = duplicadosPotenciais([
+        { chave: id, nome: efetivoNome, pais: efetivoPais,
+          sigla: efetivaSigla },
+        ...outros.map((linha) => ({
+          chave: txt(linha.id), nome: txt(linha.nome),
+          pais: txt(linha.pais), sigla: txt(linha.sigla),
+        })),
+      ]).filter((par) => par.chaveA === id || par.chaveB === id);
+      for (const par of pares) {
+        const outroId = par.chaveA === id ? par.chaveB : par.chaveA;
+        comandos.push(filaDuplicadoStmt(env, entidade, outroId, id,
+          `Edição criou duplicado potencial: ${par.motivo}`, agora));
+      }
+    }
     // Editar estrutura recalcula a confiança do ativo: valor/fonte
     // novos não herdam o nível calculado para o valor antigo.
     if (entidade === "ativo" &&
@@ -1090,7 +1291,19 @@ export function criarAtenderInteligencia(deps: Deps) {
       comandos.push(...confiancaStmts(
         env, id, efetivo as unknown as AtivoPlanilha, agora));
     }
-    await env.DB.batch(comandos);
+    try {
+      await env.DB.batch(comandos);
+    } catch (problema) {
+      const mensagem = problema instanceof Error
+        ? problema.message : String(problema);
+      if (/constraint|unique/i.test(mensagem)) {
+        return erro(
+          "Este registro mudou depois que você abriu a tela. " +
+          "Recarregue e confira antes de salvar; nada foi salvo.",
+          409);
+      }
+      throw problema;
+    }
     return json({ aviso: "Salvo." });
   }
 
@@ -1124,9 +1337,32 @@ export function criarAtenderInteligencia(deps: Deps) {
     }
     const camposTexto = entidade === "ativo"
       ? ["campo", "operadora", "om", "proprietario", "tipo", "status",
-        "sigla", "helideck", "frictapeInstalada", "fonteNome", "fonteUrl"]
+        "sigla", "helideck", "frictapeInstalada", "frictapeAno",
+        "vidaEstimadaAte", "fonteNome", "fonteUrl"]
       : ["tipo", "campo", "operadora", "epc", "status", "primeiroOleo",
         "acaoSugerida", "fonteNome", "fonteUrl"];
+    // Campo desconhecido é recusado, nunca ignorado em silêncio
+    // (anoInicio digitado e descartado era o sintoma).
+    const permitidosManual = new Set([
+      "nome", "pais", "tipoRegistro", "anoInicio", "anosOperacao",
+      ...camposTexto,
+    ]);
+    const desconhecidoManual = Object.keys(corpo)
+      .find((campo) => !permitidosManual.has(campo));
+    if (desconhecidoManual) {
+      return erro(`Campo não permitido: ${desconhecidoManual}.`, 400);
+    }
+    if (entidade === "projeto" &&
+        ("anoInicio" in corpo || "anosOperacao" in corpo ||
+          "tipoRegistro" in corpo)) {
+      return erro(
+        "Projeto manual não tem anoInicio/anosOperacao/tipoRegistro.", 400);
+    }
+    for (const campoAno of ["frictapeAno", "vidaEstimadaAte"]) {
+      if (campoAno in corpo && !anoTextualValido(txt(corpo[campoAno]))) {
+        return erro(`Campo inválido: ${campoAno}.`, 400);
+      }
+    }
     for (const campo of [...camposTexto, "nome", "pais"]) {
       if (campo in corpo &&
           (typeof corpo[campo] !== "string" ||
@@ -1148,18 +1384,21 @@ export function criarAtenderInteligencia(deps: Deps) {
     // Todo campo preenchido à mão é manual (protegido na importação),
     // não só nome/país.
     const manuais = ["nome", "pais", ...camposTexto.filter((campo) =>
-      txt(corpo[campo]).trim())];
+      txt(corpo[campo]).trim()),
+      ...(["anoInicio", "anosOperacao"] as const).filter((campo) =>
+        corpo[campo] !== undefined && corpo[campo] !== null)];
     const comandos: D1Statement[] = [];
     if (entidade === "ativo") {
       comandos.push(env.DB.prepare(
         `INSERT INTO offshore_ativos
            (id, chave, tipo_registro, nome, nome_norm, pais, campo,
             operadora, operadora_norm, om, proprietario, tipo, tipo_norm,
-            status, status_grupo, sigla, helideck, frictape_instalada,
+            status, status_grupo, ano_inicio, anos_operacao, sigla,
+            helideck, frictape_instalada, frictape_ano, vida_estimada_ate,
             fonte_nome, fonte_url, campos_manuais_json, criado_em,
             atualizado_em)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                 ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                 ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(id, chave,
         corpo.tipoRegistro === "agregado" ? "agregado" : "ativo",
         nome, normalizarOffshore(nome), pais, txt(corpo.campo),
@@ -1167,8 +1406,10 @@ export function criarAtenderInteligencia(deps: Deps) {
         txt(corpo.om), txt(corpo.proprietario),
         txt(corpo.tipo), tipoNormalizado(txt(corpo.tipo)),
         txt(corpo.status), statusGrupo(txt(corpo.status)),
+        corpo.anoInicio ?? null, corpo.anosOperacao ?? null,
         txt(corpo.sigla), txt(corpo.helideck),
-        txt(corpo.frictapeInstalada), txt(corpo.fonteNome),
+        txt(corpo.frictapeInstalada), txt(corpo.frictapeAno),
+        txt(corpo.vidaEstimadaAte), txt(corpo.fonteNome),
         txt(corpo.fonteUrl), JSON.stringify(manuais), agora, agora));
       // Manual sem fonte não finge confiança: pendências visíveis.
       const sintetico = {
@@ -1200,41 +1441,25 @@ export function criarAtenderInteligencia(deps: Deps) {
     }
     comandos.push(historicoStmt(env, entidade, id, "criado-manual", ator,
       agora, { depois: nome }));
-    // Manual com mesmo nome/país de registro existente entra na fila de
-    // duplicados em vez de duplicar em silêncio.
+    // Manual duplicado de existente(s) entra na fila para TODOS os
+    // pares normalizados (nome/país ou sigla/país), não só o primeiro.
     const tabela = entidade === "ativo" ? "offshore_ativos" : "offshore_projetos";
-    const candidatosGemeo = await env.DB.prepare(
-      entidade === "ativo"
-        ? `SELECT id, pais, sigla, nome_norm FROM ${tabela}
-           WHERE mesclado_em_id IS NULL AND ativo = 1 AND
-             (nome_norm = ? OR sigla = ?)
-           ORDER BY criado_em`
-        : `SELECT id, pais, '' AS sigla, nome_norm FROM ${tabela}
-           WHERE mesclado_em_id IS NULL AND ativo = 1 AND nome_norm = ?
-           ORDER BY criado_em`,
-    ).bind(...(entidade === "ativo"
-      ? [normalizarOffshore(nome), txt(corpo.sigla)]
-      : [normalizarOffshore(nome)])).all<Linha>()
-      .then((r) => r.results);
-    // Mesmo nome no mesmo país, ou mesma sigla real no mesmo país.
-    const gemeo = candidatosGemeo.find((linha) =>
-      normalizarOffshore(txt(linha.pais)) === normalizarOffshore(pais) &&
-      (txt(linha.nome_norm) === normalizarOffshore(nome) ||
-        (entidade === "ativo" && !ehAusente(txt(corpo.sigla)) &&
-          !ehAusente(txt(linha.sigla)) &&
-          normalizarOffshore(txt(linha.sigla)) ===
-            normalizarOffshore(txt(corpo.sigla))))) ?? null;
-    if (gemeo) {
-      comandos.push(env.DB.prepare(
-        `INSERT INTO offshore_duplicados
-           (id, entidade_tipo, principal_id, secundario_id, motivo, estado,
-            criado_em, atualizado_em)
-         VALUES (?, ?, ?, ?, ?, 'pendente', ?, ?)
-         ON CONFLICT(entidade_tipo, principal_id, secundario_id) DO NOTHING`,
-      ).bind(crypto.randomUUID(), entidade, txt(gemeo.id), id,
-        `Registro manual duplicado de existente (${nome}, ${pais}).`,
-        agora, agora));
+    const existentesManual = (await todasLinhas(env, tabela)).filter(
+      (linha) => linha.ativo === 1 && !linha.mesclado_em_id);
+    const paresManual = duplicadosPotenciais([
+      { chave: id, nome, pais, sigla: txt(corpo.sigla) },
+      ...existentesManual.map((linha) => ({
+        chave: txt(linha.id), nome: txt(linha.nome),
+        pais: txt(linha.pais), sigla: txt(linha.sigla),
+      })),
+    ]).filter((par) => par.chaveA === id || par.chaveB === id);
+    for (const par of paresManual) {
+      const outroId = par.chaveA === id ? par.chaveB : par.chaveA;
+      comandos.push(filaDuplicadoStmt(env, entidade, outroId, id,
+        `Registro manual duplicado de existente: ${par.motivo}`,
+        agora));
     }
+    const gemeo = paresManual.length > 0;
     await env.DB.batch(comandos);
     return json({
       id,
@@ -1246,7 +1471,7 @@ export function criarAtenderInteligencia(deps: Deps) {
 
   async function aplicarImportacao(
     env: EnvOffshore, ator: AtorOffshore, importacaoId: string,
-    base: BaseOffshore, decisoes: Record<string, string>,
+    baseBruta: BaseOffshore, decisoes: Record<string, string>,
     hashEsperado: string,
   ): Promise<ConferenciaOffshore | { erro: string }> {
     const agora = new Date().toISOString();
@@ -1255,14 +1480,15 @@ export function criarAtenderInteligencia(deps: Deps) {
       todasLinhas(env, "offshore_projetos"),
       todasLinhas(env, "offshore_cobertura"),
     ]);
+    const base = baseReconciliada(
+      baseBruta, existentes, projetosExistentes);
     const conferencia = conferir(base, existentes, projetosExistentes, coberturaExistente);
     // Reconferência na aplicação: edição entre conferir e aplicar muda
     // o diff, o hash não casa e nada grava sem nova conferência.
-    if (hashEsperado !== await hashConferencia(base, conferencia)) {
+    if (hashEsperado !== await hashConferencia(baseBruta, conferencia)) {
       return { erro: "A planilha ou o banco mudou depois da conferência. " +
         "Confira de novo antes de confirmar; nada foi importado." };
     }
-    const antes = await snapshot(env);
     const comandos: D1Statement[] = [];
     const alvos: { tabela: string; id: string }[] = [];
     const conflitosPorChave = new Map<string, Set<string>>();
@@ -1304,16 +1530,25 @@ export function criarAtenderInteligencia(deps: Deps) {
         const principal = porId.get(txt(existente.mesclado_em_id));
         idPorChave.set(ativo.chave,
           principal ? txt(principal.id) : txt(existente.id));
-        const mudou = diferencasAtivo(existente, ativo).length > 0;
-        if (!mudou || decisoes[ativo.chave] !== "usar-planilha") continue;
+        // Principal na planilha governa; linha mesclada não sobrescreve.
+        if (principal && chavesNovas.has(txt(principal.chave))) continue;
+        const diferencas = principal
+          ? diferencasAtivo(principal, ativo)
+          : diferencasAtivo(existente, ativo);
+        if (diferencas.length === 0) continue;
         if (!principal || principal.mesclado_em_id || principal.ativo !== 1) {
           return { erro: "O principal do registro mesclado não está ativo " +
             "para receber a atualização. Nada foi importado." };
         }
-        if (chavesNovas.has(txt(principal.chave))) {
-          return { erro: "A planilha traz o principal e o registro " +
-            "mesclado com valores diferentes. Atualize o principal " +
-            "diretamente ou decida manter o Hub; nada foi importado." };
+        // Manter-Hub preserva só o campo manual do principal; o resto
+        // do diff completo contra o principal é aplicado.
+        const manuaisPrincipal = listaJson(principal.campos_manuais_json);
+        const manterHub = decisoes[ativo.chave] === "manter-hub";
+        const valoresMesclado: Record<string, unknown> = {};
+        for (const [campo, coluna] of COLUNAS_ATIVO) {
+          valoresMesclado[coluna] =
+            manterHub && manuaisPrincipal.includes(campo as string)
+              ? principal[coluna] : ativo[campo];
         }
         const principalId = txt(principal.id);
         const atribuicoes = COLUNAS_ATIVO.map(([, coluna]) => `${coluna} = ?`);
@@ -1324,9 +1559,11 @@ export function criarAtenderInteligencia(deps: Deps) {
              dados_originais_json = ?, ultima_importacao_id = ?,
              atualizado_em = ?
            WHERE id = ? AND atualizado_em = ?`,
-        ).bind(...COLUNAS_ATIVO.map(([campo]) => ativo[campo]),
-          normalizarOffshore(ativo.nome), normalizarOffshore(ativo.operadora),
-          tipoNormalizado(ativo.tipo), statusGrupo(ativo.status),
+        ).bind(...COLUNAS_ATIVO.map(([, coluna]) => valoresMesclado[coluna]),
+          normalizarOffshore(txt(valoresMesclado.nome)),
+          normalizarOffshore(txt(valoresMesclado.operadora)),
+          tipoNormalizado(txt(valoresMesclado.tipo)),
+          statusGrupo(txt(valoresMesclado.status)),
           JSON.stringify(manuaisDepoisDe(principal, ativo.chave)),
           JSON.stringify(ativo.dadosOriginais), importacaoId, agora,
           principalId, txt(principal.atualizado_em)));
@@ -1336,8 +1573,14 @@ export function criarAtenderInteligencia(deps: Deps) {
             depois: `Atualizado via registro mesclado (${ativo.nome}).`,
             importacaoId,
           }));
-        comandos.push(...confiancaStmts(env, principalId, ativo, agora));
-        gravarFonte(ativo);
+        const efetivoMesclado: AtivoPlanilha = { ...ativo };
+        for (const [campo, coluna] of COLUNAS_ATIVO) {
+          (efetivoMesclado as unknown as Record<string, unknown>)[campo] =
+            valoresMesclado[coluna];
+        }
+        comandos.push(...confiancaStmts(env, principalId, efetivoMesclado,
+          agora));
+        gravarFonte(efetivoMesclado);
         continue;
       }
       const id = existente ? txt(existente.id) : crypto.randomUUID();
@@ -1474,22 +1717,23 @@ export function criarAtenderInteligencia(deps: Deps) {
         const principal = projetoPorId.get(txt(existente.mesclado_em_id));
         idProjetoPorChave.set(projeto.chave,
           principal ? txt(principal.id) : txt(existente.id));
-        const mudou = COLUNAS_PROJETO_APLICAR.some(([, coluna], indice) =>
-          txt(existente[coluna]) !==
-            txt(projeto[COLUNAS_PROJETO_APLICAR[indice][0]]));
-        if (!mudou || decisoes[projeto.chave] !== "usar-planilha") continue;
+        if (principal && chavesProjeto.has(txt(principal.chave))) continue;
+        const mudou = principal
+          ? COLUNAS_PROJETO_APLICAR.some(([campo, coluna]) =>
+              txt(principal[coluna]) !== txt(projeto[campo]))
+          : COLUNAS_PROJETO_APLICAR.some(([campo, coluna]) =>
+              txt(existente[coluna]) !== txt(projeto[campo]));
+        if (!mudou) continue;
         if (!principal || principal.mesclado_em_id || principal.ativo !== 1) {
           return { erro: "O principal do projeto mesclado não está ativo " +
             "para receber a atualização. Nada foi importado." };
         }
-        if (chavesProjeto.has(txt(principal.chave))) {
-          return { erro: "A planilha traz o principal e o projeto " +
-            "mesclado com valores diferentes. Atualize o principal " +
-            "diretamente ou decida manter o Hub; nada foi importado." };
-        }
+        const manuaisPrincipal = listaJson(principal.campos_manuais_json);
+        const manterHub = decisoes[projeto.chave] === "manter-hub";
         const valores: Record<string, unknown> = {};
         for (const [campo, coluna] of COLUNAS_PROJETO_APLICAR) {
-          valores[coluna] = projeto[campo];
+          valores[coluna] = manterHub && manuaisPrincipal.includes(campo)
+            ? principal[coluna] : projeto[campo];
         }
         atualizarProjeto(principal, projeto, valores,
           manuaisDepoisDe(principal, projeto.chave), null);
@@ -1608,14 +1852,6 @@ export function criarAtenderInteligencia(deps: Deps) {
     }
 
     const paresNaFila = new Set<string>();
-    for (const linha of antes.offshore_duplicados ?? []) {
-      paresNaFila.add(
-        `${txt(linha.entidade_tipo)}|${txt(linha.principal_id)}|` +
-        txt(linha.secundario_id));
-      paresNaFila.add(
-        `${txt(linha.entidade_tipo)}|${txt(linha.secundario_id)}|` +
-        txt(linha.principal_id));
-    }
     const filaDuplicado = (
       entidade: string, principalId: string, secundarioId: string,
       motivo: string, snapPrincipal: unknown, snapSecundario: unknown,
@@ -1625,16 +1861,8 @@ export function criarAtenderInteligencia(deps: Deps) {
       if (paresNaFila.has(par)) return;
       paresNaFila.add(par);
       paresNaFila.add(`${entidade}|${secundarioId}|${principalId}`);
-      comandos.push(env.DB.prepare(
-        `INSERT INTO offshore_duplicados
-           (id, entidade_tipo, principal_id, secundario_id, motivo, estado,
-            snapshot_principal_json, snapshot_secundario_json,
-            criado_em, atualizado_em)
-         VALUES (?, ?, ?, ?, ?, 'pendente', ?, ?, ?, ?)
-         ON CONFLICT(entidade_tipo, principal_id, secundario_id) DO NOTHING`,
-      ).bind(crypto.randomUUID(), entidade, principalId, secundarioId, motivo,
-        JSON.stringify(snapPrincipal ?? {}),
-        JSON.stringify(snapSecundario ?? {}), agora, agora));
+      comandos.push(filaDuplicadoStmt(env, entidade, principalId,
+        secundarioId, motivo, agora, snapPrincipal, snapSecundario));
     };
     for (const par of duplicadosPotenciais(base.ativos)) {
       filaDuplicado("ativo", idPorChave.get(par.chaveA) ?? "",
@@ -1674,15 +1902,17 @@ export function criarAtenderInteligencia(deps: Deps) {
          SELECT ?, ? WHERE NOT EXISTS (
            SELECT 1 FROM offshore_importacoes WHERE id = ?)`,
       ).bind(importacaoId, importacaoId, agora, importacaoId),
+      // snapshot_antes montado por SQL aqui, antes dos comandos de
+      // dados do mesmo batch: fotografia e aplicação são atômicas.
       env.DB.prepare(
         `UPDATE offshore_importacoes SET estado = 'concluida',
            concluido_em = ?, data_referencia = ?, totais_json = ?,
-           snapshot_antes_json = ?
+           snapshot_antes_json = ${sqlSnapshot()}
          WHERE id = ? AND estado = 'preparando'`,
       ).bind(agora, base.dataReferencia,
         JSON.stringify({ ...conferencia, metodologia: base.metodologia,
           decisoes }),
-        JSON.stringify(antes), importacaoId),
+        importacaoId),
     ];
     const cauda: D1Statement[] = [
       env.DB.prepare(
@@ -1695,20 +1925,23 @@ export function criarAtenderInteligencia(deps: Deps) {
         ator.nome, importacaoId, agora),
     ];
     if (alvos.length > 0) {
-      // Edição concorrente faz o UPDATE condicional não atingir o
-      // alvo; esta guarda aborta o batch inteiro em vez de gravar
-      // importação parcial por cima da edição.
-      const condicoes = [...new Set(alvos.map((a) => a.tabela))].map(
-        (tabela) => {
-          const ids = alvos.filter((a) => a.tabela === tabela)
-            .map((a) => a.id);
-          return `EXISTS (SELECT 1 FROM ${tabela} WHERE id IN (` +
-            `${ids.map(() => "?").join(", ")}) AND atualizado_em <> ?)`;
-        });
+      // Prova de contagem: todos os alvos distintos precisam estar
+      // atualizados neste batch. UPDATE condicional que não atingiu
+      // (edição concorrente) ou alvo apagado faz a contagem divergir
+      // e o INSERT duplicado aborta a transação inteira.
+      const tabelasAlvo = [...new Set(alvos.map((a) => a.tabela))];
+      const condicoes = tabelasAlvo.map((tabela) => {
+        const ids = [...new Set(alvos.filter((a) => a.tabela === tabela)
+          .map((a) => a.id))];
+        return `(SELECT COUNT(*) FROM ${tabela} WHERE id IN (` +
+          `${ids.map(() => "?").join(", ")}) AND atualizado_em = ?) ` +
+          `<> ${ids.length}`;
+      });
       const bindsGuarda: unknown[] = [];
-      for (const tabela of [...new Set(alvos.map((a) => a.tabela))]) {
+      for (const tabela of tabelasAlvo) {
         bindsGuarda.push(
-          ...alvos.filter((a) => a.tabela === tabela).map((a) => a.id),
+          ...new Set(alvos.filter((a) => a.tabela === tabela)
+            .map((a) => a.id)),
           agora);
       }
       cauda.push(env.DB.prepare(
@@ -1719,7 +1952,7 @@ export function criarAtenderInteligencia(deps: Deps) {
       ).bind(sentinelaId, importacaoId, ator.nome, agora, ...bindsGuarda));
     }
     cauda.push(env.DB.prepare(
-      `UPDATE offshore_importacoes SET snapshot_depois_json = ${sqlSnapshotDepois()}
+      `UPDATE offshore_importacoes SET snapshot_depois_json = ${sqlSnapshot()}
        WHERE id = ? AND estado = 'concluida' AND concluido_em = ?`,
     ).bind(importacaoId, agora));
     cauda.push(env.DB.prepare(
@@ -1755,7 +1988,9 @@ export function criarAtenderInteligencia(deps: Deps) {
       }
       const importacaoId = crypto.randomUUID();
       const agora = new Date().toISOString();
-      await env.DB.batch([
+      // INSERT condicional: corrida de dois preparos de administradores
+      // diferentes não cria dois preparando — quem perde recebe 409.
+      const resultadosInicio = await env.DB.batch([
         env.DB.prepare(
           `UPDATE offshore_importacoes SET estado = 'cancelada'
            WHERE estado = 'preparando' AND iniciado_por = ?`,
@@ -1768,10 +2003,20 @@ export function criarAtenderInteligencia(deps: Deps) {
         env.DB.prepare(
           `INSERT INTO offshore_importacoes
              (id, arquivo_nome, estado, iniciado_por, iniciado_em, totais_json)
-           VALUES (?, ?, 'preparando', ?, ?, ?)`,
+           SELECT ?, ?, 'preparando', ?, ?, ?
+           WHERE NOT EXISTS (
+             SELECT 1 FROM offshore_importacoes
+             WHERE estado = 'preparando' AND iniciado_por <> ?)`,
         ).bind(importacaoId, txt(corpo.arquivoNome).slice(0, 200), ator.id,
-          agora, JSON.stringify({ totalPartes: corpo.totalPartes })),
+          agora, JSON.stringify({ totalPartes: corpo.totalPartes }),
+          ator.id),
       ]);
+      if ((resultadosInicio[2]?.meta.changes ?? 0) === 0) {
+        return erro(
+          "Outro administrador está preparando uma importação. " +
+          "Aguarde ele concluir ou cancelar; nada foi cancelado.",
+          409);
+      }
       return json({ importacaoId });
     }
     const corpo = await lerCorpo(request, LIMITE_PARTE);
@@ -1801,11 +2046,21 @@ export function criarAtenderInteligencia(deps: Deps) {
           Array.isArray(corpo.bloco)) {
         return erro("Parte da planilha inválida.", 400);
       }
-      await env.DB.prepare(
+      // Parte só entra se, no momento da gravação, a importação segue
+      // em preparo e do mesmo dono; sucesso sem efeito vira 409.
+      const gravada = await env.DB.prepare(
         `INSERT INTO offshore_importacao_partes (importacao_id, numero, bloco)
-         VALUES (?, ?, ?)
-         ON CONFLICT(importacao_id, numero) DO UPDATE SET bloco = excluded.bloco`,
-      ).bind(importacaoId, corpo.numero, JSON.stringify(corpo.bloco)).run();
+         SELECT ?, ?, ?
+         WHERE EXISTS (
+           SELECT 1 FROM offshore_importacoes
+           WHERE id = ? AND estado = 'preparando' AND iniciado_por = ?)
+         ON CONFLICT(importacao_id, numero)
+           DO UPDATE SET bloco = excluded.bloco`,
+      ).bind(importacaoId, corpo.numero, JSON.stringify(corpo.bloco),
+        importacaoId, ator.id).run();
+      if ((gravada.meta.changes ?? 0) === 0) {
+        return erro("Esta importação já foi encerrada.", 409);
+      }
       return json({ recebida: corpo.numero });
     }
     if (resto === "/importar/cancelar") {
@@ -1814,15 +2069,24 @@ export function criarAtenderInteligencia(deps: Deps) {
       if (txt(importacao.estado) !== "preparando") {
         return json({ jaEncerrada: true, estado: txt(importacao.estado) });
       }
-      await env.DB.batch([
-        env.DB.prepare(
-          "DELETE FROM offshore_importacao_partes WHERE importacao_id = ?",
-        ).bind(importacaoId),
+      const resultadosCancelar = await env.DB.batch([
         env.DB.prepare(
           `UPDATE offshore_importacoes SET estado = 'cancelada'
            WHERE id = ? AND estado = 'preparando' AND iniciado_por = ?`,
         ).bind(importacaoId, ator.id),
+        env.DB.prepare(
+          `DELETE FROM offshore_importacao_partes
+           WHERE importacao_id = ? AND EXISTS (
+             SELECT 1 FROM offshore_importacoes
+             WHERE id = ? AND estado = 'cancelada' AND iniciado_por = ?)`,
+        ).bind(importacaoId, importacaoId, ator.id),
       ]);
+      if ((resultadosCancelar[0]?.meta.changes ?? 0) === 0) {
+        const atual = await env.DB.prepare(
+          "SELECT estado FROM offshore_importacoes WHERE id = ?",
+        ).bind(importacaoId).first<Linha>();
+        return json({ jaEncerrada: true, estado: txt(atual?.estado) });
+      }
       return json({ cancelada: true });
     }
     if (resto === "/importar/confirmar" &&
@@ -1912,7 +2176,8 @@ export function criarAtenderInteligencia(deps: Deps) {
         const r = conferencia.remocoes;
         return erro(
           `A planilha remove acima de 20% em alguma categoria ` +
-          `(ativos ${r.ativos.removidos}/${r.ativos.antes}, ` +
+          `(individuais ${r.individuais.removidos}/${r.individuais.antes}, ` +
+          `agregados ${r.agregados.removidos}/${r.agregados.antes}, ` +
           `projetos ${r.projetos.removidos}/${r.projetos.antes}, ` +
           `cobertura ${r.cobertura.removidos}/${r.cobertura.antes}). ` +
           "Confirme a remoção separadamente; nada foi importado.",
@@ -2013,7 +2278,29 @@ export function criarAtenderInteligencia(deps: Deps) {
         409,
       );
     }
-    const comandos: D1Statement[] = [];
+    const agoraReversao = new Date().toISOString();
+    const comandos: D1Statement[] = [
+      // Guarda atômica dentro do batch: se entre a conferência acima
+      // e este batch houve edição, mesclagem ou outra importação
+      // concluída, o INSERT duplicado aborta tudo — reversão nunca
+      // apaga trabalho concorrente. Compara o estado atual (SQL,
+      // ordenado por id) com o snapshot_depois gravado.
+      env.DB.prepare(
+        `INSERT INTO offshore_importacoes (id, iniciado_em)
+         SELECT id, iniciado_em FROM offshore_importacoes
+         WHERE id = ? AND (
+           estado <> 'concluida' OR concluido_em IS NOT ? OR
+           snapshot_antes_json IS NULL OR snapshot_depois_json IS NULL OR
+           ${sqlSnapshot()} <> snapshot_depois_json OR
+           EXISTS (
+             SELECT 1 FROM offshore_importacoes outra
+             WHERE outra.estado = 'concluida' AND outra.id <> ? AND
+               (outra.concluido_em > offshore_importacoes.concluido_em OR
+                (outra.concluido_em = offshore_importacoes.concluido_em AND
+                 outra.id > ?))))`,
+      ).bind(txt(importacao.id), txt(importacao.concluido_em),
+        txt(importacao.id), txt(importacao.id)),
+    ];
     for (const tabela of [...TABELAS_SNAPSHOT].reverse()) {
       comandos.push(env.DB.prepare(`DELETE FROM ${tabela}`).bind());
     }
@@ -2026,15 +2313,29 @@ export function criarAtenderInteligencia(deps: Deps) {
         ).bind(...colunas.map((coluna) => linha[coluna])));
       }
     }
-    const agora = new Date().toISOString();
+    const agora = agoraReversao;
     comandos.push(env.DB.prepare(
       `UPDATE offshore_importacoes SET estado = 'revertida',
-         revertido_por = ?, revertido_em = ? WHERE id = ?`,
-    ).bind(ator.id, agora, txt(importacao.id)));
+         revertido_por = ?, revertido_em = ?
+       WHERE id = ? AND estado = 'concluida' AND concluido_em IS ?`,
+    ).bind(ator.id, agora, txt(importacao.id),
+      txt(importacao.concluido_em)));
     comandos.push(historicoStmt(env, "importacao", txt(importacao.id),
       "importacao-revertida", ator, agora,
       { importacaoId: txt(importacao.id) }));
-    await env.DB.batch(comandos);
+    try {
+      await env.DB.batch(comandos);
+    } catch (problema) {
+      const mensagem = problema instanceof Error
+        ? problema.message : String(problema);
+      if (/constraint|unique/i.test(mensagem)) {
+        return erro(
+          "Houve mudança depois desta importação; reverter apagaria " +
+          "esse trabalho. Nada foi revertido.",
+          409);
+      }
+      throw problema;
+    }
     return json({ aviso: "Importação revertida para o estado anterior." });
   }
 
@@ -2048,8 +2349,11 @@ export function criarAtenderInteligencia(deps: Deps) {
     const corpo = await lerCorpo(request);
     if (corpo instanceof Response) return corpo;
     const justificativa = txt(corpo.justificativa).trim();
-    if (justificativa.length < 3) {
-      return erro("Justificativa é obrigatória para decidir o duplicado.", 400);
+    if (justificativa.length < 3 || ehAusente(justificativa)) {
+      return erro(
+        "Justificativa real é obrigatória para decidir o duplicado " +
+        "(placeholder não é justificativa).",
+        400);
     }
     const duplicado = await env.DB.prepare(
       "SELECT * FROM offshore_duplicados WHERE id = ?",
@@ -2060,16 +2364,38 @@ export function criarAtenderInteligencia(deps: Deps) {
     }
     const agora = new Date().toISOString();
     if (acao === "rejeitar") {
-      await env.DB.batch([
-        env.DB.prepare(
-          `UPDATE offshore_duplicados SET estado = 'rejeitado',
-             justificativa = ?, decidido_por = ?, decidido_em = ?,
-             atualizado_em = ? WHERE id = ?`,
-        ).bind(justificativa, ator.id, agora, agora, id),
-        historicoStmt(env, txt(duplicado.entidade_tipo),
-          txt(duplicado.principal_id), "duplicado-rejeitado", ator, agora,
-          { depois: justificativa }),
-      ]);
+      const sentinelaRejeitar = crypto.randomUUID();
+      try {
+        await env.DB.batch([
+          env.DB.prepare(
+            `UPDATE offshore_duplicados SET estado = 'rejeitado',
+               justificativa = ?, decidido_por = ?, decidido_em = ?,
+               atualizado_em = ?
+             WHERE id = ? AND estado = 'pendente' AND atualizado_em = ?`,
+          ).bind(justificativa, ator.id, agora, agora, id,
+            txt(duplicado.atualizado_em)),
+          historicoStmt(env, txt(duplicado.entidade_tipo),
+            txt(duplicado.principal_id), "duplicado-rejeitado", ator, agora,
+            { depois: justificativa, id: sentinelaRejeitar }),
+          env.DB.prepare(
+            `INSERT INTO offshore_historico
+               (id, entidade_tipo, entidade_id, acao, autor_nome, criado_em)
+             SELECT ?, ?, ?, 'duplicado-rejeitado', ?, ?
+             WHERE NOT EXISTS (
+               SELECT 1 FROM offshore_duplicados
+               WHERE id = ? AND estado = 'rejeitado' AND
+                 atualizado_em = ?)`,
+          ).bind(sentinelaRejeitar, txt(duplicado.entidade_tipo),
+            txt(duplicado.principal_id), ator.nome, agora, id, agora),
+        ]);
+      } catch (problema) {
+        const mensagem = problema instanceof Error
+          ? problema.message : String(problema);
+        if (/constraint|unique/i.test(mensagem)) {
+          return erro("Este duplicado já foi decidido.", 409);
+        }
+        throw problema;
+      }
       return json({ aviso: "Duplicado rejeitado; os dois registros ficam." });
     }
     const entidade = txt(duplicado.entidade_tipo) === "projeto"
@@ -2108,17 +2434,27 @@ export function criarAtenderInteligencia(deps: Deps) {
     }
     const campos = (typeof corpo.campos === "object" && corpo.campos !== null
       ? corpo.campos : {}) as Record<string, string>;
+    const colunasComerciais = [
+      "prioridade_manual", "justificativa_manual", "proxima_acao",
+      "observacoes",
+    ];
     const colunasPermitidas = entidade === "ativo"
-      ? COLUNAS_ATIVO.map(([, coluna]) => coluna)
+      ? [...COLUNAS_ATIVO.map(([, coluna]) => coluna), ...colunasComerciais]
       : ["nome", "pais", "tipo", "campo", "operadora", "epc", "status",
-        "primeiro_oleo", "acao_sugerida", "fonte_nome", "fonte_url"];
-    const campoDaColuna: Record<string, string> = entidade === "ativo"
-      ? Object.fromEntries(COLUNAS_ATIVO.map(([campo, coluna]) =>
-        [coluna, campo as string]))
-      : { nome: "nome", pais: "pais", tipo: "tipo", campo: "campo",
-        operadora: "operadora", epc: "epc", status: "status",
-        primeiro_oleo: "primeiroOleo", acao_sugerida: "acaoSugerida",
-        fonte_nome: "fonteNome", fonte_url: "fonteUrl" };
+        "primeiro_oleo", "acao_sugerida", "fonte_nome", "fonte_url",
+        ...colunasComerciais];
+    const campoDaColuna: Record<string, string> = {
+      ...(entidade === "ativo"
+        ? Object.fromEntries(COLUNAS_ATIVO.map(([campo, coluna]) =>
+            [coluna, campo as string]))
+        : { nome: "nome", pais: "pais", tipo: "tipo", campo: "campo",
+            operadora: "operadora", epc: "epc", status: "status",
+            primeiro_oleo: "primeiroOleo", acao_sugerida: "acaoSugerida",
+            fonte_nome: "fonteNome", fonte_url: "fonteUrl" }),
+      prioridade_manual: "prioridadeManual",
+      justificativa_manual: "justificativaManual",
+      proxima_acao: "proximaAcao", observacoes: "observacoes",
+    };
     for (const coluna of Object.keys(campos)) {
       if (!colunasPermitidas.includes(coluna)) {
         return erro(`Campo não permitido na mesclagem: ${coluna}.`, 400);
@@ -2183,9 +2519,10 @@ export function criarAtenderInteligencia(deps: Deps) {
       const temSecundario = coluna === "prioridade_manual"
         ? txt(secundario[coluna]) !== "Não avaliada"
         : Boolean(txt(secundario[coluna]).trim());
-      if (vazioPrincipal && temSecundario) {
+      if (campos[coluna] === undefined && vazioPrincipal && temSecundario) {
         atribuicoes.push(`${coluna} = ?`);
         valores.push(secundario[coluna]);
+        resultado[coluna] = secundario[coluna];
         if (manuaisSecundario.includes(campo)) manuaisPrincipal.add(campo);
       }
     }
@@ -2195,105 +2532,119 @@ export function criarAtenderInteligencia(deps: Deps) {
     for (const campo of copiados) {
       manuaisPrincipal.add(campo);
     }
-    // Identidade copiada recalcula a chave do principal: nome, país,
-    // sigla ou tipo vindos do secundário não podem deixar a chave
-    // apontando para a identidade antiga.
-    let chaveSecundarioDepois: string | null = null;
-    if (copiados.some((campo) =>
-      ["nome", "pais", "sigla", "tipo"].includes(campo))) {
-      const chaveNova = entidade === "ativo"
-        ? chaveAtivo({
-          sigla: txt(resultado.sigla), pais: txt(resultado.pais),
-          nome: txt(resultado.nome), operadora: txt(resultado.operadora),
-          tipo: txt(resultado.tipo),
-        })
-        : chaveProjeto({ pais: txt(resultado.pais),
-          nome: txt(resultado.nome) });
-      if (chaveNova !== txt(principal.chave)) {
-        const colisao = await env.DB.prepare(
-          `SELECT id FROM ${tabela} WHERE chave = ? AND id <> ?`,
-        ).bind(chaveNova, principalEscolhido).first<Linha>();
-        if (colisao && txt(colisao.id) !== secundarioId) {
-          return erro(
-            "A identidade copiada já pertence a outro registro. " +
-            "Resolva esse duplicado antes; nada foi mesclado.",
-            409);
-        }
-        if (colisao) {
-          // A chave nova é a do secundário: ele libera a chave ao ser
-          // mesclado, e a reimportação casa com o principal.
-          chaveSecundarioDepois = `mesclado:${secundarioId}`;
-        }
-        atribuicoes.push("chave = ?");
-        valores.push(chaveNova);
+    // Chave NÃO troca na mesclagem: principal mantém a dele e o
+    // secundário mantém a dele (mesclado). As duas identidades da
+    // planilha continuam casando — trocar a chave do principal pela
+    // do secundário ressuscitaria a linha antiga como registro novo
+    // na reimportação. Campo de identidade copiado vira manual e a
+    // divergência aparece como conflito com decisão.
+    // Valida o resultado inteiro antes de gravar qualquer coisa.
+    if (ehAusente(txt(resultado.nome)) || ehAusente(txt(resultado.pais))) {
+      return erro(
+        "Mesclagem deixaria nome/país placeholder; nada foi mesclado.",
+        400);
+    }
+    if (entidade === "ativo" &&
+        resultado.tipo_registro !== "ativo" &&
+        resultado.tipo_registro !== "agregado") {
+      return erro("Tipo de registro inválido na mesclagem.", 400);
+    }
+    if (txt(resultado.fonte_url).trim()) {
+      let urlOk = false;
+      try {
+        const parsed = new URL(txt(resultado.fonte_url).trim());
+        urlOk = parsed.protocol === "http:" || parsed.protocol === "https:";
+      } catch { urlOk = false; }
+      if (!urlOk) {
+        return erro("URL da fonte do resultado deve ser http(s).", 400);
       }
+    }
+    for (const campoAno of ["frictape_ano", "vida_estimada_ate"]) {
+      if (campoAno in resultado &&
+          !anoTextualValido(txt(resultado[campoAno]))) {
+        return erro(`Ano inválido no resultado da mesclagem: ${campoAno}.`,
+          400);
+      }
+    }
+    const problemaComercial = validarComercial(
+      txt(resultado.prioridade_manual),
+      txt(resultado.justificativa_manual));
+    if (problemaComercial) {
+      return erro(
+        `Mesclagem deixaria o comercial inválido: ${problemaComercial}`,
+        400);
     }
     atribuicoes.push("campos_manuais_json = ?");
     valores.push(JSON.stringify([...manuaisPrincipal]));
-    // Secundário libera a chave antes de o principal assumi-la, na
-    // mesma transação (a unicidade é conferida a cada comando).
-    if (chaveSecundarioDepois) {
-      comandos.push(env.DB.prepare(
-        `UPDATE ${tabela} SET chave = ? WHERE id = ?`,
-      ).bind(chaveSecundarioDepois, secundarioId));
-    }
+    const sentinelaMescla = crypto.randomUUID();
     comandos.push(env.DB.prepare(
       `UPDATE ${tabela} SET ${atribuicoes.join(", ")}, atualizado_em = ?
-       WHERE id = ?`,
-    ).bind(...valores, agora, principalEscolhido));
-    // Confiança de campo copiado vem do secundário (a do principal
-    // descrevia o valor antigo); demais campos preservam o que falta.
-    for (const campo of copiados) {
-      comandos.push(env.DB.prepare(
-        `DELETE FROM offshore_campo_confianca
-         WHERE entidade_tipo = ? AND entidade_id = ? AND campo = ?`,
-      ).bind(entidade, principalEscolhido, campo));
-      comandos.push(env.DB.prepare(
-        `INSERT INTO offshore_campo_confianca
-           (id, entidade_tipo, entidade_id, campo, nivel, fonte_id,
-            fonte_nome, fonte_url, data_validacao, observacao, criado_em,
-            atualizado_em)
-         SELECT lower(hex(randomblob(16))), entidade_tipo, ?, campo, nivel,
-                fonte_id, fonte_nome, fonte_url, data_validacao,
-                observacao || ' (preservado da mesclagem)', ?, ?
-         FROM offshore_campo_confianca
-         WHERE entidade_tipo = ? AND entidade_id = ? AND campo = ?`,
-      ).bind(principalEscolhido, agora, agora, entidade, secundarioId,
-        campo));
+       WHERE id = ? AND atualizado_em = ? AND mesclado_em_id IS NULL`,
+    ).bind(...valores, agora, principalEscolhido,
+      txt(principal.atualizado_em)));
+    // Confiança recalculada das linhas completas do resultado: fonte
+    // copiada (ou qualquer campo) não herda nível do valor antigo.
+    if (entidade === "ativo") {
+      const efetivo: Record<string, unknown> = {};
+      for (const [campo, coluna] of COLUNAS_ATIVO) {
+        efetivo[campo] = resultado[coluna];
+      }
+      efetivo.dadosOriginais = {};
+      comandos.push(...confiancaStmts(
+        env, principalEscolhido, efetivo as unknown as AtivoPlanilha, agora));
     }
     comandos.push(env.DB.prepare(
       `UPDATE ${tabela} SET ativo = 0, mesclado_em_id = ?, atualizado_em = ?
-       WHERE id = ?`,
-    ).bind(principalEscolhido, agora, secundarioId));
-    // Fontes/confiança do secundário são preservadas no principal quando
-    // o campo ainda não existe lá; nada é apagado fisicamente.
-    comandos.push(env.DB.prepare(
-      `INSERT INTO offshore_campo_confianca
-         (id, entidade_tipo, entidade_id, campo, nivel, fonte_id, fonte_nome,
-          fonte_url, data_validacao, observacao, criado_em, atualizado_em)
-       SELECT lower(hex(randomblob(16))), entidade_tipo, ?, campo, nivel,
-              fonte_id, fonte_nome, fonte_url, data_validacao,
-              observacao || ' (preservado da mesclagem)', ?, ?
-       FROM offshore_campo_confianca
-       WHERE entidade_tipo = ? AND entidade_id = ?
-         AND campo NOT IN (
-           SELECT campo FROM offshore_campo_confianca
-           WHERE entidade_tipo = ? AND entidade_id = ?)`,
-    ).bind(principalEscolhido, agora, agora, entidade, secundarioId,
-      entidade, principalEscolhido));
+       WHERE id = ? AND atualizado_em = ? AND mesclado_em_id IS NULL`,
+    ).bind(principalEscolhido, agora, secundarioId,
+      txt(secundario.atualizado_em)));
     comandos.push(env.DB.prepare(
       `UPDATE offshore_duplicados SET estado = 'mesclado',
          principal_id = ?, secundario_id = ?, decisao_json = ?,
          justificativa = ?, decidido_por = ?, decidido_em = ?,
-         atualizado_em = ? WHERE id = ?`,
+         atualizado_em = ?
+       WHERE id = ? AND estado = 'pendente' AND atualizado_em = ?`,
     ).bind(principalEscolhido, secundarioId,
-      JSON.stringify({ campos }), justificativa, ator.id, agora, agora, id));
+      JSON.stringify({ campos }), justificativa, ator.id, agora, agora, id,
+      txt(duplicado.atualizado_em)));
     comandos.push(historicoStmt(env, entidade, principalEscolhido,
-      "duplicado-mesclado-principal", ator, agora, { depois: justificativa }));
+      "duplicado-mesclado-principal", ator, agora,
+      { depois: justificativa, id: sentinelaMescla }));
     comandos.push(historicoStmt(env, entidade, secundarioId,
       "duplicado-mesclado-secundario", ator, agora,
       { depois: `Mesclado em ${txt(principal.nome)}. ${justificativa}` }));
-    await env.DB.batch(comandos);
+    // Guarda: principal/secundário/duplicado mudados em corrida fazem
+    // algum UPDATE condicional não atingir; repetir a sentinela
+    // aborta o batch inteiro.
+    comandos.push(env.DB.prepare(
+      `INSERT INTO offshore_historico
+         (id, entidade_tipo, entidade_id, acao, autor_nome, criado_em)
+       SELECT ?, ?, ?, 'duplicado-mesclado-principal', ?, ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM ${tabela}
+         WHERE id = ? AND atualizado_em = ? AND mesclado_em_id IS NULL)
+         OR NOT EXISTS (
+         SELECT 1 FROM ${tabela}
+         WHERE id = ? AND atualizado_em = ? AND mesclado_em_id = ?)
+         OR NOT EXISTS (
+         SELECT 1 FROM offshore_duplicados
+         WHERE id = ? AND estado = 'mesclado' AND atualizado_em = ?)`,
+    ).bind(sentinelaMescla, entidade, principalEscolhido, ator.nome, agora,
+      principalEscolhido, agora, secundarioId, agora, principalEscolhido,
+      id, agora));
+    try {
+      await env.DB.batch(comandos);
+    } catch (problema) {
+      const mensagem = problema instanceof Error
+        ? problema.message : String(problema);
+      if (/constraint|unique/i.test(mensagem)) {
+        return erro(
+          "O par mudou durante a mesclagem; confira de novo. " +
+          "Nada foi mesclado.",
+          409);
+      }
+      throw problema;
+    }
     return json({
       aviso: "Mesclagem concluída; o secundário saiu das listas e " +
         "continua rastreável no histórico.",
@@ -2350,7 +2701,7 @@ export function criarAtenderInteligencia(deps: Deps) {
           ? "offshore_ativos" : "offshore_projetos";
         const agora = new Date().toISOString();
         const existente = await env.DB.prepare(
-          `SELECT campos_manuais_json, ativo, mesclado_em_id
+          `SELECT campos_manuais_json, ativo, mesclado_em_id, atualizado_em
            FROM ${tabela} WHERE id = ?`,
         ).bind(id).first<Linha>();
         if (!existente) return erro("Registro não encontrado.", 404);
@@ -2359,15 +2710,38 @@ export function criarAtenderInteligencia(deps: Deps) {
         }
         const manuais = new Set(listaJson(existente.campos_manuais_json));
         manuais.add("ativo");
-        await env.DB.batch([
-          env.DB.prepare(
-            `UPDATE ${tabela} SET ativo = 0, campos_manuais_json = ?,
-               atualizado_em = ? WHERE id = ?`,
-          ).bind(JSON.stringify([...manuais]), agora, id),
-          ...(existente.ativo === 1
-            ? [historicoStmt(env, entidade, id, "inativado", ator, agora)]
-            : []),
-        ]);
+        const sentinelaInativar = crypto.randomUUID();
+        try {
+          await env.DB.batch([
+            env.DB.prepare(
+              `UPDATE ${tabela} SET ativo = 0, campos_manuais_json = ?,
+                 atualizado_em = ?
+               WHERE id = ? AND atualizado_em = ? AND
+                 mesclado_em_id IS NULL`,
+            ).bind(JSON.stringify([...manuais]), agora, id,
+              txt(existente.atualizado_em)),
+            historicoStmt(env, entidade, id, "inativado", ator, agora,
+              { id: sentinelaInativar }),
+            env.DB.prepare(
+              `INSERT INTO offshore_historico
+                 (id, entidade_tipo, entidade_id, acao, autor_nome, criado_em)
+               SELECT ?, ?, ?, 'inativado', ?, ?
+               WHERE NOT EXISTS (
+                 SELECT 1 FROM ${tabela}
+                 WHERE id = ? AND ativo = 0 AND atualizado_em = ?)`,
+            ).bind(sentinelaInativar, entidade, id, ator.nome, agora,
+              id, agora),
+          ]);
+        } catch (problema) {
+          const mensagem = problema instanceof Error
+            ? problema.message : String(problema);
+          if (/constraint|unique/i.test(mensagem)) {
+            return erro(
+              "O registro mudou durante a inativação; confira de novo.",
+              409);
+          }
+          throw problema;
+        }
         return json({ aviso: "Registro inativado (sem apagar o histórico)." });
       }
     }

@@ -61,7 +61,9 @@ import {
 import {
   criarAtenderInteligencia, type NivelInteligencia,
 } from "./inteligenciaOffshore";
-import { ehAusente } from "../src/domain/inteligenciaOffshore";
+import {
+  anoTextualValido, ehAusente,
+} from "../src/domain/inteligenciaOffshore";
 
 interface D1Result {
   meta: { changes: number; rows_written?: number };
@@ -231,6 +233,12 @@ function erroDoBanco(problema: unknown): Response {
   }
   if (/unique constraint failed: pessoas\.email/i.test(mensagem)) {
     return erro("Já existe uma pessoa com esse e-mail.", 409);
+  }
+  if (/unique constraint failed: offshore_/i.test(mensagem)) {
+    return erro(
+      "O banco mudou entre a conferência e a confirmação. " +
+      "Nada foi restaurado; confira o arquivo de novo.",
+      409);
   }
   return erro("Não foi possível concluir por uma falha no servidor. Nada foi alterado.", 500);
 }
@@ -3678,7 +3686,14 @@ function avaliarItemBackup(tipo: TipoBackup, item: unknown): AvaliacaoItem {
         linha.principal_id === linha.secundario_id) return invalido;
     if ((tabela === "offshore_ativos" || tabela === "offshore_projetos") &&
         linha.mesclado_em_id !== null &&
-        linha.mesclado_em_id === linha.id) return invalido;
+        (linha.mesclado_em_id === linha.id || linha.ativo !== 0)) {
+      return invalido;
+    }
+    if (tabela === "offshore_ativos" &&
+        (!anoTextualValido(String(linha.frictape_ano ?? "")) ||
+          !anoTextualValido(String(linha.vida_estimada_ate ?? "")))) {
+      return invalido;
+    }
     return { invalido: false, regraDiferente: false };
   }
   if (!autoriaValida(registro)) return invalido;
@@ -4179,23 +4194,23 @@ function classificarOffshoreBackup(
   const itens = [...itensBrutos].sort((a, b) =>
     Number(a._ordem ?? 0) - Number(b._ordem ?? 0));
   const chaveUnica = (tabela: string, linha: Record<string, unknown>) => {
+    // JSON de array: valor com "|" não colide com outro par de valores.
     if (tabela === "offshore_ativos" || tabela === "offshore_projetos") {
-      return `chave:${String(linha.chave ?? "")}`;
+      return JSON.stringify([tabela, linha.chave ?? ""]);
     }
     if (tabela === "offshore_cobertura") {
-      return `pais:${String(linha.pais ?? "")}`;
+      return JSON.stringify([tabela, linha.pais ?? ""]);
     }
     if (tabela === "offshore_fontes") {
-      return `fonte:${String(linha.nome ?? "")}|${String(linha.url ?? "")}`;
+      return JSON.stringify([tabela, linha.nome ?? "", linha.url ?? ""]);
     }
     if (tabela === "offshore_campo_confianca") {
-      return `conf:${String(linha.entidade_tipo ?? "")}|` +
-        `${String(linha.entidade_id ?? "")}|${String(linha.campo ?? "")}`;
+      return JSON.stringify([tabela, linha.entidade_tipo ?? "",
+        linha.entidade_id ?? "", linha.campo ?? ""]);
     }
     if (tabela === "offshore_duplicados") {
-      return `dup:${String(linha.entidade_tipo ?? "")}|` +
-        `${String(linha.principal_id ?? "")}|` +
-        `${String(linha.secundario_id ?? "")}`;
+      return JSON.stringify([tabela, linha.entidade_tipo ?? "",
+        linha.principal_id ?? "", linha.secundario_id ?? ""]);
     }
     return null;
   };
@@ -4296,6 +4311,18 @@ function classificarOffshoreBackup(
       typeof id === "string" && id !== "" &&
       (existentesPorTabela.get(tabela)?.has(id) === true ||
         (idsQueEntram.get(tabela)?.has(id) ?? false));
+    const registroQueEntra = (tabela: string, id: unknown) => {
+      const existente = existentesPorTabela.get(tabela)?.get(String(id ?? ""));
+      if (existente) return existente;
+      const indiceAlvo = itens.findIndex((item, indice) =>
+        estados[indice] === "candidato" &&
+        String(item.tabela ?? "") === tabela &&
+        String(((item.registro ?? {}) as Record<string, unknown>).id ?? "") ===
+          String(id ?? ""));
+      return indiceAlvo >= 0
+        ? (itens[indiceAlvo].registro ?? {}) as Record<string, unknown>
+        : null;
+    };
     itens.forEach((item, indice) => {
       if (estados[indice] !== "candidato") return;
       const tabela = String(item.tabela ?? "");
@@ -4304,6 +4331,19 @@ function classificarOffshoreBackup(
         .some(([alvo, id]) => !existeRef(alvo, id))) {
         estados[indice] = "invalido";
         mudou = true;
+        return;
+      }
+      // mesclado_em_id só aponta para principal não mesclado: cadeia
+      // e ciclo (A->B->A, A->B->C) são inválidos, em cascata.
+      if ((tabela === "offshore_ativos" || tabela === "offshore_projetos") &&
+          registro.mesclado_em_id !== null &&
+          registro.mesclado_em_id !== undefined) {
+        const alvo = registroQueEntra(tabela, registro.mesclado_em_id);
+        if (!alvo || (alvo.mesclado_em_id !== null &&
+            alvo.mesclado_em_id !== undefined)) {
+          estados[indice] = "invalido";
+          mudou = true;
+        }
       }
     });
   }
@@ -4750,8 +4790,13 @@ async function confirmarRestauracao(
     const existentesPorTabela = await existentesOffshoreBackup(env);
     const classificacao = classificarOffshoreBackup(
       itens, existentesPorTabela);
-    if (classificacao.novos !==
-        conferencia.totais.inteligenciaOffshore.novos ||
+    if (itens.length !== conferencia.totais.inteligenciaOffshore.total ||
+        classificacao.novos !==
+          conferencia.totais.inteligenciaOffshore.novos ||
+        classificacao.iguais !==
+          conferencia.totais.inteligenciaOffshore.iguais ||
+        classificacao.diferentes !==
+          conferencia.totais.inteligenciaOffshore.diferentes ||
         classificacao.invalidos !==
           conferencia.totais.inteligenciaOffshore.invalidos) {
       return erro(
@@ -4776,8 +4821,11 @@ async function confirmarRestauracao(
           : linhaOriginal;
         const colunas = TABELAS_OFFSHORE_BACKUP[tabela]
           .filter((coluna) => coluna in linha);
+        // INSERT puro: corrida que ocupa id/chave aborta o batch e
+        // vira 409, em vez de INSERT OR IGNORE divergir da contagem
+        // conferida em silêncio.
         comandosOffshore.push(env.DB.prepare(
-          `INSERT OR IGNORE INTO ${tabela} (${colunas.join(", ")})
+          `INSERT INTO ${tabela} (${colunas.join(", ")})
            VALUES (${colunas.map(() => "?").join(", ")})`,
         ).bind(...colunas.map((coluna) => linha[coluna] ?? null)));
       }

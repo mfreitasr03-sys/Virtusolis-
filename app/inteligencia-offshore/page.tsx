@@ -15,7 +15,8 @@ interface Ativo {
   id: string; tipoRegistro: string; nome: string; pais: string;
   campo: string; operadora: string; om: string; proprietario: string;
   tipo: string; tipoNorm: string; status: string; statusGrupo: string;
-  bacia: string; anoInicio: number | null; sigla: string;
+  bacia: string; anoInicio: number | null; anosOperacao: number | null;
+  sigla: string;
   capacidadeNominal: string; capacidadePetroleo: string;
   capacidadeGas: string; laminaAgua: string; latitude: string;
   longitude: string; escoamento: string; construtorEpc: string;
@@ -28,7 +29,7 @@ interface Ativo {
   prioridadeSugerida: string; justificativaSugerida: string;
   proximaAcaoSugerida: string; prioridadeManual: string;
   justificativaManual: string; proximaAcao: string; observacoes: string;
-  ativo: boolean; pendencias: number;
+  ativo: boolean; pendencias: number; atualizadoEm: string;
   confiancaResumo: { confirmado: number; parcial: number;
     naoVerificado: number };
 }
@@ -38,7 +39,7 @@ interface Projeto {
   primeiroOleo: string; acaoSugerida: string; fonteNome: string;
   fonteUrl: string; prioridadeManual: string;
   justificativaManual: string; proximaAcao: string; observacoes: string;
-  ativo: boolean; pendencias: number;
+  ativo: boolean; pendencias: number; atualizadoEm: string;
 }
 interface Duplicado {
   id: string; entidadeTipo: string; motivo: string; estado: string;
@@ -163,6 +164,8 @@ export default function InteligenciaOffshore() {
     useState<Record<string, string>>({});
   const [camposDup, setCamposDup] =
     useState<Record<string, Record<string, string>>>({});
+  const [principalDup, setPrincipalDup] =
+    useState<Record<string, string>>({});
   const arquivoRef = useRef<HTMLInputElement>(null);
 
   const carregar = useCallback(async () => {
@@ -273,6 +276,8 @@ export default function InteligenciaOffshore() {
         nome: ativo.nome, pais: ativo.pais, campo: ativo.campo,
         operadora: ativo.operadora, om: ativo.om, tipo: ativo.tipo,
         status: ativo.status, sigla: ativo.sigla, helideck: ativo.helideck,
+        anoInicio: ativo.anoInicio ? String(ativo.anoInicio) : "",
+        anosOperacao: ativo.anosOperacao ? String(ativo.anosOperacao) : "",
         frictapeInstalada: ativo.frictapeInstalada,
         fonteNome: ativo.fonteNome, fonteUrl: ativo.fonteUrl,
       });
@@ -422,7 +427,9 @@ export default function InteligenciaOffshore() {
           <section className="card card-top-space">
             <h2>Alertas de qualidade</h2>
             <ul>
-              <li>{resumo.duplicadosPendentes} duplicado(s) aguardando decisão.</li>
+              {dados.permissoes.verDuplicados && (
+                <li>{resumo.duplicadosPendentes} duplicado(s) aguardando
+                  decisão.</li>)}
               <li>{resumo.frictapeNaoVerificado} ativo(s) com Frictape
                 instalada não verificada — nenhuma instalação presumida.</li>
               <li>{resumo.helideckNaoVerificado} ativo(s) com helideck
@@ -561,7 +568,15 @@ export default function InteligenciaOffshore() {
           {dados.permissoes.editarEstrutura && (
             <form className="card card-top-space stack" onSubmit={(evento) => {
               evento.preventDefault();
-              void salvar(`/api/inteligencia-offshore/${aba}`, formManual,
+              const corpoManual: Record<string, unknown> = { ...formManual };
+              for (const campoAno of ["anoInicio", "anosOperacao"]) {
+                if (campoAno in corpoManual) {
+                  const valor = String(corpoManual[campoAno] ?? "").trim();
+                  if (valor) corpoManual[campoAno] = Number(valor);
+                  else delete corpoManual[campoAno];
+                }
+              }
+              void salvar(`/api/inteligencia-offshore/${aba}`, corpoManual,
                 "POST").then((ok) => {
                 if (ok) setFormManual({});
               });
@@ -573,7 +588,8 @@ export default function InteligenciaOffshore() {
                 a fila de duplicados.</p>
               {(aba === "ativos"
                 ? ["nome", "pais", "campo", "operadora", "tipo", "status",
-                  "sigla", "fonteNome", "fonteUrl"]
+                  "sigla", "anoInicio", "anosOperacao", "frictapeAno",
+                  "vidaEstimadaAte", "fonteNome", "fonteUrl"]
                 : ["nome", "pais", "campo", "operadora", "epc", "tipo",
                   "status", "primeiroOleo", "fonteNome", "fonteUrl"]
               ).map((campo) => (
@@ -734,7 +750,8 @@ export default function InteligenciaOffshore() {
               evento.preventDefault();
               void salvar(
                 `/api/inteligencia-offshore/${detalheTipo}/${encodeURIComponent(detalhe.registro.id)}`,
-                formComercial);
+                { ...formComercial,
+                  atualizadoEmEsperado: detalhe.registro.atualizadoEm });
             }}>
               <label>Prioridade manual
                 <select value={formComercial.prioridadeManual}
@@ -779,9 +796,20 @@ export default function InteligenciaOffshore() {
               <h3>Estrutura (administrador)</h3>
               <form className="stack" onSubmit={(evento) => {
                 evento.preventDefault();
+                const corpoEstrutura: Record<string, unknown> = {
+                  ...formEstrutura,
+                  atualizadoEmEsperado: detalhe.registro.atualizadoEm,
+                };
+                for (const campoAno of ["anoInicio", "anosOperacao"]) {
+                  if (campoAno in corpoEstrutura) {
+                    const valor = String(corpoEstrutura[campoAno] ?? "")
+                      .trim();
+                    corpoEstrutura[campoAno] = valor ? Number(valor) : null;
+                  }
+                }
                 void salvar(
                   `/api/inteligencia-offshore/${detalheTipo}/${encodeURIComponent(detalhe.registro.id)}`,
-                  formEstrutura);
+                  corpoEstrutura);
               }}>
                 {Object.entries(formEstrutura).map(([campo, valor]) => (
                   <label key={campo}>{campo}
@@ -866,8 +894,55 @@ export default function InteligenciaOffshore() {
           {dados.duplicados.length === 0 &&
             <p className="muted">Nenhum duplicado na fila.</p>}
           {dados.duplicados.map((duplicado) => {
-            const campos = ["nome", "pais", "campo", "operadora", "tipo",
-              "status", "sigla", "fonteNome", "fonteUrl"];
+            const camposComerciais = ["prioridadeManual",
+              "justificativaManual", "proximaAcao", "observacoes"];
+            const campos = duplicado.entidadeTipo === "projeto"
+              ? ["nome", "pais", "tipo", "campo", "operadora", "epc",
+                "status", "primeiroOleo", "acaoSugerida", "fonteNome",
+                "fonteUrl", ...camposComerciais]
+              : ["tipoRegistro", "nome", "pais", "campo", "operadora",
+                "om", "proprietario", "tipo", "status", "bacia",
+                "anoInicio", "anosOperacao", "sigla", "capacidadeNominal",
+                "capacidadePetroleo", "capacidadeGas", "laminaAgua",
+                "latitude", "longitude", "escoamento", "construtorEpc",
+                "compradorCanal", "compradorTecnico", "compradorContratual",
+                "responsavelIntegridade", "frictapeInstalada",
+                "frictapeProduto", "frictapeAno", "helideck",
+                "helideckRede", "vidaEstimadaAte", "descomissionamento",
+                "fonteNome", "fonteUrl", "confiancaRegistro",
+                "ultimaValidacao", "prioridadeSugerida",
+                "justificativaSugerida", "proximaAcaoSugerida",
+                ...camposComerciais];
+            const colunaDoCampo: Record<string, string> = {
+              tipoRegistro: "tipo_registro", anoInicio: "ano_inicio",
+              anosOperacao: "anos_operacao",
+              capacidadeNominal: "capacidade_nominal",
+              capacidadePetroleo: "capacidade_petroleo",
+              capacidadeGas: "capacidade_gas", laminaAgua: "lamina_agua",
+              construtorEpc: "construtor_epc",
+              compradorCanal: "comprador_canal",
+              compradorTecnico: "comprador_tecnico",
+              compradorContratual: "comprador_contratual",
+              responsavelIntegridade: "responsavel_integridade",
+              frictapeInstalada: "frictape_instalada",
+              frictapeProduto: "frictape_produto",
+              frictapeAno: "frictape_ano", helideckRede: "helideck_rede",
+              vidaEstimadaAte: "vida_estimada_ate",
+              fonteNome: "fonte_nome", fonteUrl: "fonte_url",
+              confiancaRegistro: "confianca_registro",
+              ultimaValidacao: "ultima_validacao",
+              prioridadeSugerida: "prioridade_sugerida",
+              justificativaSugerida: "justificativa_sugerida",
+              proximaAcaoSugerida: "proxima_acao_sugerida",
+              primeiroOleo: "primeiro_oleo", acaoSugerida: "acao_sugerida",
+              prioridadeManual: "prioridade_manual",
+              justificativaManual: "justificativa_manual",
+              proximaAcao: "proxima_acao",
+            };
+            const principalIdEscolhido = principalDup[duplicado.id] ??
+              String(duplicado.principal?.id ?? "");
+            const trocouPrincipal = principalIdEscolhido !==
+              String(duplicado.principal?.id ?? "");
             return (
               <article className="card" key={duplicado.id}>
                 <h3>{String(duplicado.principal?.nome ?? "Duplicado")}{" "}
@@ -888,6 +963,23 @@ export default function InteligenciaOffshore() {
                   dados.permissoes.mesclar && (
                   <form className="stack" onSubmit={(evento) =>
                     evento.preventDefault()}>
+                    <label>Registro principal após a mesclagem
+                      <select
+                        value={principalIdEscolhido}
+                        onChange={(e) => setPrincipalDup({
+                          ...principalDup,
+                          [duplicado.id]: e.target.value,
+                        })}>
+                        <option value={String(duplicado.principal?.id ?? "")}>
+                          Principal atual:{" "}
+                          {String(duplicado.principal?.nome ?? "")}
+                        </option>
+                        <option value={String(duplicado.secundario?.id ?? "")}>
+                          Secundário atual:{" "}
+                          {String(duplicado.secundario?.nome ?? "")}
+                        </option>
+                      </select>
+                    </label>
                     {campos.filter((campo) =>
                       String(duplicado.principal?.[campo] ?? "") !==
                       String(duplicado.secundario?.[campo] ?? "")).map((campo) => (
@@ -919,16 +1011,20 @@ export default function InteligenciaOffshore() {
                         onClick={() => void salvar(
                           `/api/inteligencia-offshore/duplicados/${encodeURIComponent(duplicado.id)}/mesclar`,
                           { justificativa: justificativasDup[duplicado.id] ?? "",
+                            principalId: principalIdEscolhido,
                             campos: Object.fromEntries(
                               Object.entries(camposDup[duplicado.id] ?? {})
                                 .map(([campo, escolha]) => [
-                                  campo === "fonteNome" ? "fonte_nome"
-                                    : campo === "fonteUrl" ? "fonte_url"
-                                    : campo,
-                                  escolha,
+                                  colunaDoCampo[campo] ?? campo,
+                                  // Escolha foi feita pelos lados da
+                                  // tela; trocar o principal inverte.
+                                  trocouPrincipal
+                                    ? (escolha === "principal"
+                                        ? "secundario" : "principal")
+                                    : escolha,
                                 ])) },
                           "POST").then(() => carregar())}>
-                        Mesclar no principal
+                        Mesclar no principal escolhido
                       </button>
                       <button type="button" className="btn" disabled={ocupado}
                         onClick={() => void salvar(
@@ -1129,8 +1225,11 @@ export default function InteligenciaOffshore() {
                   <input type="checkbox" checked={confirmoRemocao}
                     onChange={(e) => setConfirmoRemocao(e.target.checked)} />
                   {" "}Confirmo remover/inativar acima de 20% em alguma
-                  categoria (ativos {conferencia.remocoes.ativos.removidos}/
-                  {conferencia.remocoes.ativos.antes}, projetos{" "}
+                  categoria (individuais{" "}
+                  {conferencia.remocoes.individuais.removidos}/
+                  {conferencia.remocoes.individuais.antes}, agregados{" "}
+                  {conferencia.remocoes.agregados.removidos}/
+                  {conferencia.remocoes.agregados.antes}, projetos{" "}
                   {conferencia.remocoes.projetos.removidos}/
                   {conferencia.remocoes.projetos.antes}, cobertura{" "}
                   {conferencia.remocoes.cobertura.removidos}/
